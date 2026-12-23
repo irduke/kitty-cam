@@ -5,7 +5,10 @@ const { defaultBrowserType: _webkit, ...iPhone } = devices['iPhone 15'];
 export default defineConfig({
   testDir: './tests',
   forbidOnly: !!process.env.CI,
-  use: { trace: 'off' },
   // iPhone-sized Chromium. Real Safari is covered by the manual checklists.
-  projects: [{ name: 'iphone-size', use: { ...iPhone, browserName: 'chromium' } }],
+  use: { ...iPhone, browserName: 'chromium', trace: 'off' },
+  projects: [
+    { name: 'warm-up', testMatch: 'warm-up.ts' },
+    { name: 'iphone-size', dependencies: ['warm-up'] },
+  ],
 });

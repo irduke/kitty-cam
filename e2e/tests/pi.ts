@@ -27,6 +27,7 @@ export class Pi {
       'serve', '--addr', `127.0.0.1:${this.port}`, '--origin', this.origin,
     ], { stdio: 'inherit' });
     await expect(async () => {
+      expect(this.process!.exitCode, 'another program may be using the port').toBeNull();
       expect((await fetch(`http://127.0.0.1:${this.port}/api/status`)).ok).toBe(true);
     }).toPass({ timeout: 5000, intervals: [50] });
   }
