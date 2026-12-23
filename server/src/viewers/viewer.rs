@@ -17,14 +17,13 @@ use super::UnusableOffer;
 use crate::camera::Frame;
 
 /// How long a phone has to connect after making its offer.
-const TIME_TO_CONNECT: Duration = Duration::from_secs(30);
+const TIME_TO_CONNECT: Duration = Duration::from_secs(10);
 
 pub struct Viewer {
     rtc: Rtc,
     video: Mid,
     format: Pt,
-    /// The address the phone's packets are taken to have arrived at.
-    local_address: Option<SocketAddr>,
+    addresses: Vec<SocketAddr>,
     stage: Stage,
     rtc_wake_at: Instant,
     outbox: Vec<Transmit>,
@@ -44,6 +43,9 @@ impl Viewer {
         addresses: &[SocketAddr],
         now: Instant,
     ) -> Result<(Self, String), UnusableOffer> {
+        if offer.lines().filter(|line| line.starts_with("m=")).count() != 1 {
+            return Err(UnusableOffer);
+        }
         let mut rtc = new_rtc(now);
         for address in addresses {
             if let Ok(candidate) = Candidate::host(*address, Protocol::Udp) {
@@ -60,9 +62,7 @@ impl Viewer {
             rtc,
             video,
             format,
-            // The socket does not say which address a packet was sent to, and any one of
-            // them will do because replies leave through the same socket.
-            local_address: addresses.first().copied(),
+            addresses: addresses.to_vec(),
             stage: Stage::Connecting {
                 give_up_at: now + TIME_TO_CONNECT,
             },
@@ -76,6 +76,18 @@ impl Viewer {
     /// Whether the viewer has connected, or still might, and has not left.
     pub fn is_present(&self) -> bool {
         self.rtc.is_alive()
+    }
+
+    pub fn is_connecting(&self) -> bool {
+        matches!(self.stage, Stage::Connecting { .. })
+    }
+
+    /// Ends the call, and returns the packets that tell the phone so.
+    pub fn hang_up(mut self) -> Vec<Transmit> {
+        // An error here means there is nobody to tell.
+        let _ = self.rtc.close();
+        self.drain();
+        self.outbox
     }
 
     /// When to call `advance`, if nothing else happens first.
@@ -95,7 +107,11 @@ impl Viewer {
 
     /// Takes a packet if this viewer's phone sent it, and says whether it did.
     pub fn receive(&mut self, from: SocketAddr, packet: &[u8], now: Instant) -> bool {
-        let (Some(destination), Ok(contents)) = (self.local_address, packet.try_into()) else {
+        // The socket does not say which address a packet was sent to. Any one of the right kind
+        // will do, because replies leave through the same socket.
+        let mut addresses = self.addresses.iter();
+        let destination = addresses.find(|address| address.is_ipv4() == from.is_ipv4());
+        let (Some(&destination), Ok(contents)) = (destination, packet.try_into()) else {
             return false;
         };
         let input = Input::Receive(
@@ -381,6 +397,15 @@ mod tests {
         let stream = answer.lines().find_map(|line| line.strip_prefix("a=msid:"));
         let stream = stream.expect(&answer).split(' ').next().unwrap();
         assert!(!["", "-"].contains(&stream), "{answer}");
+    }
+
+    #[test]
+    fn an_offer_of_more_than_one_video_is_refused() {
+        let (_, offer) = Phone::new(PHONE.parse().unwrap(), Instant::now());
+        let (session, video) = offer.split_at(offer.find("m=video").unwrap());
+        let two = format!("{session}{video}{}", video.replace("a=mid:", "a=mid:x"));
+        let viewer = Viewer::from_offer(&two, &[SERVER.parse().unwrap()], Instant::now());
+        assert_eq!(viewer.err(), Some(UnusableOffer));
     }
 
     #[test]

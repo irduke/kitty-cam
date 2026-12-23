@@ -1,114 +1,141 @@
 //! Sends the camera's video to everyone watching, over WebRTC.
 
 mod addresses;
+mod audience;
+mod socket;
 #[cfg(test)]
 mod testing;
 mod viewer;
 
 use std::{future::pending, io, net::SocketAddr, sync::Arc, time::Instant};
 
-use str0m::net::Transmit;
 use tokio::{
-    net::UdpSocket,
-    sync::{broadcast::error::RecvError, mpsc},
+    sync::{broadcast::error::RecvError, mpsc, oneshot},
     time::sleep_until,
 };
 
-use self::viewer::Viewer;
-use crate::camera::Camera;
+use self::{audience::Audience, socket::Socket, viewer::Viewer};
+use crate::{camera::Camera, pass::Pass};
 
-/// More than fits in one packet on any ordinary network.
-const MAX_PACKET_SIZE: usize = 2000;
 const MAX_WAITING_TO_JOIN: usize = 8;
 
 /// The offer is not valid SDP, or does not accept H.264 video.
 #[derive(Debug, PartialEq, Eq)]
 pub struct UnusableOffer;
 
+/// Why a phone may not watch.
+#[derive(Debug, PartialEq, Eq)]
+pub enum CannotWatch {
+    UnusableOffer,
+    PassRevoked,
+    NoRoom,
+    CameraStopped,
+}
+
+impl From<UnusableOffer> for CannotWatch {
+    fn from(UnusableOffer: UnusableOffer) -> Self {
+        Self::UnusableOffer
+    }
+}
+
 /// Everyone watching, sharing one UDP port. Clones refer to the same viewers.
 #[derive(Clone)]
 pub struct Viewers {
     address: SocketAddr,
-    joining: mpsc::Sender<Viewer>,
+    joining: mpsc::Sender<Newcomer>,
+}
+
+struct Newcomer {
+    viewer: Viewer,
+    pass: Pass,
+    decision: oneshot::Sender<Result<(), CannotWatch>>,
 }
 
 impl Viewers {
     /// Starts serving `camera` on the UDP address `addr`.
     pub async fn bind(addr: SocketAddr, camera: Arc<dyn Camera>) -> io::Result<Self> {
-        let socket = UdpSocket::bind(addr).await?;
-        let address = socket.local_addr()?;
-        let (joining, joined) = mpsc::channel(MAX_WAITING_TO_JOIN);
-        tokio::spawn(serve(socket, camera, joined));
+        let socket = Socket::bind(addr).await?;
+        let address = socket.address();
+        let (joining, newcomers) = mpsc::channel(MAX_WAITING_TO_JOIN);
+        tokio::spawn(serve(socket, camera, newcomers));
         Ok(Self { address, joining })
     }
 
-    /// Adds a viewer from its SDP offer, and returns the SDP answer.
-    pub async fn add(&self, offer: &str) -> Result<String, UnusableOffer> {
+    /// Adds a viewer from its SDP offer, and returns the SDP answer. Revoking the pass cuts
+    /// the video.
+    pub async fn watch(&self, offer: &str, pass: Pass) -> Result<String, CannotWatch> {
         let addresses = addresses::reachable(self.address);
         let (viewer, answer) = Viewer::from_offer(offer, &addresses, Instant::now())?;
-        // This only fails once the camera has stopped, and then the phone finds nobody to
-        // connect to.
-        let _ = self.joining.send(viewer).await;
+        let (decision, decided) = oneshot::channel();
+        let newcomer = Newcomer {
+            viewer,
+            pass,
+            decision,
+        };
+        let sent = self.joining.send(newcomer).await;
+        sent.map_err(|_| CannotWatch::CameraStopped)?;
+        decided.await.map_err(|_| CannotWatch::CameraStopped)??;
         Ok(answer)
+    }
+
+    /// Adds a viewer who needs no permission, and does not say why if that fails.
+    pub async fn add(&self, offer: &str) -> Result<String, UnusableOffer> {
+        let answer = self.watch(offer, Pass::new()).await;
+        answer.map_err(|_| UnusableOffer)
     }
 }
 
 /// Runs until the camera stops or every `Viewers` is dropped.
-async fn serve(socket: UdpSocket, camera: Arc<dyn Camera>, mut joined: mpsc::Receiver<Viewer>) {
+async fn serve(
+    mut socket: Socket,
+    camera: Arc<dyn Camera>,
+    mut newcomers: mpsc::Receiver<Newcomer>,
+) {
     let mut frames = camera.watch();
-    let mut viewers = vec![];
-    let mut buffer = [0; MAX_PACKET_SIZE];
+    let mut audience = Audience::default();
 
     loop {
         tokio::select! {
-            // In this order, so that a viewer has joined before its first packet is read.
+            // In this order, so that nobody joins once the camera has stopped, and everybody
+            // has joined before their first packet is read.
             biased;
-            viewer = joined.recv() => match viewer {
-                Some(viewer) => viewers.push(viewer),
-                None => return,
-            },
             frame = frames.recv() => match frame {
-                Ok(frame) => for viewer in &mut viewers {
-                    viewer.show(&frame, Instant::now());
-                },
-                Err(RecvError::Lagged(_)) => viewers.iter_mut().for_each(Viewer::skip_to_keyframe),
+                Ok(frame) => audience.show(&frame, Instant::now()),
+                Err(RecvError::Lagged(_)) => audience.skip_to_keyframe(),
                 Err(RecvError::Closed) => return,
             },
-            Ok((length, from)) = socket.recv_from(&mut buffer) => {
-                let packet = &buffer[..length];
-                // Stops at the viewer whose packet it is, if any.
-                viewers.iter_mut().any(|viewer| viewer.receive(from, packet, Instant::now()));
-            }
-            () = next_wake(&viewers) => {}
+            newcomer = newcomers.recv() => match newcomer {
+                Some(Newcomer { viewer, pass, decision }) => {
+                    // Whoever asked may have given up. The viewer then never connects.
+                    let _ = decision.send(audience.admit(viewer, pass));
+                }
+                None => return,
+            },
+            Ok((from, packet)) = socket.receive() => audience.receive(from, packet, Instant::now()),
+            () = reach(audience.wake_at()) => {}
         }
 
-        for packet in advance(&mut viewers, Instant::now()) {
+        for packet in audience.advance(Instant::now()) {
             // An unsendable packet is as good as lost, which video over UDP allows for.
-            let _ = socket.send_to(&packet.contents, packet.destination).await;
+            let _ = socket.send(&packet.contents, packet.destination).await;
         }
     }
 }
 
-async fn next_wake(viewers: &[Viewer]) {
-    match viewers.iter().map(Viewer::wake_at).min() {
-        Some(wake_at) => sleep_until(wake_at.into()).await,
+/// Waits until `time`, or forever if there is none.
+async fn reach(time: Option<Instant>) {
+    match time {
+        Some(time) => sleep_until(time.into()).await,
         None => pending().await,
     }
 }
 
-/// Brings every viewer up to date, forgets those who have gone, and returns the packets to send.
-fn advance(viewers: &mut Vec<Viewer>, now: Instant) -> Vec<Transmit> {
-    viewers.iter_mut().for_each(|viewer| viewer.advance(now));
-    let packets = viewers.iter_mut().flat_map(Viewer::take_packets).collect();
-    viewers.retain(Viewer::is_present);
-    packets
-}
-
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
+    use std::{net::IpAddr, time::Duration};
 
     use tokio::{
+        net::UdpSocket,
         sync::broadcast::{self, error::TryRecvError},
         time::{sleep, timeout},
     };
@@ -120,12 +147,13 @@ mod tests {
         viewers::testing::{Phone, change, keyframe},
     };
 
-    /// A camera that films only what the test tells it to.
-    struct FakeCamera(broadcast::Sender<Frame>);
+    /// A camera that films only what the test sends, and stops when the test drops its sender.
+    struct FakeCamera(broadcast::WeakSender<Frame>);
 
     impl Camera for FakeCamera {
         fn watch(&self) -> broadcast::Receiver<Frame> {
-            self.0.subscribe()
+            let film = self.0.upgrade().expect("the test is still filming");
+            film.subscribe()
         }
     }
 
@@ -137,10 +165,18 @@ mod tests {
 
     impl Watching {
         async fn start(viewers: &Viewers) -> Self {
-            let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+            Self::start_with(viewers, Pass::new()).await
+        }
+
+        async fn start_with(viewers: &Viewers, pass: Pass) -> Self {
+            Self::start_at(viewers, viewers.address.ip(), pass).await
+        }
+
+        async fn start_at(viewers: &Viewers, ip: IpAddr, pass: Pass) -> Self {
+            let socket = UdpSocket::bind((ip, 0)).await.unwrap();
             let address = socket.local_addr().unwrap();
             let (mut phone, offer) = Phone::new(address, Instant::now());
-            phone.accept(&viewers.add(&offer).await.unwrap());
+            phone.accept(&viewers.watch(&offer, pass).await.unwrap());
             Self { phone, socket }
         }
 
@@ -222,7 +258,7 @@ mod tests {
     #[tokio::test]
     async fn resumes_at_a_keyframe_after_falling_behind_the_camera() {
         let camera = broadcast::Sender::new(2);
-        let viewers = serve(FakeCamera(camera.clone())).await;
+        let viewers = serve(FakeCamera(camera.downgrade())).await;
         let mut watching = Watching::start(&viewers).await;
         film_until(&camera, watching.until(has_a_picture)).await;
 
@@ -246,7 +282,7 @@ mod tests {
     #[tokio::test]
     async fn trouble_with_one_viewer_leaves_the_others_watching() {
         let camera = broadcast::Sender::new(2);
-        let viewers = serve(FakeCamera(camera.clone())).await;
+        let viewers = serve(FakeCamera(camera.downgrade())).await;
         let _never_connects = Watching::start(&viewers).await;
         let mut leaving = Watching::start(&viewers).await;
         let mut staying = Watching::start(&viewers).await;
@@ -272,19 +308,49 @@ mod tests {
             .await;
     }
 
-    #[test]
-    fn viewers_who_have_gone_are_forgotten() {
-        let now = Instant::now();
-        let address = "192.0.2.1:8080".parse().unwrap();
-        let (_, offer) = Phone::new("192.0.2.2:5000".parse().unwrap(), now);
-        let (viewer, _) = Viewer::from_offer(&offer, &[address], now).unwrap();
-        let mut viewers = vec![viewer];
+    #[tokio::test]
+    async fn revoking_a_pass_cuts_the_live_video() {
+        let camera = broadcast::Sender::new(2);
+        let viewers = serve(FakeCamera(camera.downgrade())).await;
+        let pass = Pass::new();
+        let mut watching = Watching::start_with(&viewers, pass.clone()).await;
+        film_until(&camera, watching.until(has_a_picture)).await;
 
-        advance(&mut viewers, now);
-        assert_eq!(viewers.len(), 1);
+        pass.revoke();
 
-        advance(&mut viewers, now + Duration::from_secs(60));
-        assert!(viewers.is_empty(), "it never connected");
+        film_until(&camera, watching.until(|phone| phone.has_been_hung_up_on)).await;
+        let offer = Phone::new(viewers.address, Instant::now()).1;
+        let refused = viewers.watch(&offer, pass).await;
+        assert_eq!(refused, Err(CannotWatch::PassRevoked));
+    }
+
+    #[tokio::test]
+    async fn nobody_can_watch_a_camera_that_has_stopped() {
+        let camera = broadcast::Sender::new(2);
+        let viewers = serve(FakeCamera(camera.downgrade())).await;
+        let offer = Phone::new(viewers.address, Instant::now()).1;
+        assert!(viewers.watch(&offer, Pass::new()).await.is_ok());
+
+        drop(camera);
+
+        let refused = viewers.watch(&offer, Pass::new()).await;
+        assert_eq!(refused, Err(CannotWatch::CameraStopped));
+    }
+
+    #[tokio::test]
+    async fn listening_everywhere_in_ipv6_serves_ipv4_phones_too() {
+        let everywhere = "[::]:0".parse().unwrap();
+        if UdpSocket::bind(everywhere).await.is_err() {
+            eprintln!("not tested, because this machine has no IPv6");
+            return;
+        }
+        let camera = Arc::new(TestPattern::start());
+        let viewers = Viewers::bind(everywhere, camera).await.unwrap();
+        let addresses = addresses::reachable(viewers.address);
+        let ipv4 = addresses.iter().find(|address| address.is_ipv4());
+        let nearby = ipv4.expect("this machine has an IPv4 network").ip();
+        let mut watching = Watching::start_at(&viewers, nearby, Pass::new()).await;
+        watching.until(has_a_picture).await;
     }
 
     fn has_a_picture(phone: &Phone) -> bool {

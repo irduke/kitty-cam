@@ -20,6 +20,7 @@ pub struct Phone {
     pub address: SocketAddr,
     pub pictures: Vec<MediaData>,
     pub outbox: Vec<Transmit>,
+    pub has_been_hung_up_on: bool,
     rtc: Rtc,
     pending: Option<SdpPendingOffer>,
 }
@@ -40,6 +41,7 @@ impl Phone {
             address,
             pictures: vec![],
             outbox: vec![],
+            has_been_hung_up_on: false,
             rtc,
             pending: Some(pending),
         };
@@ -86,6 +88,7 @@ impl Phone {
             match self.rtc.poll_output().unwrap() {
                 Output::Transmit(packet) => self.outbox.push(packet),
                 Output::Event(Event::MediaData(picture)) => self.pictures.push(picture),
+                Output::Event(Event::Closed) => self.has_been_hung_up_on = true,
                 Output::Event(_) => {}
                 Output::Timeout(_) => return,
             }
