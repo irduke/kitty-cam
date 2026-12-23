@@ -13,18 +13,15 @@ use tokio::{
     io::{AsyncRead, AsyncReadExt},
     process::{Child, Command},
     sync::{broadcast, watch},
-    task::JoinHandle,
     time::{Instant, sleep, timeout},
 };
 
 use crate::{
-    camera::{Camera, Frame},
+    camera::{Frame, LiveCamera},
     h264::{Picture, Pictures},
     quality::Quality,
 };
 
-/// About a second of video.
-const FRAMES_KEPT: usize = 30;
 const READ_SIZE: usize = 16 * 1024;
 /// Far more than any real picture, so whatever is arriving is not video.
 const LARGEST_PICTURE: usize = 4 * 1024 * 1024;
@@ -36,47 +33,12 @@ const SMALLEST_GAP: Duration = Duration::from_millis(1);
 /// How long killed processes may take to disappear. It is almost always a few milliseconds.
 const LONGEST_FAREWELL: Duration = Duration::from_secs(1);
 
-pub struct CommandCamera {
-    frames: broadcast::Sender<Frame>,
-    quality: watch::Sender<Quality>,
-    running: JoinHandle<()>,
-}
-
-impl CommandCamera {
-    /// Runs `command`, a program and its arguments, and runs it again whenever it stops.
-    /// Its video needs regular IDR keyframes, where new viewers start, and no B-frames.
-    /// `{width}`, `{height}` and `{bitrate}` in it are filled in to match the chosen quality, and
-    /// it runs again when that changes them. Must be called within a Tokio runtime.
-    pub fn start(command: Vec<String>) -> Self {
-        let frames = broadcast::Sender::new(FRAMES_KEPT);
-        let quality = watch::Sender::default();
-        let running = tokio::spawn(keep_running(command, quality.subscribe(), frames.clone()));
-        Self {
-            frames,
-            quality,
-            running,
-        }
-    }
-}
-
-impl Camera for CommandCamera {
-    fn watch(&self) -> broadcast::Receiver<Frame> {
-        self.frames.subscribe()
-    }
-
-    fn quality(&self) -> Quality {
-        *self.quality.borrow()
-    }
-
-    fn set_quality(&self, quality: Quality) {
-        self.quality.send_replace(quality);
-    }
-}
-
-impl Drop for CommandCamera {
-    fn drop(&mut self) {
-        self.running.abort();
-    }
+/// Runs `command`, a program and its arguments, and runs it again whenever it stops.
+/// Its video needs regular IDR keyframes, where new viewers start, and no B-frames.
+/// `{width}`, `{height}` and `{bitrate}` in it are filled in to match the chosen quality, and
+/// it runs again when that changes them. Must be called within a Tokio runtime.
+pub fn start(command: Vec<String>) -> LiveCamera {
+    LiveCamera::start(|frames, quality| keep_running(command, quality, frames))
 }
 
 async fn keep_running(
@@ -346,7 +308,7 @@ mod tests {
         let dir = tempfile::TempDir::new().unwrap();
         let pid_file = dir.path().join("pids");
         let script = format!("echo $$ >> {}; exec sleep 60 >&-", pid_file.display());
-        let _camera = CommandCamera::start(vec!["sh".into(), "-c".into(), script]);
+        let _camera = start(vec!["sh".into(), "-c".into(), script]);
 
         let first = timeout(Duration::from_secs(5), async {
             loop {

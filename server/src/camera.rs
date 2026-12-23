@@ -3,7 +3,13 @@
 use std::time::Duration;
 
 use bytes::Bytes;
-use tokio::sync::broadcast;
+use tokio::{
+    sync::{
+        broadcast::{self, WeakSender},
+        watch,
+    },
+    task::JoinHandle,
+};
 
 use crate::quality::Quality;
 
@@ -27,4 +33,69 @@ pub trait Camera: Send + Sync + 'static {
 
     /// Changes the quality for every viewer. The first picture in it is a keyframe.
     fn set_quality(&self, quality: Quality);
+}
+
+/// About a second of video.
+const FRAMES_KEPT: usize = 30;
+
+/// A camera whose video is made by a task. When either ends, so does the other.
+pub struct LiveCamera {
+    frames: WeakSender<Frame>,
+    quality: watch::Sender<Quality>,
+    filming: JoinHandle<()>,
+}
+
+impl LiveCamera {
+    /// Starts `film`, which sends every picture and follows the chosen quality. Must be called
+    /// within a Tokio runtime.
+    pub fn start<Filming>(
+        film: impl FnOnce(broadcast::Sender<Frame>, watch::Receiver<Quality>) -> Filming,
+    ) -> Self
+    where
+        Filming: Future<Output = ()> + Send + 'static,
+    {
+        let frames = broadcast::Sender::new(FRAMES_KEPT);
+        let quality = watch::Sender::default();
+        Self {
+            frames: frames.downgrade(),
+            filming: tokio::spawn(film(frames, quality.subscribe())),
+            quality,
+        }
+    }
+}
+
+impl Camera for LiveCamera {
+    fn watch(&self) -> broadcast::Receiver<Frame> {
+        let frames = self.frames.upgrade();
+        // Without the task there is only the end of the video to receive.
+        frames.map_or_else(|| broadcast::channel(1).1, |frames| frames.subscribe())
+    }
+
+    fn quality(&self) -> Quality {
+        *self.quality.borrow()
+    }
+
+    fn set_quality(&self, quality: Quality) {
+        self.quality.send_replace(quality);
+    }
+}
+
+impl Drop for LiveCamera {
+    fn drop(&mut self) {
+        self.filming.abort();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use tokio::sync::broadcast::error::RecvError;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn the_video_ends_when_filming_goes_wrong() {
+        let camera = LiveCamera::start(async |_frames, _quality| panic!("on purpose"));
+        assert_eq!(camera.watch().recv().await, Err(RecvError::Closed));
+        assert_eq!(camera.watch().recv().await, Err(RecvError::Closed));
+    }
 }

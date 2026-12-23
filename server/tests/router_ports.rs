@@ -8,7 +8,7 @@ use std::{
     time::Duration,
 };
 
-use kittycam::router_ports::{Protocol, Router, guard};
+use kittycam::router_ports::{HomeRouter, Protocol, guard};
 use tokio::time::{Instant, sleep};
 
 const SECOND: Duration = Duration::from_secs(1);
@@ -41,7 +41,7 @@ impl FakeRouter {
     }
 }
 
-impl Router for FakeRouter {
+impl HomeRouter for FakeRouter {
     async fn open(&self, protocol: Protocol, port: u16, lease: Duration) -> io::Result<()> {
         self.check()?;
         let key = (protocol == Protocol::Tcp, port);

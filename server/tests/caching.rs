@@ -2,13 +2,18 @@
 
 mod support;
 
-use std::{sync::Arc, time::SystemTime};
+use std::sync::Arc;
 
 use axum::{
     body::Body,
     http::{HeaderMap, Method, Request, StatusCode},
 };
-use kittycam::{Asset, access::Access, router, test_pattern::TestPattern, viewers::Viewers};
+use kittycam::{
+    Asset,
+    access::{Access, Moment},
+    router, test_pattern,
+    viewers::Viewers,
+};
 use support::Pi;
 use tempfile::TempDir;
 use tower::ServiceExt;
@@ -24,9 +29,9 @@ fn asset(path: &str) -> Option<Asset> {
 
 async fn headers(origin: &str, method: Method, path: &str) -> HeaderMap {
     let data = TempDir::new().unwrap();
-    let clock = Arc::new(SystemTime::now);
+    let clock = Arc::new(Moment::now);
     let access = Access::open(data.path(), &origin.parse().unwrap(), clock).unwrap();
-    let camera = Arc::new(TestPattern::start());
+    let camera = Arc::new(test_pattern::start());
     let address = "127.0.0.1:0".parse().unwrap();
     let viewers = Viewers::bind(address, camera).await.unwrap();
     let request = Request::builder().method(method).uri(path);

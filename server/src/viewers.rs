@@ -87,6 +87,11 @@ impl Viewers {
         &*self.camera
     }
 
+    /// Waits until nobody can watch any more, because the camera has stopped or something broke.
+    pub async fn stopped(&self) {
+        self.joining.closed().await;
+    }
+
     /// Adds a viewer from its SDP offer, and returns the SDP answer. The video
     /// ends when the pass does.
     pub async fn watch(&self, offer: &str, pass: Pass) -> Result<String, CannotWatch> {
@@ -166,7 +171,7 @@ mod tests {
     use crate::{
         camera::Frame,
         quality::Quality,
-        test_pattern::TestPattern,
+        test_pattern,
         viewers::testing::{Phone, change, keyframe},
     };
 
@@ -242,7 +247,7 @@ mod tests {
 
     #[tokio::test]
     async fn every_phone_gets_the_pictures_exactly_as_filmed() {
-        let camera = TestPattern::start();
+        let camera = test_pattern::start();
         let mut filmed = camera.watch();
         let viewers = serve(camera).await;
         let mut one = Watching::start(&viewers).await;
@@ -359,9 +364,13 @@ mod tests {
         let viewers = serve(FakeCamera(camera.downgrade())).await;
         let offer = Phone::new(viewers.address, Instant::now()).1;
         assert!(viewers.watch(&offer, Pass::new()).await.is_ok());
+        let stopped = timeout(Duration::from_millis(100), viewers.stopped());
+        assert!(stopped.await.is_err(), "it is still filming");
 
         drop(camera);
 
+        let stopped = timeout(Duration::from_secs(1), viewers.stopped());
+        stopped.await.expect("the service must hear of it");
         let refused = viewers.watch(&offer, Pass::new()).await;
         assert_eq!(refused, Err(CannotWatch::CameraStopped));
     }
@@ -373,7 +382,7 @@ mod tests {
             eprintln!("not tested, because this machine has no IPv6");
             return;
         }
-        let camera = Arc::new(TestPattern::start());
+        let camera = Arc::new(test_pattern::start());
         let viewers = Viewers::bind(everywhere, camera).await.unwrap();
         let addresses = addresses::reachable(viewers.address);
         let ipv4 = addresses.iter().find(|address| address.is_ipv4());

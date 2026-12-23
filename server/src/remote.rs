@@ -1,7 +1,7 @@
 //! Lets phones in from anywhere, with a certificate, a domain name that follows the home's
 //! address, and open ports on the router.
 
-use std::{io, path::Path, sync::Arc, time::Duration};
+use std::{io, net::IpAddr, path::Path, sync::Arc, time::Duration};
 
 use axum::Router as App;
 use clap::{Args, ValueEnum};
@@ -11,7 +11,7 @@ use url::Url;
 
 use crate::{
     access::Access,
-    domain_name::{keep_updated, parse_update_link, watch_public_ip},
+    domain_name::{keep_updated, look_up, parse_update_link, watch_public_ip},
     https::{self, Certificate, LETS_ENCRYPT},
     router_ports::guard,
     serving::Serving,
@@ -50,19 +50,26 @@ enum RouterControl {
 pub struct Remote {
     https: https::Settings,
     update_link: Option<Url>,
-    router: RouterControl,
+    router: Option<UpnpRouter>,
 }
 
 impl Remote {
-    /// Returns nothing if `origin` only works on this machine, and an error if it is not safe.
+    /// Returns nothing if `origin` only works on this machine, and an error if it is not safe, or
+    /// if `port` is not the one that phones expect. A port of 0 is any that is free, for tests.
     pub fn for_origin(
         origin: &Url,
+        port: u16,
         data_dir: &Path,
         options: Options,
     ) -> Result<Option<Self>, String> {
         let Serving::Https { domain } = Serving::from_origin(origin)? else {
             return Ok(None);
         };
+        if port != PORT && port != 0 {
+            return Err(format!(
+                "{origin} needs port {PORT} instead of {port}, because phones expect the video there"
+            ));
+        }
         Ok(Some(Self {
             https: https::Settings {
                 authority: options.acme_directory,
@@ -73,7 +80,10 @@ impl Remote {
                 .as_deref()
                 .map(parse_update_link)
                 .transpose()?,
-            router: options.router,
+            router: match options.router {
+                RouterControl::Upnp => Some(UpnpRouter::default()),
+                RouterControl::Manual => None,
+            },
         }))
     }
 
@@ -90,16 +100,30 @@ impl Remote {
         viewers: Viewers,
         stopped: impl Future<Output = io::Result<()>>,
     ) -> io::Result<()> {
-        let router = match self.router {
-            RouterControl::Upnp => Some(UpnpRouter::default()),
-            RouterControl::Manual => None,
-        };
-        let wanted = move || access.expects_visitors();
         let domain = self.https.domain.clone();
+        let look_up = || look_up(domain.clone());
+        self.serve_at(look_up, listener, app, access, viewers, stopped)
+            .await
+    }
+
+    /// Serves at the address that `look_up` finds.
+    async fn serve_at<Answer>(
+        self,
+        look_up: impl Fn() -> Answer,
+        listener: TcpListener,
+        app: App,
+        access: Access,
+        viewers: Viewers,
+        stopped: impl Future<Output = io::Result<()>>,
+    ) -> io::Result<()>
+    where
+        Answer: Future<Output = io::Result<Vec<IpAddr>>>,
+    {
+        let wanted = move || access.expects_visitors();
         let name = async {
             tokio::join!(
                 OptionFuture::from(self.update_link.map(keep_updated)),
-                watch_public_ip(domain, |ip| viewers.set_public_ip(ip.into())),
+                watch_public_ip(look_up, |ip| viewers.set_public_ip(ip.into())),
             )
         };
         let serving = https::serve(listener, app, self.https, wanted.clone());
@@ -110,7 +134,7 @@ impl Remote {
                 _ = name => Ok(()),
             }
         };
-        match router {
+        match self.router {
             Some(router) => with_open_port(router, wanted, work).await,
             None => work.await,
         }
@@ -136,14 +160,91 @@ async fn with_open_port<T>(
 
 #[cfg(test)]
 mod tests {
-    use std::time::Instant;
+    use std::{future::pending, sync::Mutex, time::Instant};
 
+    use tempfile::TempDir;
     use tokio::time::sleep;
 
     use super::*;
-    use crate::upnp::fake_gateway;
+    use crate::{access::Moment, pass::Pass, test_pattern, upnp::fake_gateway};
 
     const SECOND: Duration = Duration::from_secs(1);
+
+    const OFFER: &str = include_str!("../../api/examples/offer.sdp");
+
+    async fn eventually(check: impl AsyncFn() -> bool) {
+        let passes = async {
+            while !check().await {
+                sleep(Duration::from_millis(50)).await;
+            }
+        };
+        timeout(SECOND * 5, passes).await.expect("it happens soon");
+    }
+
+    #[tokio::test]
+    async fn phones_find_an_open_port_and_the_public_address_only_while_expected() {
+        let (gateway, router) = fake_gateway::start().await;
+        let open_ports = || gateway.settings().mappings.len();
+        let data = TempDir::new().unwrap();
+        let origin: Url = "https://cam.invalid".parse().unwrap();
+        let time = Arc::new(Mutex::new(Moment::now()));
+        let clock = Arc::clone(&time);
+        let clock = Arc::new(move || *clock.lock().unwrap());
+        let access = Access::open(data.path(), &origin, clock).unwrap();
+        let here = "127.0.0.1:0".parse().unwrap();
+        let viewers = Viewers::bind(here, Arc::new(test_pattern::start()));
+        let viewers = viewers.await.unwrap();
+        let remote = Remote {
+            https: https::Settings {
+                authority: "https://127.0.0.1:9/directory".into(),
+                ..https::Settings::new("cam.invalid".into(), data.path().to_owned())
+            },
+            update_link: None,
+            router: Some(router),
+        };
+        let listener = TcpListener::bind(here).await.unwrap();
+        let look_up = async || Ok(vec!["1.1.1.1".parse().unwrap()]);
+        let serving = remote.serve_at(
+            look_up,
+            listener,
+            App::new(),
+            access.clone(),
+            viewers.clone(),
+            pending(),
+        );
+        let story = async {
+            eventually(async || {
+                let answer = viewers.watch(OFFER, Pass::new()).await;
+                answer.unwrap().contains(" 1.1.1.1 ")
+            })
+            .await;
+            sleep(SECOND).await;
+            assert_eq!(open_ports(), 0, "nobody is expected");
+            access.new_pairing_code();
+            eventually(async || open_ports() == 2).await;
+            *time.lock().unwrap() += Duration::from_secs(10 * 60);
+            eventually(async || open_ports() == 0).await;
+        };
+        tokio::select! {
+            result = serving => panic!("it must keep serving: {result:?}"),
+            () = story => {}
+        }
+    }
+
+    #[test]
+    fn only_the_usual_port_will_do() {
+        let options = || Options {
+            update_link: None,
+            router: RouterControl::Manual,
+            acme_directory: LETS_ENCRYPT.into(),
+        };
+        let away = "https://cam.invalid".parse().unwrap();
+        let here = "http://localhost:8080".parse().unwrap();
+        let with = |origin, port| Remote::for_origin(origin, port, Path::new("/"), options());
+        assert!(with(&away, 443).unwrap().is_some());
+        assert!(with(&away, 8443).err().unwrap().contains("443"));
+        assert!(with(&here, 8080).unwrap().is_none());
+    }
 
     #[tokio::test]
     async fn the_port_is_open_only_until_the_work_is_done() {

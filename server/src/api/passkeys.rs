@@ -15,7 +15,10 @@ use webauthn_rs::prelude::{
 };
 
 use super::{session_cookie, unblocked};
-use crate::access::{Access, LoginError, PairingError, Source};
+use crate::{
+    access::{Access, LoginError, PairingError},
+    source::Source,
+};
 
 #[derive(Deserialize)]
 pub struct StartPairing {

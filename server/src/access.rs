@@ -5,13 +5,13 @@ mod pending_logins;
 mod phone;
 mod phone_file;
 mod secret;
-mod source;
 
 use std::{
     io::{self, ErrorKind},
+    ops::AddAssign,
     path::Path,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
-    time::SystemTime,
+    time::{Duration, Instant, SystemTime},
 };
 
 use url::Url;
@@ -24,7 +24,7 @@ use webauthn_rs::{
 };
 use webauthn_rs_proto::ResidentKeyRequirement;
 
-pub use self::{RevokeError::NoSuchPhone, phone::SESSION_LIFETIME, source::Source};
+pub use self::{RevokeError::NoSuchPhone, phone::SESSION_LIFETIME};
 use self::{
     pairing_code::{Attempt, PairingCode},
     pending_logins::PendingLogins,
@@ -32,12 +32,38 @@ use self::{
     phone_file::PhoneFile,
     secret::SecretHash,
 };
-use crate::pass::Pass;
+use crate::{pass::Pass, source::Source};
 
 const SERVICE_NAME: &str = "kitty-cam";
 
 /// Tells the time. Tests use one they control.
-pub type Clock = Arc<dyn Fn() -> SystemTime + Send + Sync>;
+pub type Clock = Arc<dyn Fn() -> Moment + Send + Sync>;
+
+/// The time, told in two ways.
+#[derive(Clone, Copy, Debug)]
+pub struct Moment {
+    /// For what must still be right after a restart. It can jump when the clock is set, which
+    /// happens after every start of a Pi without a battery.
+    pub date: SystemTime,
+    /// For everything else. It never jumps.
+    pub elapsed: Instant,
+}
+
+impl Moment {
+    pub fn now() -> Self {
+        Self {
+            date: SystemTime::now(),
+            elapsed: Instant::now(),
+        }
+    }
+}
+
+impl AddAssign<Duration> for Moment {
+    fn add_assign(&mut self, time: Duration) {
+        self.date += time;
+        self.elapsed += time;
+    }
+}
 
 /// Why revoking a phone did not succeed.
 #[derive(Debug, PartialEq, Eq)]
@@ -127,7 +153,7 @@ impl Access {
 
     /// Makes a code that pairs one phone within 10 minutes. Any earlier code stops working.
     pub fn new_pairing_code(&self) -> String {
-        let (typed, code) = PairingCode::new(self.now());
+        let (typed, code) = PairingCode::new(self.now().elapsed);
         self.state().code = Some(code);
         typed
     }
@@ -148,7 +174,7 @@ impl Access {
         let is_pairing = state
             .code
             .as_ref()
-            .is_some_and(|code| code.is_live(self.now()));
+            .is_some_and(|code| code.is_live(self.now().elapsed));
         is_pairing || !state.phones.is_empty()
     }
 
@@ -175,7 +201,7 @@ impl Access {
     ) -> Result<CreationChallengeResponse, PairingError> {
         let mut state = self.state();
         let is_taken = state.phones.iter().any(|phone| phone.name == name.trim());
-        let code = state.valid_code(code, self.now())?;
+        let code = state.valid_code(code, self.now().elapsed)?;
         let name = usable_name(name).ok_or(PairingError::UnusableName)?;
         if is_taken {
             return Err(PairingError::NameTaken);
@@ -200,14 +226,14 @@ impl Access {
     ) -> Result<String, PairingError> {
         let mut state = self.state();
         let mut phones = state.phones.clone();
-        let code = state.valid_code(code, self.now())?;
+        let code = state.valid_code(code, self.now().elapsed)?;
         let attempt = code.attempt.take().ok_or(PairingError::Refused)?;
         let passkey = self
             .webauthn
             .finish_passkey_registration(passkey, &attempt.registration)?;
 
         let mut phone = Phone::new(attempt.name, code.user_id, passkey);
-        let session = phone.log_in(self.now());
+        let session = phone.log_in(self.now().date);
         phones.push(phone);
         state
             .replace_phones(phones)
@@ -222,7 +248,10 @@ impl Access {
         source: Source,
     ) -> Result<(String, RequestChallengeResponse), LoginError> {
         let (options, challenge) = self.webauthn.start_discoverable_authentication()?;
-        let id = self.state().logins.add(challenge, source, self.now());
+        let id = self
+            .state()
+            .logins
+            .add(challenge, source, self.now().elapsed);
         Ok((id, options))
     }
 
@@ -233,7 +262,7 @@ impl Access {
         passkey: &PublicKeyCredential,
     ) -> Result<String, LoginError> {
         let mut state = self.state();
-        let challenge = state.logins.take(id, self.now());
+        let challenge = state.logins.take(id, self.now().elapsed);
         let challenge = challenge.ok_or(LoginError::Expired)?;
         let (user_id, _) = self
             .webauthn
@@ -248,7 +277,7 @@ impl Access {
             &phone.passkey,
         )?;
         phone.passkey.update_credential(&result);
-        let session = phone.log_in(self.now());
+        let session = phone.log_in(self.now().date);
         state.replace_phones(phones).map_err(LoginError::NotSaved)?;
         Ok(session)
     }
@@ -257,7 +286,7 @@ impl Access {
     /// lasts.
     pub fn pass(&self, session: &str) -> Option<Pass> {
         let token = SecretHash::of(session)?;
-        let now = self.now();
+        let now = self.now().date;
         let state = self.state();
         state
             .phones
@@ -265,7 +294,7 @@ impl Access {
             .find_map(|phone| phone.pass(&token, now))
     }
 
-    fn now(&self) -> SystemTime {
+    fn now(&self) -> Moment {
         (self.clock)()
     }
 
@@ -276,11 +305,7 @@ impl Access {
 }
 
 impl State {
-    fn valid_code(
-        &mut self,
-        typed: &str,
-        now: SystemTime,
-    ) -> Result<&mut PairingCode, PairingError> {
+    fn valid_code(&mut self, typed: &str, now: Instant) -> Result<&mut PairingCode, PairingError> {
         self.code
             .as_mut()
             .filter(|code| code.accepts(typed, now))

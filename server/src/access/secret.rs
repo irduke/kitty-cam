@@ -2,26 +2,19 @@
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use subtle::ConstantTimeEq;
 
 const BITS: usize = 128;
 /// Every secret is written in hexadecimal digits.
 const LENGTH: usize = BITS / 4;
 
-/// Comparing takes the same time however much is equal.
-#[derive(Clone, Serialize, Deserialize)]
+/// Comparing these may take any time, because that tells nothing about a random secret.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SecretHash([u8; 32]);
 
 impl SecretHash {
     /// Returns nothing if this cannot be a secret, without spending time on it.
     pub fn of(secret: &str) -> Option<Self> {
         (secret.len() == LENGTH).then(|| Self(Sha256::digest(secret).into()))
-    }
-}
-
-impl PartialEq for SecretHash {
-    fn eq(&self, other: &Self) -> bool {
-        self.0.ct_eq(&other.0).into()
     }
 }
 

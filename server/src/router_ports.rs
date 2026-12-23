@@ -13,7 +13,7 @@ pub enum Protocol {
 }
 
 /// A router that can pass a port on to this machine.
-pub trait Router: Send + Sync + 'static {
+pub trait HomeRouter: Send + Sync + 'static {
     /// Opens the port for `lease`. Opening an open port renews it.
     fn open(
         &self,
@@ -33,7 +33,11 @@ const RENEW_AFTER: Duration = Duration::from_secs(5 * 60);
 const RETRY_AFTER: Duration = Duration::from_secs(60);
 
 /// Keeps `port` open for both protocols while `wanted`, and closed otherwise.
-pub async fn guard(router: impl Router, port: u16, wanted: impl Fn() -> bool + Send) -> Infallible {
+pub async fn guard(
+    router: impl HomeRouter,
+    port: u16,
+    wanted: impl Fn() -> bool + Send,
+) -> Infallible {
     let mut log = ProblemLog::default();
     loop {
         let is_wanted = wanted();
@@ -63,13 +67,13 @@ pub async fn guard(router: impl Router, port: u16, wanted: impl Fn() -> bool + S
     }
 }
 
-async fn open(router: &impl Router, port: u16) -> io::Result<()> {
+async fn open(router: &impl HomeRouter, port: u16) -> io::Result<()> {
     let tcp = router.open(Protocol::Tcp, port, LEASE).await;
     let udp = router.open(Protocol::Udp, port, LEASE).await;
     tcp.and(udp)
 }
 
-async fn close(router: &impl Router, port: u16) -> io::Result<()> {
+async fn close(router: &impl HomeRouter, port: u16) -> io::Result<()> {
     let tcp = router.close(Protocol::Tcp, port).await;
     let udp = router.close(Protocol::Udp, port).await;
     tcp.and(udp)

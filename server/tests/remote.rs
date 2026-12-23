@@ -45,7 +45,7 @@ fn invitation(origin: &str) -> String {
 
 #[test]
 fn pair_says_when_there_is_no_certificate_yet() {
-    let text = invitation("https://cam.example.com");
+    let text = invitation("https://cam.invalid");
     assert!(text.contains("no certificate yet"), "{text}");
     let text = invitation("http://localhost:8080");
     assert!(!text.contains("certificate"), "{text}");
@@ -55,7 +55,7 @@ fn pair_says_when_there_is_no_certificate_yet() {
 fn an_unusable_update_link_is_refused_without_showing_it() {
     let data = TempDir::new().unwrap();
     for link in ["", "example.com/SECRET", "http://example.com/SECRET"] {
-        let output = serve(data.path(), "https://cam.example.com")
+        let output = serve(data.path(), "https://cam.invalid")
             .env("KITTYCAM_UPDATE_LINK", link)
             .output()
             .unwrap();

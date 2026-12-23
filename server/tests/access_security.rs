@@ -229,7 +229,7 @@ async fn damaged_data_stops_the_service_instead_of_forgetting_phones() {
     let file = data(&pi).join("phones.json");
     let saved = fs::read(&file).unwrap();
     fs::write(&file, &saved[..saved.len() / 2]).unwrap();
-    let clock = Arc::new(std::time::SystemTime::now);
+    let clock = Arc::new(kittycam::access::Moment::now);
     let error = Access::open(&data(&pi), &ORIGIN.parse().unwrap(), clock).err();
     let message = error.expect("the file is damaged").to_string();
     assert!(message.contains("phones.json"), "{message}");

@@ -38,7 +38,7 @@ impl Service {
             .arg("--data-dir")
             .arg(data_dir)
             .args(["serve", "--addr", "127.0.0.1:0"])
-            .args(["--origin", "https://cam.example.com"])
+            .args(["--origin", "https://cam.invalid"])
             .stdout(Stdio::null())
             .spawn()
             .unwrap();
@@ -67,7 +67,7 @@ fn pair_prints_a_qr_code_and_its_link() {
     let output = kittycam(data.path(), &["pair"]);
     assert!(output.status.success());
     let text = String::from_utf8(output.stdout).unwrap();
-    assert!(text.contains("https://cam.example.com/#pair="), "{text}");
+    assert!(text.contains("https://cam.invalid/#pair="), "{text}");
     assert!(
         text.contains('█') || text.contains('▀'),
         "a QR code: {text}"
@@ -111,7 +111,7 @@ fn only_the_service_user_can_give_commands_and_a_crash_does_not_block_restarting
 fn unencrypted_addresses_are_refused() {
     let data = TempDir::new().unwrap();
     let serve = ["serve", "--addr", "127.0.0.1:0", "--origin"];
-    for origin in ["http://cam.example.com", "https://192.0.2.1"] {
+    for origin in ["http://cam.invalid", "https://192.0.2.1"] {
         let output = kittycam(data.path(), &[&serve[..], &[origin]].concat());
         assert!(!output.status.success());
         let text = String::from_utf8(output.stderr).unwrap();
@@ -126,7 +126,7 @@ fn the_secret_update_link_is_never_shown() {
         .arg("--data-dir")
         .arg(data.path())
         .args(["serve", "--addr", "127.0.0.1:0"])
-        .args(["--origin", "https://cam.example.com"])
+        .args(["--origin", "https://cam.invalid"])
         .env(
             "KITTYCAM_UPDATE_LINK",
             "https://127.0.0.1:9/update?token=SECRET",

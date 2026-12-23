@@ -1,10 +1,6 @@
 //! Serves connections, without letting slow or silent clients tie up the server.
 
-use std::{
-    net::{IpAddr, SocketAddr},
-    sync::Arc,
-    time::Duration,
-};
+use std::{net::SocketAddr, sync::Arc, time::Duration};
 
 use axum::{Extension, Router, extract::ConnectInfo};
 use hyper_util::{
@@ -22,7 +18,7 @@ use tokio::{
 use tokio_rustls::TlsAcceptor;
 
 use super::HTTP_2;
-use crate::source::source;
+use crate::source::Source;
 
 /// How long a client may take over one step, such as sending its request's headers.
 const PATIENCE: Duration = Duration::from_secs(10);
@@ -42,12 +38,12 @@ const PAUSE_AFTER_PROBLEM: Duration = Duration::from_secs(1);
 pub async fn serve(listener: TcpListener, tls: Arc<ServerConfig>, app: Router) {
     let tls = TlsAcceptor::from(tls);
     let mut connections = JoinSet::new();
-    let mut sources: Vec<(IpAddr, AbortHandle)> = vec![];
+    let mut sources: Vec<(Source, AbortHandle)> = vec![];
     loop {
         tokio::select! {
             accepted = listener.accept() => match accepted {
                 Ok((client, peer)) => {
-                    let source = source(peer.ip());
+                    let source = Source::from(peer.ip());
                     sources.retain(|(_, connection)| !connection.is_finished());
                     let from_same = sources.iter().filter(|(other, _)| *other == source).count();
                     if sources.len() < MOST_CONNECTIONS && from_same < MOST_PER_SOURCE {
@@ -98,14 +94,19 @@ async fn serve_one(client: TcpStream, peer: SocketAddr, tls: TlsAcceptor, app: R
 
 #[cfg(test)]
 mod tests {
-    use std::io;
+    use std::{
+        io,
+        sync::atomic::{AtomicU32, Ordering::SeqCst},
+    };
 
     use axum::{
         http::{Request, Version},
         routing::get,
     };
     use bytes::Bytes;
+    use futures_util::future::join_all;
     use http_body_util::{BodyExt, Empty};
+    use hyper::client::conn::http2;
     use hyper_rustls::HttpsConnectorBuilder;
     use hyper_util::client::legacy::Client;
     use rcgen::{CertifiedKey, generate_simple_self_signed};
@@ -320,6 +321,33 @@ mod tests {
                 assert_eq!(answer.expect("others are served").1, "hello");
             }
         }
+    }
+
+    #[tokio::test]
+    async fn one_connection_gets_only_so_many_answers_at_once() {
+        let most = Arc::new(AtomicU32::new(0));
+        let seen = Arc::clone(&most);
+        let working = Arc::new(AtomicU32::new(0));
+        let app = Router::new().fallback(async move || {
+            seen.fetch_max(working.fetch_add(1, SeqCst) + 1, SeqCst);
+            sleep(Duration::from_millis(50)).await;
+            working.fetch_sub(1, SeqCst);
+        });
+        let server = Server::serving(app).await;
+        let tls = server.connect(b"h2").await;
+        let (sender, connection) = http2::handshake(TokioExecutor::new(), TokioIo::new(tls))
+            .await
+            .unwrap();
+        tokio::spawn(connection);
+        let ask = || {
+            let request = Request::get("https://localhost/").body(Empty::<Bytes>::new());
+            sender.clone().send_request(request.unwrap())
+        };
+        ask().await.expect("the client now knows the limit");
+        for answer in join_all((0..MOST_REQUESTS_AT_ONCE * 3).map(|_| ask())).await {
+            assert!(answer.unwrap().status().is_success());
+        }
+        assert_eq!(most.load(SeqCst), MOST_REQUESTS_AT_ONCE);
     }
 
     #[tokio::test]

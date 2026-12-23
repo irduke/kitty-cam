@@ -8,7 +8,7 @@ use tokio::{
 };
 
 use super::{Viewers, testing::Phone};
-use crate::{pass::Pass, test_pattern::TestPattern};
+use crate::{pass::Pass, test_pattern};
 
 const PUBLIC_IP: &str = "203.0.113.7";
 
@@ -36,7 +36,7 @@ impl HomeRouter {
 
 #[tokio::test]
 async fn a_phone_away_from_home_can_watch() {
-    let camera = Arc::new(TestPattern::start());
+    let camera = Arc::new(test_pattern::start());
     let viewers = Viewers::bind("127.0.0.1:0".parse().unwrap(), camera)
         .await
         .unwrap();

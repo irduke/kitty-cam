@@ -23,7 +23,7 @@ use tokio::{net::UdpSocket, sync::Mutex};
 use self::search::Search;
 use crate::{
     problem_log::ProblemLog,
-    router_ports::{Protocol, Router},
+    router_ports::{HomeRouter, Protocol},
 };
 
 /// How the open ports are listed on the router's own settings page.
@@ -63,7 +63,7 @@ impl UpnpRouter {
     }
 }
 
-impl Router for UpnpRouter {
+impl HomeRouter for UpnpRouter {
     async fn open(&self, protocol: Protocol, port: u16, lease: Duration) -> io::Result<()> {
         let mut memory = self.memory.lock().await;
         let gateway = memory.gateway(&self.search).await?;

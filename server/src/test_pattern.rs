@@ -3,15 +3,12 @@
 use std::{iter::from_fn, time::Duration};
 
 use tokio::{
-    sync::{
-        broadcast::{self, WeakSender},
-        watch,
-    },
+    sync::{broadcast, watch},
     time::interval,
 };
 
 use crate::{
-    camera::{Camera, Frame},
+    camera::{Frame, LiveCamera},
     h264::{Picture, Pictures},
     quality::Quality,
 };
@@ -26,46 +23,18 @@ const HIGH_CLIP: &[u8] = include_bytes!("../assets/test-pattern.h264");
 const LOW_CLIP: &[u8] = include_bytes!("../assets/test-pattern-low.h264");
 const FRAMES_PER_SECOND: u32 = 30;
 
-pub struct TestPattern {
-    frames: broadcast::Sender<Frame>,
-    quality: watch::Sender<Quality>,
+/// Starts the clip. Must be called within a Tokio runtime.
+pub fn start() -> LiveCamera {
+    LiveCamera::start(play)
 }
 
-impl TestPattern {
-    /// Starts the clip. Must be called within a Tokio runtime.
-    pub fn start() -> Self {
-        let one_second = FRAMES_PER_SECOND as usize;
-        let frames = broadcast::Sender::new(one_second);
-        let quality = watch::Sender::default();
-        tokio::spawn(play(frames.downgrade(), quality.subscribe()));
-        Self { frames, quality }
-    }
-}
-
-impl Camera for TestPattern {
-    fn watch(&self) -> broadcast::Receiver<Frame> {
-        self.frames.subscribe()
-    }
-
-    fn quality(&self) -> Quality {
-        *self.quality.borrow()
-    }
-
-    fn set_quality(&self, quality: Quality) {
-        self.quality.send_replace(quality);
-    }
-}
-
-/// Loops the clip in real time until the camera is dropped.
-async fn play(camera: WeakSender<Frame>, quality: watch::Receiver<Quality>) {
+/// Loops the clip in real time.
+async fn play(frames: broadcast::Sender<Frame>, quality: watch::Receiver<Quality>) {
     let frame_time = Duration::from_secs(1) / FRAMES_PER_SECOND;
     let mut clock = interval(frame_time);
 
     for (index, picture) in (0..).zip(pictures(quality)) {
         clock.tick().await;
-        let Some(frames) = camera.upgrade() else {
-            return;
-        };
         // Sending only fails when nobody is watching, which is fine.
         let _ = frames.send(Frame {
             data: picture.data,
@@ -107,6 +76,7 @@ fn looped(quality: Quality) -> impl Iterator<Item = Picture> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::camera::Camera;
     use tokio::{sync::broadcast::error::RecvError, time::timeout};
 
     #[test]
@@ -132,7 +102,7 @@ mod tests {
 
     #[tokio::test]
     async fn stops_when_dropped() {
-        let camera = TestPattern::start();
+        let camera = start();
         let mut frames = camera.watch();
         frames.recv().await.expect("a running camera sends frames");
 

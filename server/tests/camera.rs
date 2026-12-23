@@ -4,8 +4,7 @@ use std::time::Duration;
 
 use kittycam::{
     camera::{Camera, Frame},
-    command_camera::CommandCamera,
-    test_pattern::TestPattern,
+    command_camera, test_pattern,
 };
 use tokio::{
     sync::broadcast::Receiver,
@@ -20,25 +19,25 @@ const KEYFRAME_SLICE: u8 = 5;
 #[tokio::test]
 async fn test_pattern_behaves_like_a_camera() {
     // Longer than one loop of the clip, so that the join is covered too.
-    behaves_like_a_camera(&TestPattern::start(), Duration::from_secs(3)).await;
+    behaves_like_a_camera(&test_pattern::start(), Duration::from_secs(3)).await;
 }
 
 #[tokio::test]
 async fn a_command_behaves_like_a_camera() {
-    let camera = CommandCamera::start(ffmpeg("-t 60", "-x264-params keyint=15:repeat-headers=1"));
+    let camera = command_camera::start(ffmpeg("-t 60", "-x264-params keyint=15:repeat-headers=1"));
     behaves_like_a_camera(&camera, Duration::from_secs(3)).await;
 }
 
 #[tokio::test]
 async fn pictures_made_of_several_slices_stay_whole() {
     let several = "-x264-params keyint=15:repeat-headers=1:slices=4:aud=0";
-    let camera = CommandCamera::start(ffmpeg("-t 60", several));
+    let camera = command_camera::start(ffmpeg("-t 60", several));
     behaves_like_a_camera(&camera, Duration::from_secs(3)).await;
 }
 
 #[tokio::test]
 async fn a_command_that_stops_is_started_again() {
-    let short = CommandCamera::start(ffmpeg("-t 0.5", "-x264-params keyint=15:repeat-headers=1"));
+    let short = command_camera::start(ffmpeg("-t 0.5", "-x264-params keyint=15:repeat-headers=1"));
     let mut frames = short.watch();
     let mut last = next(&mut frames).await;
     for _ in 0..40 {
@@ -55,7 +54,7 @@ async fn a_command_that_stops_is_started_again() {
 async fn a_camera_can_be_plugged_in_later() {
     let dir = tempfile::TempDir::new().unwrap();
     let program = dir.path().join("camera");
-    let camera = CommandCamera::start(vec!["sh".into(), program.display().to_string()]);
+    let camera = command_camera::start(vec!["sh".into(), program.display().to_string()]);
     let mut frames = camera.watch();
     let early = timeout(Duration::from_secs(1), frames.recv()).await;
     assert!(early.is_err(), "viewers wait");
@@ -71,7 +70,7 @@ async fn everything_the_command_started_ends_with_the_camera() {
     let dir = tempfile::TempDir::new().unwrap();
     let pid_file = dir.path().join("pids");
     let script = format!("sleep 60 & echo $$ $! > {}; wait", pid_file.display());
-    let camera = CommandCamera::start(vec!["sh".into(), "-c".into(), script]);
+    let camera = command_camera::start(vec!["sh".into(), "-c".into(), script]);
     let pids = wait_for(|| {
         std::fs::read_to_string(&pid_file)
             .ok()

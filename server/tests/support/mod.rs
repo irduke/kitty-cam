@@ -4,7 +4,7 @@
 use std::{
     path::Path,
     sync::{Arc, Mutex},
-    time::{Duration, SystemTime},
+    time::Duration,
 };
 
 use axum::{
@@ -12,7 +12,12 @@ use axum::{
     body::{Body, to_bytes},
     http::{HeaderMap, Request, StatusCode},
 };
-use kittycam::{Asset, access::Access, router, test_pattern::TestPattern, viewers::Viewers};
+use kittycam::{
+    Asset,
+    access::{Access, Moment},
+    router, test_pattern,
+    viewers::Viewers,
+};
 use passkey::{
     authenticator::{Authenticator, UiHint, UserCheck, UserValidationMethod},
     client::{Client, DefaultClientData},
@@ -50,13 +55,13 @@ impl Response {
 pub struct Pi {
     pub access: Access,
     pub data_dir: TempDir,
-    now: Arc<Mutex<SystemTime>>,
+    now: Arc<Mutex<Moment>>,
     app: Router,
 }
 
 impl Pi {
     pub async fn start() -> Self {
-        Self::start_with(TempDir::new().unwrap(), SystemTime::now()).await
+        Self::start_with(TempDir::new().unwrap(), Moment::now()).await
     }
 
     /// Switches the Pi off and on again.
@@ -65,7 +70,7 @@ impl Pi {
         Self::start_with(self.data_dir, now).await
     }
 
-    async fn start_with(data_dir: TempDir, now: SystemTime) -> Self {
+    async fn start_with(data_dir: TempDir, now: Moment) -> Self {
         let now = Arc::new(Mutex::new(now));
         let clock = Arc::clone(&now);
         let access = Access::open(
@@ -74,7 +79,7 @@ impl Pi {
             Arc::new(move || *clock.lock().unwrap()),
         )
         .unwrap();
-        let camera = Arc::new(TestPattern::start());
+        let camera = Arc::new(test_pattern::start());
         let viewers = Viewers::bind("127.0.0.1:0".parse().unwrap(), camera)
             .await
             .unwrap();
@@ -89,6 +94,15 @@ impl Pi {
 
     pub fn wait(&self, time: Duration) {
         *self.now.lock().unwrap() += time;
+    }
+
+    /// As happens when a Pi, which has no battery, hears the right time after it started.
+    pub fn set_clock_forward(&self, by: Duration) {
+        self.now.lock().unwrap().date += by;
+    }
+
+    pub fn set_clock_back(&self, by: Duration) {
+        self.now.lock().unwrap().date -= by;
     }
 
     pub async fn send(&self, request: Request<Body>) -> Response {

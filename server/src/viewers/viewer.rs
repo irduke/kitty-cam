@@ -19,11 +19,16 @@ use crate::camera::Frame;
 /// How long a phone has to connect after making its offer.
 const TIME_TO_CONNECT: Duration = Duration::from_secs(10);
 
+/// How many addresses a phone may send from during one call. Networks change, but not this often,
+/// and each one takes time to keep track of.
+const MOST_ADDRESSES: usize = 32;
+
 pub struct Viewer {
     rtc: Rtc,
     video: Mid,
     format: Pt,
     addresses: Vec<SocketAddr>,
+    phone_addresses: Vec<SocketAddr>,
     stage: Stage,
     rtc_wake_at: Instant,
     outbox: Vec<Transmit>,
@@ -63,6 +68,7 @@ impl Viewer {
             video,
             format,
             addresses: addresses.to_vec(),
+            phone_addresses: vec![],
             stage: Stage::Connecting {
                 give_up_at: now + TIME_TO_CONNECT,
             },
@@ -124,10 +130,20 @@ impl Viewer {
             },
         );
         let is_ours = self.rtc.accepts(&input);
-        if is_ours {
+        if is_ours && self.remembers(from) {
             self.handle(input);
         }
         is_ours
+    }
+
+    /// Whether this is one of the few addresses that the phone has sent from.
+    fn remembers(&mut self, from: SocketAddr) -> bool {
+        let is_known = self.phone_addresses.contains(&from);
+        let has_room = self.phone_addresses.len() < MOST_ADDRESSES;
+        if !is_known && has_room {
+            self.phone_addresses.push(from);
+        }
+        is_known || has_room
     }
 
     pub fn show(&mut self, frame: &Frame, now: Instant) {
@@ -224,6 +240,8 @@ fn negotiated_video(rtc: &mut Rtc, offer: &str) -> Option<(Mid, Pt)> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashSet;
+
     use str0m::media::Direction;
 
     use super::*;
@@ -335,6 +353,22 @@ mod tests {
         let mut call = Call::connected();
         call.run_for(TIME_TO_CONNECT * 2);
         assert!(call.viewer.is_present());
+    }
+
+    #[test]
+    fn answers_only_so_many_addresses() {
+        let mut call = Call::start();
+        call.phone.advance(call.now);
+        let check = call.phone.outbox[0].contents.to_vec();
+        call.run_for(Duration::from_secs(1));
+        for port in 6000..7000 {
+            let from = SocketAddr::new(call.phone.address.ip(), port);
+            assert!(call.viewer.receive(from, &check, call.now), "it is ours");
+        }
+        call.viewer.advance(call.now);
+        let packets = call.viewer.take_packets();
+        let answered: HashSet<_> = packets.iter().map(|packet| packet.destination).collect();
+        assert_eq!(answered.len(), MOST_ADDRESSES - 1, "one is its own");
     }
 
     #[test]

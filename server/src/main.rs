@@ -6,19 +6,17 @@ use std::{
     path::{Path, PathBuf},
     process::ExitCode,
     sync::Arc,
-    time::SystemTime,
 };
 
 use clap::{Parser, Subcommand};
 use kittycam::{
     Asset,
-    access::Access,
+    access::{Access, Moment},
     admin::{self, Command},
     camera::Camera,
-    command_camera::CommandCamera,
+    command_camera,
     remote::{self, Remote},
-    router,
-    test_pattern::TestPattern,
+    router, test_pattern,
     viewers::Viewers,
 };
 use rust_embed::RustEmbed;
@@ -131,27 +129,34 @@ async fn serve(
     options: remote::Options,
 ) -> io::Result<()> {
     let mut terminated = signal(SignalKind::terminate())?;
+    let remote =
+        Remote::for_origin(origin, addr.port(), data_dir, options).map_err(io::Error::other)?;
+    let listener = TcpListener::bind(addr).await?;
+    let addr = listener.local_addr()?;
+    let access = Access::open(data_dir, origin, Arc::new(Moment::now))?;
+    let camera: Arc<dyn Camera> = match camera {
+        Some(CameraCommand(words)) => Arc::new(command_camera::start(words)),
+        None => Arc::new(test_pattern::start()),
+    };
+    let viewers = Viewers::bind(addr, camera).await?;
     let stopped = async {
         tokio::select! {
             _ = terminated.recv() => Ok(()),
             result = ctrl_c() => result,
+            // Whoever started the service then starts it again.
+            () = viewers.stopped() => Err(io::Error::other("the video has stopped")),
         }
     };
-    let remote = Remote::for_origin(origin, data_dir, options).map_err(io::Error::other)?;
-    let listener = TcpListener::bind(addr).await?;
-    let addr = listener.local_addr()?;
-    let access = Access::open(data_dir, origin, Arc::new(SystemTime::now))?;
-    let camera: Arc<dyn Camera> = match camera {
-        Some(CameraCommand(words)) => Arc::new(CommandCamera::start(words)),
-        None => Arc::new(TestPattern::start()),
-    };
-    let viewers = Viewers::bind(addr, camera).await?;
     let certificate = remote.as_ref().map(Remote::certificate);
     admin::listen(data_dir, access.clone(), certificate)?;
     println!("kitty-cam listening on {}://{addr}", origin.scheme());
     let app = router(find_asset, viewers.clone(), access.clone());
     match remote {
-        Some(remote) => remote.serve(listener, app, access, viewers, stopped).await,
+        Some(remote) => {
+            remote
+                .serve(listener, app, access, viewers.clone(), stopped)
+                .await
+        }
         None => tokio::select! {
             result = axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>()) => result,
             result = stopped => result,

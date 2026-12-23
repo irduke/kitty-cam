@@ -1,6 +1,6 @@
 //! The code that lets one new phone in.
 
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant};
 
 use webauthn_rs::prelude::{PasskeyRegistration, Uuid};
 
@@ -10,7 +10,7 @@ const LIFETIME: Duration = Duration::from_secs(10 * 60);
 
 pub struct PairingCode {
     secret: SecretHash,
-    expires_at: SystemTime,
+    expires_at: Instant,
     /// The same for every attempt, so that a phone which tries again replaces its passkey
     /// instead of keeping a second one that does not work.
     pub user_id: Uuid,
@@ -25,7 +25,7 @@ pub struct Attempt {
 
 impl PairingCode {
     /// Returns the code to type and what to remember of it.
-    pub fn new(now: SystemTime) -> (String, Self) {
+    pub fn new(now: Instant) -> (String, Self) {
         let (typed, secret) = new_secret();
         let code = Self {
             secret,
@@ -36,11 +36,11 @@ impl PairingCode {
         (typed, code)
     }
 
-    pub fn accepts(&self, typed: &str, now: SystemTime) -> bool {
+    pub fn accepts(&self, typed: &str, now: Instant) -> bool {
         self.is_live(now) && SecretHash::of(typed).as_ref() == Some(&self.secret)
     }
 
-    pub fn is_live(&self, now: SystemTime) -> bool {
+    pub fn is_live(&self, now: Instant) -> bool {
         now < self.expires_at
     }
 }

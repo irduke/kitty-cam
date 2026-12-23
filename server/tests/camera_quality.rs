@@ -9,9 +9,9 @@ use std::{
 
 use kittycam::{
     camera::{Camera, Frame},
-    command_camera::CommandCamera,
+    command_camera,
     quality::Quality,
-    test_pattern::TestPattern,
+    test_pattern,
 };
 use tempfile::TempDir;
 use tokio::{
@@ -21,7 +21,7 @@ use tokio::{
 
 #[tokio::test]
 async fn test_pattern_changes_quality() {
-    changes_quality(&TestPattern::start()).await;
+    changes_quality(&test_pattern::start()).await;
 }
 
 #[tokio::test]
@@ -29,7 +29,7 @@ async fn a_command_changes_quality() {
     let command = "ffmpeg -loglevel error -re -f lavfi -i testsrc2=size={width}x{height}:rate=30 \
                    -pix_fmt yuv420p -c:v libx264 -profile:v baseline -tune zerolatency \
                    -b:v {bitrate} -g 15 -flush_packets 1 -f h264 -";
-    changes_quality(&CommandCamera::start(words(command))).await;
+    changes_quality(&command_camera::start(words(command))).await;
 }
 
 async fn changes_quality(camera: &dyn Camera) {
@@ -96,7 +96,7 @@ impl FussyCamera {
     /// Changes the quality back and forth, and checks that each command runs once, alone.
     async fn check_changes(&self, linger: &str, limit: Duration) {
         let command = self.command("{width}x{height} {bitrate}", linger);
-        let camera = CommandCamera::start(command);
+        let camera = command_camera::start(command);
         let (high, low) = ("1280x720 3000000", "640x360 600000");
         let mut expected = vec![high];
         assert_eq!(self.notes_after(1, limit).await, expected);
@@ -129,7 +129,7 @@ async fn everything_the_old_command_started_has_ended_before_the_new_one_starts(
 #[tokio::test]
 async fn a_command_that_has_only_one_quality_is_left_running() {
     let fussy = FussyCamera::new();
-    let camera = CommandCamera::start(fussy.command("only one", "exec sleep 60"));
+    let camera = command_camera::start(fussy.command("only one", "exec sleep 60"));
     fussy.notes_after(1, Duration::from_secs(3)).await;
     camera.set_quality(Quality::Low);
     sleep(Duration::from_millis(300)).await;
@@ -139,7 +139,7 @@ async fn a_command_that_has_only_one_quality_is_left_running() {
 #[tokio::test]
 async fn choosing_the_same_quality_again_changes_nothing() {
     let fussy = FussyCamera::new();
-    let camera = CommandCamera::start(fussy.command("{width}", "exec sleep 60"));
+    let camera = command_camera::start(fussy.command("{width}", "exec sleep 60"));
     fussy.notes_after(1, Duration::from_secs(3)).await;
     camera.set_quality(Quality::High);
     sleep(Duration::from_millis(300)).await;
@@ -151,7 +151,7 @@ async fn a_failing_command_is_tried_at_once_in_a_new_quality() {
     let dir = TempDir::new().unwrap();
     let notes = dir.path().join("notes");
     let script = format!("echo {{width}} >>{}", notes.display());
-    let camera = CommandCamera::start(vec!["sh".into(), "-c".into(), script]);
+    let camera = command_camera::start(vec!["sh".into(), "-c".into(), script]);
     // It has failed twice by now, and pauses for a second.
     sleep(Duration::from_millis(800)).await;
     camera.set_quality(Quality::Low);

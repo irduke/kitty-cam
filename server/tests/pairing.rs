@@ -84,6 +84,18 @@ async fn a_code_expires_after_ten_minutes() {
 }
 
 #[tokio::test]
+async fn setting_the_clock_does_not_change_how_long_a_code_lasts() {
+    for set_clock in [Pi::set_clock_forward, Pi::set_clock_back] {
+        let pi = Pi::start().await;
+        let code = pi.access.new_pairing_code();
+        set_clock(&pi, MINUTE * 60 * 48);
+        assert_eq!(start_pairing(&pi, &code).await, StatusCode::OK);
+        pi.wait(MINUTE * 10);
+        assert_eq!(start_pairing(&pi, &code).await, StatusCode::FORBIDDEN);
+    }
+}
+
+#[tokio::test]
 async fn a_code_pairs_only_one_phone() {
     let pi = Pi::start().await;
     let code = pi.access.new_pairing_code();

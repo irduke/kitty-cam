@@ -50,18 +50,14 @@ where
     }
 }
 
-/// Looks up `name` now and every minute, and reports the public address it has. When there is
-/// none, whatever was reported before still counts. Never returns.
-pub async fn watch_public_ip(name: String, report: impl Fn(Ipv4Addr)) {
-    watch(|| look_up(name.clone()), report).await;
-}
-
-async fn look_up(name: String) -> io::Result<Vec<IpAddr>> {
+pub async fn look_up(name: String) -> io::Result<Vec<IpAddr>> {
     let addresses = lookup_host((name, 0)).await?;
     Ok(addresses.map(|address| address.ip()).collect())
 }
 
-async fn watch<Answer>(look_up: impl Fn() -> Answer, report: impl Fn(Ipv4Addr))
+/// Looks up the home's name now and every minute, and reports the public address it has. When there
+/// is none, whatever was reported before still counts. Never returns.
+pub async fn watch_public_ip<Answer>(look_up: impl Fn() -> Answer, report: impl Fn(Ipv4Addr))
 where
     Answer: Future<Output = io::Result<Vec<IpAddr>>>,
 {
@@ -132,7 +128,7 @@ mod tests {
         let report = |ip: Ipv4Addr| reported.borrow_mut().push(ip.to_string());
 
         let five_minutes_and_a_bit = LOOK_UP_EVERY * 11 / 2;
-        timeout(five_minutes_and_a_bit, watch(look_up, report))
+        timeout(five_minutes_and_a_bit, watch_public_ip(look_up, report))
             .await
             .expect_err("it never returns");
 
@@ -143,7 +139,7 @@ mod tests {
     #[tokio::test]
     async fn a_name_that_leads_home_reports_nothing() {
         let report = |ip| panic!("{ip} is not public");
-        let watching = tokio::spawn(watch_public_ip("localhost".into(), report));
+        let watching = tokio::spawn(watch_public_ip(|| look_up("localhost".into()), report));
         sleep(Duration::from_millis(200)).await;
         assert!(!watching.is_finished());
     }
