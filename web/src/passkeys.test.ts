@@ -1,0 +1,91 @@
+import { expect, test, vi } from 'vitest';
+import { logIn, pairPhone, type Passkeys } from './passkeys';
+
+const credential = { id: 'credential' };
+const cancelled = new DOMException('cancelled', 'NotAllowedError');
+
+const passkeys = (): Passkeys => ({
+  create: vi.fn(async () => credential),
+  get: vi.fn(async () => credential),
+});
+
+/** A Pi that gives each path its own response, and records what it was sent. */
+function fakePi(responses: Record<string, () => Response>) {
+  const received: [string, unknown][] = [];
+  const fetcher = async (path: string, init: RequestInit) => {
+    expect(init.method).toBe('POST');
+    expect(init.headers).toEqual({ 'Content-Type': 'application/json' });
+    expect(init.signal).toBeInstanceOf(AbortSignal);
+    received.push([path, JSON.parse(init.body as string)]);
+    return responses[path]!();
+  };
+  return { fetcher, received };
+}
+
+const status = (code: number) => () => new Response(null, { status: code });
+const json = (body: unknown) => () => Response.json(body);
+
+const pairingStart = { '/api/pairing/start': json({ publicKey: { challenge: 'c' } }) };
+const loginStart = {
+  '/api/login/start': json({ id: 'attempt', options: { publicKey: { challenge: 'c' } } }),
+};
+
+test('pairs by creating a passkey', async () => {
+  const pi = fakePi({ ...pairingStart, '/api/pairing/finish': status(204) });
+  const keys = passkeys();
+  expect(await pairPhone('code', 'My iPhone', keys, pi.fetcher)).toBe('paired');
+  expect(keys.create).toHaveBeenCalledExactlyOnceWith({ challenge: 'c' });
+  expect(pi.received).toEqual([
+    ['/api/pairing/start', { code: 'code' }],
+    ['/api/pairing/finish', { code: 'code', name: 'My iPhone', credential }],
+  ]);
+});
+
+test('does not ask for Face ID when the code is rejected', async () => {
+  const keys = passkeys();
+  const pi = fakePi({ '/api/pairing/start': status(403) });
+  expect(await pairPhone('code', 'My iPhone', keys, pi.fetcher)).toBe('code-rejected');
+  expect(keys.create).not.toHaveBeenCalled();
+});
+
+test.each([
+  [400, 'name-rejected'],
+  [403, 'code-rejected'],
+  [409, 'name-taken'],
+  [500, 'failed'],
+])('pairing that ends with %i is %s', async (code, result) => {
+  const pi = fakePi({ ...pairingStart, '/api/pairing/finish': status(code) });
+  expect(await pairPhone('code', 'My iPhone', passkeys(), pi.fetcher)).toBe(result);
+});
+
+test('logs in with a passkey', async () => {
+  const pi = fakePi({ ...loginStart, '/api/login/finish': status(204) });
+  const keys = passkeys();
+  expect(await logIn(keys, pi.fetcher)).toBe('logged-in');
+  expect(keys.get).toHaveBeenCalledExactlyOnceWith({ challenge: 'c' });
+  expect(pi.received).toEqual([
+    ['/api/login/start', {}],
+    ['/api/login/finish', { id: 'attempt', credential }],
+  ]);
+});
+
+test.each([
+  [401, 'not-paired'],
+  [500, 'failed'],
+])('a login that ends with %i is %s', async (code, result) => {
+  const pi = fakePi({ ...loginStart, '/api/login/finish': status(code) });
+  expect(await logIn(passkeys(), pi.fetcher)).toBe(result);
+});
+
+test('says when Face ID was cancelled', async () => {
+  const keys = { create: () => Promise.reject(cancelled), get: () => Promise.reject(cancelled) };
+  const pi = fakePi({ ...pairingStart, ...loginStart });
+  expect(await pairPhone('code', 'My iPhone', keys, pi.fetcher)).toBe('face-id-unfinished');
+  expect(await logIn(keys, pi.fetcher)).toBe('face-id-unfinished');
+});
+
+test('fails without throwing when the network does', async () => {
+  const offline = () => Promise.reject(new TypeError('network'));
+  expect(await pairPhone('code', 'My iPhone', passkeys(), offline)).toBe('failed');
+  expect(await logIn(passkeys(), offline)).toBe('failed');
+});

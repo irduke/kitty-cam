@@ -1,0 +1,53 @@
+import { seesMovingPicture } from './moving-picture';
+import { expect, Phone, test } from './pi';
+
+test('scanning the pairing code sets up the phone and shows the video', async ({ pi, newPhone }) => {
+  await newPhone.pair(pi, 'Kitchen iPhone');
+  await seesMovingPicture(newPhone.page, 5000);
+  expect(await pi.command('phones')).toContain('Kitchen iPhone');
+});
+
+test('the pairing code does not stay in the address bar', async ({ pi, newPhone }) => {
+  await newPhone.page.goto(await pi.pairingLink());
+  await expect(newPhone.page.getByLabel('Phone name')).toBeVisible();
+  expect(newPhone.page.url()).toBe(`${pi.origin}/`);
+});
+
+test('a pairing code works only once', async ({ pi, newPhone, browser }) => {
+  const link = await pi.pairingLink();
+  await newPhone.page.goto(link);
+  await newPhone.page.getByRole('button', { name: 'Pair this phone' }).click();
+  await seesMovingPicture(newPhone.page, 5000);
+
+  const stranger = await Phone.another(browser);
+  await stranger.page.goto(link);
+  await stranger.page.getByRole('button', { name: 'Pair this phone' }).click();
+  await expect(stranger.page.getByRole('alert')).toHaveText(
+    'This pairing code has expired or was already used.',
+  );
+  expect((await pi.command('phones')).trim().split('\n')).toHaveLength(1);
+});
+
+test('a cancelled Face ID can be tried again', async ({ pi, newPhone }) => {
+  await newPhone.recognisesFace(false);
+  await newPhone.page.goto(await pi.pairingLink());
+  await newPhone.page.getByRole('button', { name: 'Pair this phone' }).click();
+  await expect(newPhone.page.getByRole('alert')).toHaveText('Face ID did not finish. Try again.');
+
+  await newPhone.recognisesFace(true);
+  await newPhone.page.getByRole('button', { name: 'Pair this phone' }).click();
+  await seesMovingPicture(newPhone.page, 5000);
+});
+
+test('two phones cannot have the same name', async ({ pi, phone, browser }) => {
+  const second = await Phone.another(browser);
+  await second.page.goto(await pi.pairingLink());
+  await second.page.getByLabel('Phone name').fill('My iPhone');
+  await second.page.getByRole('button', { name: 'Pair this phone' }).click();
+  await expect(second.page.getByRole('alert')).toHaveText('Another phone already has this name.');
+
+  await second.page.getByLabel('Phone name').fill('Other iPhone');
+  await second.page.getByRole('button', { name: 'Pair this phone' }).click();
+  await seesMovingPicture(second.page, 5000);
+  await seesMovingPicture(phone.page, 5000);
+});

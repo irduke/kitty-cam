@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './pi';
 
 test('the page loads and shows that the Pi is online', async ({ page }) => {
   await page.goto('/');

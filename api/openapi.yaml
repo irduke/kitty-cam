@@ -36,5 +36,81 @@ paths:
               schema: { type: string }
         '400':
           description: The offer is not valid SDP, or does not accept H.264 video.
+        '401':
+          description: The phone is not logged in.
         '415':
           description: The body is not application/sdp.
+  /api/pairing/start:
+    post:
+      summary: Begin registering a passkey for a new phone
+      description: The code stays usable until pairing finishes, so a cancelled Face ID can be retried.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties:
+                code: { type: string }
+      responses:
+        '200':
+          description: '`{ "publicKey": … }`, the options for `navigator.credentials.create`, in JSON form.'
+          content: { application/json: { schema: { type: object } } }
+        '403':
+          description: The code is wrong, expired or already used.
+  /api/pairing/finish:
+    post:
+      summary: Finish pairing, use up the code and log in
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code, name, credential]
+              properties:
+                code: { type: string }
+                name: { type: string, minLength: 1, maxLength: 40, description: Unique on this Pi. }
+                credential: { type: object, description: The new passkey, in JSON form. }
+      responses:
+        '204':
+          description: Paired. Sets the session cookie.
+        '400':
+          description: The name is empty, too long or contains control characters.
+        '403':
+          description: The code or the passkey was not accepted.
+        '409':
+          description: Another phone already has this name. The code is still usable.
+  /api/login/start:
+    post:
+      summary: Begin logging in
+      responses:
+        '200':
+          description: The login attempt, and the options for `navigator.credentials.get`.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, options]
+                properties:
+                  id: { type: string }
+                  options: { type: object }
+  /api/login/finish:
+    post:
+      summary: Finish logging in
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id, credential]
+              properties:
+                id: { type: string }
+                credential: { type: object }
+      responses:
+        '204':
+          description: Logged in. Sets the session cookie, which lasts 24 hours.
+        '401':
+          description: The attempt is unknown or expired, or the passkey was not accepted.
