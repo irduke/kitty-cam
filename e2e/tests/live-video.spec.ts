@@ -39,3 +39,24 @@ test('says so when the video cannot start', async ({ phone: { page } }) => {
   await page.goto('/');
   await expect(page.getByRole('alert')).toHaveText('Video unavailable');
 });
+
+test('an iPhone may play the video by itself, inside the page', async ({ phone: { page } }) => {
+  // Safari on iPhone needs both of these. Without them it shows its own full screen player.
+  await expect(liveVideo(page)).toHaveJSProperty('muted', true);
+  await expect(liveVideo(page)).toHaveAttribute('playsinline');
+});
+
+test('a video that was paused in the background plays again', async ({ phone: { page } }) => {
+  await seesMovingPicture(page, 5000);
+  const becomes = (state: DocumentVisibilityState) =>
+    page.evaluate((visibilityState) => {
+      Object.defineProperty(document, 'visibilityState', { value: visibilityState, configurable: true });
+      document.dispatchEvent(new Event('visibilitychange'));
+    }, state);
+  await becomes('hidden');
+  await liveVideo(page).evaluate((video: HTMLVideoElement) => video.pause());
+  await page.waitForTimeout(1500); // Longer than the player waits before it plays again by itself.
+  await expect(liveVideo(page)).toHaveJSProperty('paused', true);
+  await becomes('visible');
+  await seesMovingPicture(page, 2000);
+});
