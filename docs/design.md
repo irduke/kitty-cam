@@ -30,3 +30,5 @@ Real iPhone Safari, the physical camera, the router, and cellular viewing.
 
 ## Open
 Pi model, camera, and domain name.
+
+Later ideas are in [nice to have](nice-to-have.md).
