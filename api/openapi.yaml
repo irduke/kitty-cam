@@ -1,0 +1,18 @@
+openapi: 3.1.0
+info:
+  title: kitty-cam API
+  version: 0.0.0
+paths:
+  /api/status:
+    get:
+      summary: Whether the Pi service is up
+      responses:
+        '200':
+          description: The service is running. See examples/status.json, which both test suites use.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: { const: online }

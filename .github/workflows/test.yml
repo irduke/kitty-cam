@@ -1,0 +1,19 @@
+name: test
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup update stable && rustup default stable && rustup component add clippy rustfmt
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: make setup
+      - run: cd e2e && npx playwright install --with-deps chromium
+      - run: make test
