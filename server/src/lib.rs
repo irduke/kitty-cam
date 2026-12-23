@@ -3,10 +3,13 @@
 pub mod access;
 pub mod camera;
 pub mod domain_name;
+mod private_files;
 pub mod router_ports;
+pub mod serving;
 pub mod test_pattern;
 pub mod upnp;
 pub mod viewers;
+mod wanted;
 
 use axum::{
     Json, Router,

@@ -2,7 +2,9 @@
 
 use std::{io, time::Duration};
 
-use tokio::time::{sleep, timeout};
+use tokio::time::timeout;
+
+use crate::wanted::until;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Protocol {
@@ -27,7 +29,6 @@ pub trait Router: Send + Sync + 'static {
 const LEASE: Duration = Duration::from_secs(60 * 60);
 const REPEAT_AFTER: Duration = Duration::from_secs(30 * 60);
 const RETRY_AFTER: Duration = Duration::from_secs(60);
-const CHECK_EVERY: Duration = Duration::from_secs(1);
 
 /// Keeps `port` open for both protocols while `wanted`, and closed otherwise. Never returns.
 pub async fn guard(router: impl Router, port: u16, wanted: impl Fn() -> bool + Send) {
@@ -45,13 +46,8 @@ pub async fn guard(router: impl Router, port: u16, wanted: impl Fn() -> bool + S
                 RETRY_AFTER
             }
         };
-        let until_changed = async {
-            while wanted() == is_wanted {
-                sleep(CHECK_EVERY).await;
-            }
-        };
         // Either way, it is time to act again.
-        let _ = timeout(pause, until_changed).await;
+        let _ = timeout(pause, until(&wanted, !is_wanted)).await;
     }
 }
 
