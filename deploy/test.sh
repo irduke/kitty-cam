@@ -22,22 +22,25 @@ newest=$(grep -aoE 'GLIBC_2\.[0-9]+' "$unpacked/usr/bin/kittycam" | sort -uV | t
 [ "$(cat "$unpacked/DEBIAN/conffiles")" = /etc/kittycam.conf ] || fail "updates keep the settings"
 [ "$(stat -c %a "$unpacked/etc/kittycam.conf")" = 600 ] || fail "the settings are private"
 
-systemd-analyze verify --man=no --root="$unpacked" kittycam.service ||
-  fail "the service file is valid"
+# systemd only warns about misspelt settings, so any remark about this file is a failure.
+sed "s#=/usr/bin/#=$unpacked/usr/bin/#" "$unpacked/usr/lib/systemd/system/kittycam.service" \
+  >"$unpacked/kittycam.service"
+remarks=$(systemd-analyze verify --man=no "$unpacked/kittycam.service" 2>&1 || true)
+[[ $remarks != *kittycam.service* ]] || fail "the service file is not valid: $remarks"
 
-run() {
-  qemu-aarch64-static -L /usr/aarch64-linux-gnu "$unpacked/usr/bin/kittycam" \
-    --data-dir "$unpacked/data" "$@"
-}
-run --help >/dev/null || fail "the program starts on ARM"
-run serve --addr 127.0.0.1:18600 --origin http://localhost:18600 &
+kittycam=(qemu-aarch64-static -L /usr/aarch64-linux-gnu "$unpacked/usr/bin/kittycam"
+  --data-dir "$unpacked/data")
+"${kittycam[@]}" --help >/dev/null || fail "the program starts on ARM"
+"${kittycam[@]}" serve --addr 127.0.0.1:18600 --origin http://localhost:18600 &
 service=$!
-trap 'kill $service; rm -rf "$unpacked"' EXIT
+trap 'kill $service 2>/dev/null || true; rm -rf "$unpacked"' EXIT
 for _ in $(seq 100); do
   curl -fs http://127.0.0.1:18600/api/status >/dev/null && break
   sleep 0.2
 done
 curl -fsS http://127.0.0.1:18600/ | grep -q kitty-cam || fail "it serves the web app"
-run pair | grep -q '#pair=' || fail "it can pair a phone"
+"${kittycam[@]}" pair | grep -q '#pair=' || fail "it can pair a phone"
+kill $service
+wait $service || fail "it stops cleanly"
 
 echo "The package works."
