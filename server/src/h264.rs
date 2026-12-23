@@ -37,6 +37,11 @@ impl Pictures {
         self.access_units.arriving.extend_from_slice(stream);
     }
 
+    /// How many bytes of the picture that is still arriving are held.
+    pub fn unfinished(&self) -> usize {
+        self.access_units.arriving.len()
+    }
+
     /// Makes an access unit into a picture, unless no viewer could show it yet.
     fn complete(&mut self, access_unit: &Bytes) -> Option<Picture> {
         let units: Vec<_> = nal_units(access_unit).collect();

@@ -1,21 +1,215 @@
 //! Any camera that has a command which writes H.264 video to its standard output.
 
-use tokio::sync::broadcast;
+use std::{
+    convert::Infallible,
+    io::{Error, ErrorKind, Result},
+    process::Stdio,
+    time::Duration,
+};
 
-use crate::camera::{Camera, Frame};
+use tokio::{
+    io::{AsyncRead, AsyncReadExt},
+    process::Command,
+    sync::broadcast,
+    task::JoinHandle,
+    time::{Instant, sleep, timeout},
+};
 
-pub struct CommandCamera;
+use crate::{
+    camera::{Camera, Frame},
+    h264::{Picture, Pictures},
+};
+
+/// About a second of video.
+const FRAMES_KEPT: usize = 30;
+const READ_SIZE: usize = 16 * 1024;
+/// Far more than any real picture, so whatever is arriving is not video.
+const LARGEST_PICTURE: usize = 4 * 1024 * 1024;
+const LONGEST_SILENCE: Duration = Duration::from_secs(10);
+const PAUSE_BETWEEN_RUNS: Duration = Duration::from_millis(500);
+/// Video clocks tick 90,000 times a second, and pictures on the same tick would become one.
+const SMALLEST_GAP: Duration = Duration::from_millis(1);
+
+pub struct CommandCamera {
+    frames: broadcast::Sender<Frame>,
+    running: JoinHandle<()>,
+}
 
 impl CommandCamera {
     /// Runs `command`, a program and its arguments, and runs it again whenever it stops.
     /// Must be called within a Tokio runtime.
-    pub fn start(_command: Vec<String>) -> Self {
-        Self
+    pub fn start(command: Vec<String>) -> Self {
+        let frames = broadcast::Sender::new(FRAMES_KEPT);
+        let running = tokio::spawn(keep_running(command, frames.clone()));
+        Self { frames, running }
     }
 }
 
 impl Camera for CommandCamera {
     fn watch(&self) -> broadcast::Receiver<Frame> {
-        unimplemented!()
+        self.frames.subscribe()
+    }
+}
+
+impl Drop for CommandCamera {
+    fn drop(&mut self) {
+        self.running.abort();
+    }
+}
+
+async fn keep_running(command: Vec<String>, frames: broadcast::Sender<Frame>) {
+    let mut words = command.iter();
+    let program = words.next().map_or("", String::as_str);
+    let mut command = Command::new(program);
+    command
+        .args(words)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .kill_on_drop(true);
+    let mut clock = Clock::start();
+
+    loop {
+        let Err(problem) = run(&mut command, &frames, &mut clock).await;
+        eprintln!("camera command {program:?}: {problem}, trying again");
+        sleep(PAUSE_BETWEEN_RUNS).await;
+    }
+}
+
+/// Runs the command until there is a problem. By then the command has ended or been killed.
+async fn run(
+    command: &mut Command,
+    frames: &broadcast::Sender<Frame>,
+    clock: &mut Clock,
+) -> Result<Infallible> {
+    let mut process = command.spawn()?;
+    let output = process.stdout.take().expect("the output is piped");
+    film(output, frames, clock).await
+}
+
+/// Sends every picture in `output` as it arrives, until there is a problem.
+async fn film(
+    mut output: impl AsyncRead + Unpin,
+    frames: &broadcast::Sender<Frame>,
+    clock: &mut Clock,
+) -> Result<Infallible> {
+    let mut pictures = Pictures::default();
+    loop {
+        let picture = timeout(LONGEST_SILENCE, next_picture(&mut output, &mut pictures))
+            .await
+            .map_err(|_| Error::new(ErrorKind::TimedOut, "no pictures for too long"))??;
+        // Sending only fails when nobody is watching, which is fine.
+        let _ = frames.send(Frame {
+            data: picture.data,
+            timestamp: clock.next_timestamp(),
+            is_keyframe: picture.is_keyframe,
+        });
+    }
+}
+
+async fn next_picture(
+    output: &mut (impl AsyncRead + Unpin),
+    pictures: &mut Pictures,
+) -> Result<Picture> {
+    let mut buffer = [0; READ_SIZE];
+    loop {
+        if let Some(picture) = pictures.next() {
+            return Ok(picture);
+        }
+        if pictures.unfinished() > LARGEST_PICTURE {
+            let problem = "the output is not H.264 video";
+            return Err(Error::new(ErrorKind::InvalidData, problem));
+        }
+        match output.read(&mut buffer).await? {
+            0 => return Err(Error::new(ErrorKind::UnexpectedEof, "the video ended")),
+            length => pictures.push(&buffer[..length]),
+        }
+    }
+}
+
+/// Gives each picture the time it arrived, counted from when the camera started.
+struct Clock {
+    started: Instant,
+    earliest_next: Duration,
+}
+
+impl Clock {
+    fn start() -> Self {
+        Self {
+            started: Instant::now(),
+            earliest_next: Duration::ZERO,
+        }
+    }
+
+    fn next_timestamp(&mut self) -> Duration {
+        let timestamp = self.started.elapsed().max(self.earliest_next);
+        self.earliest_next = timestamp + SMALLEST_GAP;
+        timestamp
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use tokio::io::{duplex, repeat};
+
+    use super::*;
+
+    async fn film_until_problem(output: impl AsyncRead + Unpin) -> (Vec<Frame>, ErrorKind) {
+        let frames = broadcast::Sender::new(100);
+        let mut filmed = frames.subscribe();
+        let Err(problem) = film(output, &frames, &mut Clock::start()).await;
+        let filmed = std::iter::from_fn(|| filmed.try_recv().ok()).collect();
+        (filmed, problem.kind())
+    }
+
+    #[tokio::test]
+    async fn pictures_that_arrive_together_get_separate_timestamps() {
+        let clip: &[u8] = include_bytes!("../assets/test-pattern.h264");
+
+        let (frames, problem) = film_until_problem(clip).await;
+
+        assert_eq!(problem, ErrorKind::UnexpectedEof);
+        assert_eq!(frames.len(), 59, "the last picture may have been cut short");
+        for pair in frames.windows(2) {
+            assert!(pair[1].timestamp - pair[0].timestamp >= SMALLEST_GAP);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn gives_up_on_a_silent_command() {
+        let (_command, output) = duplex(1);
+        let started = Instant::now();
+
+        let (_, problem) = film_until_problem(output).await;
+
+        assert_eq!(problem, ErrorKind::TimedOut);
+        assert_eq!(started.elapsed(), LONGEST_SILENCE);
+    }
+
+    #[tokio::test]
+    async fn gives_up_on_endless_output_without_pictures() {
+        let (_, problem) = film_until_problem(repeat(b'?')).await;
+        assert_eq!(problem, ErrorKind::InvalidData);
+    }
+
+    #[tokio::test]
+    async fn a_command_without_video_is_ended_before_the_next_run() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let pid_file = dir.path().join("pids");
+        let script = format!("echo $$ >> {}; exec sleep 60 >&-", pid_file.display());
+        let _camera = CommandCamera::start(vec!["sh".into(), "-c".into(), script]);
+
+        let first = timeout(Duration::from_secs(5), async {
+            loop {
+                let pids = std::fs::read_to_string(&pid_file).unwrap_or_default();
+                if let [first, _second, ..] = pids.lines().collect::<Vec<_>>()[..] {
+                    return first.to_owned();
+                }
+                sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("the command runs again");
+
+        assert!(!std::path::Path::new("/proc").join(first).exists());
     }
 }

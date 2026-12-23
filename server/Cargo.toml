@@ -19,4 +19,5 @@ tokio = { version = "1.55.0", features = ["macros", "rt-multi-thread", "net", "s
 
 [dev-dependencies]
 tempfile = "3.27.0"
+tokio = { version = "1.55.0", features = ["test-util"] }
 tower = { version = "0.5.3", features = ["util"] }
