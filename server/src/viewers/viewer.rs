@@ -401,17 +401,17 @@ mod tests {
 
     #[test]
     fn an_offer_of_more_than_one_video_is_refused() {
-        let (_, offer) = Phone::new(PHONE.parse().unwrap(), Instant::now());
-        let (session, video) = offer.split_at(offer.find("m=video").unwrap());
-        let two = format!("{session}{video}{}", video.replace("a=mid:", "a=mid:x"));
-        let viewer = Viewer::from_offer(&two, &[SERVER.parse().unwrap()], Instant::now());
+        let now = Instant::now();
+        let videos = [Direction::RecvOnly; 2];
+        let (_, offer) = Phone::offering(&videos, PHONE.parse().unwrap(), now);
+        let viewer = Viewer::from_offer(&offer, &[SERVER.parse().unwrap()], now);
         assert_eq!(viewer.err(), Some(UnusableOffer));
     }
 
     #[test]
     fn a_phone_that_will_not_receive_video_is_refused() {
         for direction in [Direction::SendOnly, Direction::Inactive] {
-            let (_, offer) = Phone::offering(direction, PHONE.parse().unwrap(), Instant::now());
+            let (_, offer) = Phone::offering(&[direction], PHONE.parse().unwrap(), Instant::now());
             let viewer = Viewer::from_offer(&offer, &[SERVER.parse().unwrap()], Instant::now());
             assert_eq!(viewer.err(), Some(UnusableOffer), "{direction}");
         }

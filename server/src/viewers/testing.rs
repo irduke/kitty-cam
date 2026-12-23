@@ -28,13 +28,16 @@ pub struct Phone {
 impl Phone {
     /// Returns the phone and its offer.
     pub fn new(address: SocketAddr, now: Instant) -> (Self, String) {
-        Self::offering(Direction::RecvOnly, address, now)
+        Self::offering(&[Direction::RecvOnly], address, now)
     }
 
-    pub fn offering(direction: Direction, address: SocketAddr, now: Instant) -> (Self, String) {
+    /// Offers one video in each of the given directions.
+    pub fn offering(directions: &[Direction], address: SocketAddr, now: Instant) -> (Self, String) {
         let mut rtc = Rtc::builder().clear_codecs().enable_h264(true).build(now);
         let mut change = rtc.sdp_api();
-        change.add_media(MediaKind::Video, direction, None, None, None);
+        for direction in directions {
+            change.add_media(MediaKind::Video, *direction, None, None, None);
+        }
         let (offer, pending) = change.apply().unwrap();
         rtc.add_local_candidate(Candidate::host(address, "udp").unwrap());
         let phone = Self {
