@@ -2,12 +2,27 @@
 
 mod support;
 
-use std::{fs, path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    fs,
+    net::SocketAddr,
+    path::PathBuf,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
-use axum::http::StatusCode;
-use kittycam::access::{Access, RevokeError};
+use axum::{
+    body::Body,
+    extract::ConnectInfo,
+    http::{Request, StatusCode},
+};
+use kittycam::{
+    access::{Access, NoSuchPhone, RevokeError},
+    pass::Pass,
+};
 use serde_json::{Value, json};
 use support::{ORIGIN, Phone, Pi, Response};
+
+const HOUR: Duration = Duration::from_secs(60 * 60);
 
 fn data(pi: &Pi) -> PathBuf {
     pi.data_dir.path().join("data")
@@ -24,6 +39,12 @@ async fn without_a_disk<T>(pi: &Pi, task: impl Future<Output = T>) -> T {
 
 async fn start_login(pi: &Pi) -> Value {
     pi.post_json("/api/login/start", &json!({})).await.json()
+}
+
+async fn start_login_from(pi: &Pi, address: &str) -> Value {
+    let address: SocketAddr = address.parse().unwrap();
+    let request = Request::post("/api/login/start").extension(ConnectInfo(address));
+    pi.send(request.body(Body::empty()).unwrap()).await.json()
 }
 
 async fn finish_login(pi: &Pi, id: &Value, credential: &Value) -> Response {
@@ -55,18 +76,28 @@ async fn a_login_that_cannot_be_saved_fails() {
 }
 
 #[tokio::test]
-async fn revoking_says_so_when_it_could_not_be_saved() {
+async fn revoking_locks_the_phone_out_even_if_it_cannot_be_saved() {
     let pi = Pi::start().await;
-    let (_, session) = Phone::paired(&pi, "Lost").await;
-    let result = without_a_disk(&pi, async { pi.access.revoke("Lost") }).await;
+    let (mut lost, session) = Phone::paired(&pi, "Lost").await;
+    let live_video = pass(&pi, &session);
+    let revoke = async { pi.access.revoke("Lost") };
+    let result = without_a_disk(&pi, revoke).await;
     assert!(matches!(result, Err(RevokeError::NotSaved(_))));
-    assert_eq!(pi.watch(Some(&session)).await.code, StatusCode::CREATED);
+    assert!(!live_video.is_valid(Instant::now()));
+    let watch = pi.watch(Some(&session)).await;
+    assert_eq!(watch.code, StatusCode::UNAUTHORIZED);
+    assert_eq!(lost.log_in(&pi).await.code, StatusCode::UNAUTHORIZED);
 
-    assert_eq!(pi.access.revoke("Lost"), Ok(()));
-    assert_eq!(
-        pi.watch(Some(&session)).await.code,
-        StatusCode::UNAUTHORIZED
-    );
+    assert_eq!(pi.access.revoke("Nobody"), Err(NoSuchPhone));
+    assert_eq!(pi.access.revoke("Lost"), Ok(()), "it can be tried again");
+    assert_eq!(pi.access.revoke("Lost"), Err(NoSuchPhone));
+    let pi = pi.restart().await;
+    assert!(pi.access.phones().is_empty());
+}
+
+fn pass(pi: &Pi, session: &str) -> Pass {
+    let (_, token) = session.split_once('=').unwrap();
+    pi.access.pass(token).unwrap()
 }
 
 #[tokio::test]
@@ -74,20 +105,31 @@ async fn revoking_a_phone_takes_back_only_its_own_pass() {
     let pi = Pi::start().await;
     let (_, lost) = Phone::paired(&pi, "Lost").await;
     let (_, kept) = Phone::paired(&pi, "Kept").await;
-    let pass = |session: &str| pi.access.pass(session.split_once('=').unwrap().1).unwrap();
-    let (lost, kept) = (pass(&lost), pass(&kept));
+    let (lost, kept) = (pass(&pi, &lost), pass(&pi, &kept));
     pi.access.revoke("Lost").unwrap();
-    assert!(lost.is_revoked());
-    assert!(!kept.is_revoked());
+    assert!(!lost.is_valid(Instant::now()));
+    assert!(kept.is_valid(Instant::now()));
 }
 
 #[tokio::test]
-async fn logging_in_again_does_not_change_the_pass() {
+async fn logging_in_again_gives_the_same_pass() {
     let pi = Pi::start().await;
     let (mut phone, first) = Phone::paired(&pi, "Mine").await;
     let second = phone.log_in(&pi).await.session().unwrap();
-    let pass = |session: &str| pi.access.pass(session.split_once('=').unwrap().1).unwrap();
-    assert!(pass(&first).is_same_as(&pass(&second)));
+    assert!(pass(&pi, &first).is_same_as(&pass(&pi, &second)));
+}
+
+#[tokio::test]
+async fn a_pass_ends_with_the_session_that_it_came_from() {
+    let pi = Pi::start().await;
+    let (mut phone, early) = Phone::paired(&pi, "Mine").await;
+    pi.wait(HOUR * 23);
+    let late = phone.log_in(&pi).await.session().unwrap();
+    let (early, late) = (pass(&pi, &early), pass(&pi, &late));
+    let now = Instant::now();
+    assert!(early.is_valid(now + HOUR - HOUR / 60));
+    assert!(!early.is_valid(now + HOUR + HOUR / 60));
+    assert!(late.is_valid(now + HOUR * 23));
 }
 
 #[tokio::test]
@@ -191,4 +233,113 @@ async fn damaged_data_stops_the_service_instead_of_forgetting_phones() {
     let error = Access::open(&data(&pi), &ORIGIN.parse().unwrap(), clock).err();
     let message = error.expect("the file is damaged").to_string();
     assert!(message.contains("phones.json"), "{message}");
+}
+
+#[tokio::test]
+async fn strangers_cannot_push_out_the_login_of_the_owner() {
+    let pi = Pi::start().await;
+    let (mut phone, _) = Phone::paired(&pi, "Mine").await;
+    let start = start_login_from(&pi, "192.0.2.1:5000").await;
+    for port in 1..=1500 {
+        start_login_from(&pi, &format!("203.0.113.9:{port}")).await;
+        // One home gets a whole /64 to choose addresses from.
+        start_login_from(&pi, &format!("[2001:db8::{port}]:5000")).await;
+    }
+    let credential = phone.use_passkey(start["options"].clone()).await;
+    let response = finish_login(&pi, &start["id"], &credential).await;
+    assert_eq!(response.code, StatusCode::NO_CONTENT);
+}
+
+#[tokio::test]
+async fn names_cannot_hide_or_reorder_letters() {
+    let pi = Pi::start().await;
+    let code = pi.access.new_pairing_code();
+    for name in ["Mi\u{200b}ne", "\u{202e}eniM", "Mine\u{feff}"] {
+        let response = Phone::new().pair(&pi, &code, name).await;
+        assert_eq!(response.code, StatusCode::BAD_REQUEST, "{name:?}");
+    }
+}
+
+#[tokio::test]
+async fn only_the_newest_logins_of_a_phone_are_kept() {
+    let pi = Pi::start().await;
+    let (mut phone, first) = Phone::paired(&pi, "Mine").await;
+    let mut sessions = vec![first];
+    for _ in 0..4 {
+        sessions.push(phone.log_in(&pi).await.session().unwrap());
+    }
+    let oldest = pi.watch(Some(&sessions[0])).await;
+    assert_eq!(oldest.code, StatusCode::UNAUTHORIZED);
+    for session in &sessions[1..] {
+        assert_eq!(pi.watch(Some(session)).await.code, StatusCode::CREATED);
+    }
+}
+
+/// Makes the browser agree to use a passkey without Face ID, which only the Pi can then refuse.
+fn without_verification(mut options: Value) -> Value {
+    let wanted = match options["publicKey"].get_mut("authenticatorSelection") {
+        Some(pairing) => pairing,
+        None => &mut options["publicKey"],
+    };
+    wanted["userVerification"] = json!("discouraged");
+    options
+}
+
+#[tokio::test]
+async fn pairing_needs_face_id() {
+    for (has_face_id, expected) in [
+        (false, StatusCode::FORBIDDEN),
+        (true, StatusCode::NO_CONTENT),
+    ] {
+        let pi = Pi::start().await;
+        let mut phone = Phone::new();
+        phone.has_face_id = has_face_id;
+        let code = pi.access.new_pairing_code();
+        let start = json!({ "code": code });
+        let options = pi.post_json("/api/pairing/start", &start).await.json();
+        let credential = phone.create_passkey(without_verification(options)).await;
+        let finish = json!({ "code": code, "name": "Mine", "credential": credential });
+        let response = pi.post_json("/api/pairing/finish", &finish).await;
+        assert_eq!(response.code, expected);
+    }
+}
+
+#[tokio::test]
+async fn login_needs_face_id() {
+    let pi = Pi::start().await;
+    let (mut phone, _) = Phone::paired(&pi, "Mine").await;
+    for (has_face_id, expected) in [
+        (false, StatusCode::UNAUTHORIZED),
+        (true, StatusCode::NO_CONTENT),
+    ] {
+        phone.has_face_id = has_face_id;
+        let start = start_login(&pi).await;
+        let options = without_verification(start["options"].clone());
+        let credential = phone.use_passkey(options).await;
+        let response = finish_login(&pi, &start["id"], &credential).await;
+        assert_eq!(response.code, expected);
+    }
+}
+
+#[tokio::test]
+async fn a_passkey_cannot_log_in_as_another_phone() {
+    let pi = Pi::start().await;
+    let (mut mine, _) = Phone::paired(&pi, "Mine").await;
+    let (mut other, _) = Phone::paired(&pi, "Other").await;
+    let start = start_login(&pi).await;
+    let other = other.use_passkey(start["options"].clone()).await;
+    for stolen in [&["userHandle"][..], &["userHandle", "id", "rawId"]] {
+        let start = start_login(&pi).await;
+        let mut credential = mine.use_passkey(start["options"].clone()).await;
+        for part in stolen {
+            if *part == "userHandle" {
+                assert_ne!(credential["response"][part], other["response"][part]);
+                credential["response"][part] = other["response"][part].clone();
+            } else {
+                credential[part] = other[part].clone();
+            }
+        }
+        let response = finish_login(&pi, &start["id"], &credential).await;
+        assert_eq!(response.code, StatusCode::UNAUTHORIZED, "{stolen:?}");
+    }
 }

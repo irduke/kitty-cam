@@ -28,9 +28,9 @@ struct Member {
 impl Audience {
     /// Lets a viewer in. When there are too many, another with the same pass makes way, so a phone
     /// that keeps reconnecting is never locked out by its own earlier attempts.
-    pub fn admit(&mut self, viewer: Viewer, pass: Pass) -> Result<(), CannotWatch> {
-        if pass.is_revoked() {
-            return Err(CannotWatch::PassRevoked);
+    pub fn admit(&mut self, viewer: Viewer, pass: Pass, now: Instant) -> Result<(), CannotWatch> {
+        if !pass.is_valid(now) {
+            return Err(CannotWatch::NotAllowed);
         }
         let same_phone = self.members.iter().filter(|m| m.pass.is_same_as(&pass));
         let is_at_own_limit = same_phone.count() == MAX_VIEWERS_PER_PASS;
@@ -83,10 +83,10 @@ impl Audience {
             .min()
     }
 
-    /// Brings every viewer up to date, sends away those whose pass was revoked, and forgets
-    /// those who have gone. Returns the packets to send.
+    /// Brings every viewer up to date, sends away those whose pass is no longer valid, and
+    /// forgets those who have gone. Returns the packets to send.
     pub fn advance(&mut self, now: Instant) -> Vec<Transmit> {
-        self.dismiss(|member| member.pass.is_revoked());
+        self.dismiss(|member| !member.pass.is_valid(now));
         for member in &mut self.members {
             member.viewer.advance(now);
             self.outbox.extend(member.viewer.take_packets());
@@ -133,7 +133,7 @@ mod tests {
             let address = SocketAddr::from(([198, 51, 100, 1], 5000 + index as u16));
             let (phone, viewer) = self.call_from(address);
             self.phones.push(phone);
-            self.audience.admit(viewer, pass.clone())?;
+            self.audience.admit(viewer, pass.clone(), self.now)?;
             Ok(index)
         }
 
@@ -141,7 +141,7 @@ mod tests {
         fn reload(&mut self, index: usize, pass: &Pass) {
             let (phone, viewer) = self.call_from(self.phones[index].address);
             self.phones[index] = phone;
-            self.audience.admit(viewer, pass.clone()).unwrap();
+            self.audience.admit(viewer, pass.clone(), self.now).unwrap();
             self.run_for(Duration::from_millis(500));
         }
 
@@ -231,11 +231,27 @@ mod tests {
     }
 
     #[test]
+    fn a_viewer_is_sent_away_when_its_time_is_up() {
+        let mut party = Party::new();
+        let phone = Pass::new();
+        let brief = phone.ending_in(Duration::from_secs(5));
+        let (early, late) = (party.watch(&brief), party.watch(&phone));
+        party.run_for(Duration::from_secs(3));
+        assert_eq!(party.who_sees(keyframe(0)), [early, late]);
+
+        party.run_for(Duration::from_secs(2));
+
+        assert_eq!(party.who_sees(change(1)), [late]);
+        assert!(party.phones[early].has_been_hung_up_on);
+        assert_eq!(party.invite(&brief), Err(CannotWatch::NotAllowed));
+    }
+
+    #[test]
     fn a_revoked_pass_does_not_let_anyone_in() {
         let mut party = Party::new();
         let pass = Pass::new();
         pass.revoke();
-        assert_eq!(party.invite(&pass), Err(CannotWatch::PassRevoked));
+        assert_eq!(party.invite(&pass), Err(CannotWatch::NotAllowed));
     }
 
     #[test]

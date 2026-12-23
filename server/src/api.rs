@@ -3,9 +3,11 @@
 mod passkeys;
 mod session_cookie;
 
+use std::{convert::Infallible, net::SocketAddr};
+
 use axum::{
     Json, Router,
-    extract::{DefaultBodyLimit, FromRef, FromRequestParts, State},
+    extract::{ConnectInfo, DefaultBodyLimit, FromRef, FromRequestParts, State},
     http::{HeaderMap, StatusCode, header, request::Parts},
     response::IntoResponse,
     routing::{get, post},
@@ -15,7 +17,7 @@ use serde_json::json;
 use tokio::task::spawn_blocking;
 
 use crate::{
-    access::Access,
+    access::{Access, Source},
     pass::Pass,
     quality::Quality,
     viewers::{CannotWatch, Viewers},
@@ -101,11 +103,21 @@ impl FromRequestParts<Service> for Pass {
     }
 }
 
+/// Whoever serves the app says which address each request comes from.
+impl<S: Sync> FromRequestParts<S> for Source {
+    type Rejection = Infallible;
+
+    async fn from_request_parts(request: &mut Parts, _: &S) -> Result<Self, Infallible> {
+        let client = request.extensions.get::<ConnectInfo<SocketAddr>>();
+        Ok(client.map_or_else(Self::default, |client| client.ip().into()))
+    }
+}
+
 impl From<CannotWatch> for StatusCode {
     fn from(reason: CannotWatch) -> Self {
         match reason {
             CannotWatch::UnusableOffer => Self::BAD_REQUEST,
-            CannotWatch::PassRevoked => Self::UNAUTHORIZED,
+            CannotWatch::NotAllowed => Self::UNAUTHORIZED,
             CannotWatch::NoRoom | CannotWatch::CameraStopped => Self::SERVICE_UNAVAILABLE,
         }
     }

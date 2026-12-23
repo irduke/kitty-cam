@@ -1,5 +1,5 @@
 #!/bin/bash
-# Checks the Raspberry Pi package without a Raspberry Pi. Needs qemu-user-static.
+# Checks the Raspberry Pi package without a Raspberry Pi. Needs qemu-user and libc6-arm64-cross.
 set -euo pipefail
 
 package=$1
@@ -28,7 +28,7 @@ sed "s#=/usr/bin/#=$unpacked/usr/bin/#" "$unpacked/usr/lib/systemd/system/kittyc
 remarks=$(systemd-analyze verify --man=no "$unpacked/kittycam.service" 2>&1 || true)
 [[ $remarks != *kittycam.service* ]] || fail "the service file is not valid: $remarks"
 
-kittycam=(qemu-aarch64-static -L /usr/aarch64-linux-gnu "$unpacked/usr/bin/kittycam"
+kittycam=(qemu-aarch64 -L /usr/aarch64-linux-gnu "$unpacked/usr/bin/kittycam"
   --data-dir "$unpacked/data")
 "${kittycam[@]}" --help >/dev/null || fail "the program starts on ARM"
 "${kittycam[@]}" serve --addr 127.0.0.1:18600 --origin http://localhost:18600 &

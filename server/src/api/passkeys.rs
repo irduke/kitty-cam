@@ -15,7 +15,7 @@ use webauthn_rs::prelude::{
 };
 
 use super::{session_cookie, unblocked};
-use crate::access::{Access, LoginError, PairingError};
+use crate::access::{Access, LoginError, PairingError, Source};
 
 #[derive(Deserialize)]
 pub struct StartPairing {
@@ -62,8 +62,11 @@ pub async fn finish_pairing(
     Ok(logged_in(&session?))
 }
 
-pub async fn start_login(State(access): State<Access>) -> Result<Json<LoginStarted>, StatusCode> {
-    let (id, options) = unblocked(move || access.start_login()).await??;
+pub async fn start_login(
+    source: Source,
+    State(access): State<Access>,
+) -> Result<Json<LoginStarted>, StatusCode> {
+    let (id, options) = unblocked(move || access.start_login(source)).await??;
     Ok(Json(LoginStarted { id, options }))
 }
 

@@ -21,6 +21,7 @@ use url::Url;
 use crate::{
     access::{Access, RevokeError},
     https::Certificate,
+    private_files::unless_missing,
 };
 
 const SOCKET: &str = "admin.sock";
@@ -88,10 +89,7 @@ fn private_socket(data_dir: &Path) -> io::Result<UnixListener> {
         return Err(io::Error::new(ErrorKind::AddrInUse, message));
     }
     let hidden = data_dir.join("admin.new");
-    match fs::remove_dir_all(&hidden) {
-        Err(error) if error.kind() != ErrorKind::NotFound => return Err(error),
-        _ => {}
-    }
+    unless_missing(fs::remove_dir_all(&hidden))?;
     DirBuilder::new().mode(0o700).create(&hidden)?;
     let unfinished = hidden.join(SOCKET);
     let listener = UnixListener::bind(&unfinished)?;
@@ -127,7 +125,8 @@ fn obey(command: Command, access: &Access, certificate: Option<&Certificate>) ->
             Ok(()) => Ok(format!("{name:?} can no longer watch.")),
             Err(RevokeError::NoSuchPhone) => Err(format!("No phone is called {name:?}.")),
             Err(RevokeError::NotSaved(error)) => Err(format!(
-                "{name:?} can still watch, because the change could not be saved: {error}."
+                "{name:?} is locked out now, but may return after a restart, because that could not \
+                 be saved: {error}. Try again."
             )),
         },
     }
