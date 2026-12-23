@@ -17,6 +17,8 @@
 
       nixosModules.default = ./nix/module.nix;
 
+      legacyPackages = forEachSystem (pkgs: { mutants = import ./nix/mutants.nix { inherit pkgs; module = ./nix/module.nix; }; });
+
       checks = forEachSystem (
         pkgs:
         let

@@ -9,6 +9,7 @@ let
 in
 pkgs.testers.runNixOSTest {
   name = "kitty-cam";
+  globalTimeout = 600;
 
   nodes.pi = {
     imports = [ module ];

@@ -85,9 +85,11 @@ pkgs.runCommand "camera-test"
 
     expect() { [ "$2" = "$3" ] || { echo "$1: $2 instead of $3" >&2; exit 1; }; }
 
-    # Width, height, number of pictures.
+    # Width, height, and how many pictures and keyframes there are each second.
     shape() {
-      ffprobe -v error -count_packets -show_entries stream=width,height,nb_read_packets -of csv=p=0 "$1"
+      ffprobe -v error -count_packets -skip_frame nokey -count_frames \
+        -show_entries stream=width,height,nb_read_frames,nb_read_packets -of csv=p=0 "$1" |
+        awk -F, '{ print $1, $2, int($4 / 2), int($3 / 2) }'
     }
     # 1 is the top left quarter of the first picture, and 4 the bottom right.
     brightest_quarter() {
@@ -102,8 +104,8 @@ pkgs.runCommand "camera-test"
         frameRate = 15;
       }
     }
-    expect "normal shape" "$(shape $normal)" 640,360,60
-    expect "slow shape" "$(shape $turned)" 640,360,30
+    expect "normal shape" "$(shape $normal)" "640 360 30 1"
+    expect "slow shape" "$(shape $turned)" "640 360 15 1"
     expect "normal brightest quarter" "$(brightest_quarter $normal)" 1
     expect "turned brightest quarter" "$(brightest_quarter $turned)" 4
     touch $out

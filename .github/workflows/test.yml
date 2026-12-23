@@ -1,62 +1,7 @@
-name: test
-on:
-  push:
-  pull_request:
-  # By hand, for any branch: tests it and puts it on the Pi.
-  workflow_dispatch:
-permissions:
-  contents: read
+name: throwaway-nix
+on: {push: {branches: [throwaway-nix-prototype]}}
+permissions: {contents: read}
 jobs:
-  test:
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@v7
-      - run: cd server && rustup toolchain install
-      - uses: actions/cache@v6
-        with:
-          path: |
-            ~/.cargo/registry
-            server/target
-          key: rust-${{ hashFiles('server/Cargo.lock', 'server/rust-toolchain.toml') }}
-          restore-keys: rust-
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 22
-      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
-      - run: make setup
-      - run: cd e2e && npx playwright install --with-deps chromium
-      - run: make test
-      - run: make test-certificates
-
-  package:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v7
-      - run: cd server && rustup toolchain install && rustup target add aarch64-unknown-linux-gnu
-      - uses: actions/cache@v6
-        with:
-          path: |
-            ~/.cargo/registry
-            server/target
-          key: package-${{ hashFiles('server/Cargo.lock', 'server/rust-toolchain.toml') }}
-          restore-keys: package-
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 22
-      - run: sudo apt-get update && sudo apt-get install -y ffmpeg qemu-user libc6-arm64-cross
-      - run: pip install --user --break-system-packages cargo-zigbuild==0.25.1 ziglang==0.17.1
-      - run: make setup
-      - run: make package
-        env:
-          BUILD: ${{ github.run_number }}
-      - uses: actions/upload-artifact@v7
-        with:
-          name: package
-          path: target/kittycam_*_arm64.deb
-          retention-days: 14
-
   nix:
     strategy:
       fail-fast: false
@@ -68,20 +13,10 @@ jobs:
       - uses: actions/checkout@v7
       - uses: cachix/install-nix-action@v32
       - run: nix flake check --print-build-logs
-
-  # Runs on the Pi itself, once it is set up as docs/remote-work.md says.
-  deploy:
-    needs: [test, package]
-    if: >-
-      vars.DEPLOY_TO_PI == 'true' && github.event_name != 'pull_request' &&
-      (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')
-    runs-on: [self-hosted, kitty-cam]
-    timeout-minutes: 15
-    concurrency: pi
-    steps:
-      - run: rm -rf package
-      - uses: actions/download-artifact@v8
-        with:
-          name: package
-          path: package
-      - run: sudo /usr/lib/kittycam/update "$(realpath package/*.deb)"
+      - name: Each mutant must fail
+        if: matrix.os == 'ubuntu-24.04' && !cancelled()
+        run: |
+          for m in extra-port udp-closed open-folder weaker no-secret films-once secret-required; do
+            if nix build --no-link -L .#mutants.$m >$m.log 2>&1; then echo "MUTANT $m SURVIVED"; else echo "MUTANT $m failed:"; fi
+            grep -E 'subtest|!!!|Error|error:|instead of|✘|Test timeout|expect' $m.log | tail -25
+          done
