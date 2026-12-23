@@ -26,26 +26,31 @@ struct Member {
 }
 
 impl Audience {
-    /// Lets a viewer in. Others with the same pass make way for it, so a phone that keeps
-    /// reconnecting is never locked out by its own earlier attempts.
+    /// Lets a viewer in. When there are too many, another with the same pass makes way, so a phone
+    /// that keeps reconnecting is never locked out by its own earlier attempts.
     pub fn admit(&mut self, viewer: Viewer, pass: Pass) -> Result<(), CannotWatch> {
         if pass.is_revoked() {
             return Err(CannotWatch::PassRevoked);
         }
-        let is_same_phone = |member: &Member| member.pass.is_same_as(&pass);
-        self.dismiss(|member| is_same_phone(member) && member.viewer.is_connecting());
-
-        let is_full = self.members.len() == MAX_VIEWERS;
-        let same_phone = self.members.iter().filter(|member| is_same_phone(member));
+        let same_phone = self.members.iter().filter(|m| m.pass.is_same_as(&pass));
         let is_at_own_limit = same_phone.count() == MAX_VIEWERS_PER_PASS;
-        if is_full || is_at_own_limit {
-            let oldest = self.members.iter().position(is_same_phone);
-            let oldest = self.members.remove(oldest.ok_or(CannotWatch::NoRoom)?);
-            self.outbox.extend(oldest.viewer.hang_up());
+        if is_at_own_limit || self.members.len() == MAX_VIEWERS {
+            let leaving = self.least_useful(&pass).ok_or(CannotWatch::NoRoom)?;
+            let leaving = self.members.remove(leaving);
+            self.outbox.extend(leaving.viewer.hang_up());
         }
 
         self.members.push(Member { viewer, pass });
         Ok(())
+    }
+
+    /// The oldest viewer with this pass that has not connected, or else the oldest that has.
+    fn least_useful(&self, pass: &Pass) -> Option<usize> {
+        let members = self.members.iter().enumerate();
+        members
+            .filter(|(_, member)| member.pass.is_same_as(pass))
+            .min_by_key(|(_, member)| !member.viewer.is_connecting())
+            .map(|(index, _)| index)
     }
 
     pub fn show(&mut self, frame: &Frame, now: Instant) {
@@ -60,9 +65,10 @@ impl Audience {
         }
     }
 
-    /// Gives the packet to the viewer whose phone sent it, if any.
+    /// Gives the packet to the viewer whose phone sent it, if any. The newest comes first, because
+    /// a page that is loaded again may call from the address that its previous viewer still claims.
     pub fn receive(&mut self, from: SocketAddr, packet: &[u8], now: Instant) {
-        for member in &mut self.members {
+        for member in self.members.iter_mut().rev() {
             if member.viewer.receive(from, packet, now) {
                 return;
             }
@@ -125,13 +131,26 @@ mod tests {
         fn invite(&mut self, pass: &Pass) -> Result<usize, CannotWatch> {
             let index = self.phones.len();
             let address = SocketAddr::from(([198, 51, 100, 1], 5000 + index as u16));
+            let (phone, viewer) = self.call_from(address);
+            self.phones.push(phone);
+            self.audience.admit(viewer, pass.clone())?;
+            Ok(index)
+        }
+
+        /// The phone goes away without a word, and calls again from the same address.
+        fn reload(&mut self, index: usize, pass: &Pass) {
+            let (phone, viewer) = self.call_from(self.phones[index].address);
+            self.phones[index] = phone;
+            self.audience.admit(viewer, pass.clone()).unwrap();
+            self.run_for(Duration::from_millis(500));
+        }
+
+        fn call_from(&self, address: SocketAddr) -> (Phone, Viewer) {
             let (mut phone, offer) = Phone::new(address, self.now);
             let addresses = [SERVER.parse().unwrap()];
             let (viewer, answer) = Viewer::from_offer(&offer, &addresses, self.now).unwrap();
             phone.accept(&answer);
-            self.phones.push(phone);
-            self.audience.admit(viewer, pass.clone())?;
-            Ok(index)
+            (phone, viewer)
         }
 
         fn watch(&mut self, pass: &Pass) -> usize {
@@ -192,6 +211,25 @@ mod tests {
         assert!(!party.phones[other].has_been_hung_up_on);
     }
 
+    /// Such as Safari and the Home Screen app, or a page that was just loaded again.
+    #[test]
+    fn two_calls_from_one_phone_can_connect_at_the_same_time() {
+        let mut party = Party::new();
+        let pass = Pass::new();
+        let calls = [(); 2].map(|()| party.invite(&pass).unwrap());
+        party.run_for(Duration::from_millis(500));
+        assert_eq!(party.who_sees(keyframe(0)), calls);
+    }
+
+    #[test]
+    fn a_phone_that_calls_again_from_the_same_address_is_answered() {
+        let mut party = Party::new();
+        let pass = Pass::new();
+        let phone = party.watch(&pass);
+        party.reload(phone, &pass);
+        assert_eq!(party.who_sees(keyframe(0)), [phone]);
+    }
+
     #[test]
     fn a_revoked_pass_does_not_let_anyone_in() {
         let mut party = Party::new();
@@ -238,15 +276,17 @@ mod tests {
     }
 
     #[test]
-    fn offers_that_never_connect_take_one_place_per_phone() {
+    fn offers_that_never_connect_push_nobody_out() {
         let mut party = Party::new();
-        let (watching, flooding) = (Pass::new(), Pass::new());
-        let watcher = party.watch(&watching);
+        let flooding = Pass::new();
+        let other = party.watch(&Pass::new());
+        let same_phone = party.watch(&flooding);
         for _ in 0..50 {
             party.invite(&flooding).unwrap();
-            assert_eq!(party.audience.members.len(), 2);
+            assert_eq!(party.audience.members.len(), 1 + MAX_VIEWERS_PER_PASS);
         }
-        assert!(party.who_sees(keyframe(0)).contains(&watcher));
+        let seen_by = party.who_sees(keyframe(0));
+        assert!(seen_by.contains(&other) && seen_by.contains(&same_phone));
     }
 
     #[test]
