@@ -88,8 +88,9 @@ in
         example = "v4l2src device=/dev/video0 ! image/jpeg,width=1280,height=720 ! jpegdec";
         description = ''
           Start of a GStreamer pipeline that gives raw video. It is split at spaces, so no value
-          in it can contain one. The build fails if GStreamer cannot read it. The default is a
-          test picture.
+          in it can contain one. The build fails if GStreamer cannot read it. It ends up in the Nix
+          store, which every user of the machine can read, so put no password in it. The default is
+          a test picture.
         '';
       };
 
