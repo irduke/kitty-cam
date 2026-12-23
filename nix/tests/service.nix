@@ -1,0 +1,106 @@
+# A phone pairs with the service and watches, and nobody else gets in.
+{ pkgs, module }:
+let
+  e2e = pkgs.runCommand "e2e" { } ''
+    cp -r ${../../e2e} $out
+    chmod +w $out
+    ln -s ${pkgs.playwright-test}/lib/node_modules $out/node_modules
+  '';
+
+  # Browsers refuse video from port 443 of a private address, like the ones that machines have here.
+  publicAddress = address: {
+    networking.interfaces.eth1.ipv4.addresses = [
+      {
+        inherit address;
+        prefixLength = 24;
+      }
+    ];
+  };
+in
+pkgs.testers.runNixOSTest {
+  name = "kitty-cam";
+  globalTimeout = 600;
+
+  nodes.pi = {
+    imports = [
+      module
+      (publicAddress "203.0.113.1")
+    ];
+    services.kitty-cam = {
+      enable = true;
+      origin = "http://localhost:443";
+    };
+    users.users.visitor.isNormalUser = true;
+  };
+
+  nodes.phone = {
+    imports = [ (publicAddress "203.0.113.2") ];
+    virtualisation = {
+      cores = 2;
+      memorySize = 2048;
+    };
+    environment = {
+      systemPackages = [
+        pkgs.playwright-test
+        pkgs.socat
+      ];
+      variables.PLAYWRIGHT_BROWSERS_PATH = pkgs.playwright-driver.selectBrowsers {
+        withChromium = false;
+        withFirefox = false;
+        withWebkit = false;
+      };
+    };
+  };
+
+  testScript = ''
+    import re
+    from pathlib import Path
+
+    main_pid = "$(systemctl show --property MainPID --value kittycam)"
+
+    start_all()
+    pi.wait_for_unit("kittycam")
+
+    with subtest("a camera that dies is started again"):
+        camera = f"pgrep --parent {main_pid}"
+        first = pi.wait_until_succeeds(camera).strip()
+        pi.succeed(f"kill -KILL {first}")
+        pi.wait_until_succeeds(f"{camera} | grep -vx {first}")
+
+    with subtest("a phone pairs and sees the camera"):
+        # Browsers only allow passkeys on https or localhost. The video still goes straight to the Pi.
+        phone.succeed("socat TCP-LISTEN:443,fork,reuseaddr TCP4:pi:443 >/dev/null 2>&1 &")
+        link = re.search(r"http\S+#pair=\S+", pi.succeed("kittycam pair"))
+        assert link
+        phone.succeed(f"PAIRING_LINK='{link[0]}' playwright test -c ${e2e}/nixos --timeout 60000 --output /tmp/results >&2")
+
+    with subtest("the firewall opens port 443 and nothing else"):
+        rules = pi.succeed("iptables -S nixos-fw")
+        opened = re.findall(r"-p (\w+) .*--dports? (\S+)", rules)
+        assert sorted(opened) == [("tcp", "443"), ("udp", "443")], rules
+
+    with subtest("paired phones and the secret link outlive a restart"):
+        secret = "KITTYCAM_UPDATE_LINK=https://example.com/secret"
+        pi.succeed(f"echo {secret} >/var/lib/kittycam/environment", "systemctl restart kittycam")
+        pi.wait_until_succeeds("kittycam phones | grep 'My iPhone'")
+        pi.succeed(f"grep -zx {secret} /proc/{main_pid}/environ")
+
+    with subtest("another user can neither look inside nor pair a phone"):
+        state = pi.succeed("stat -c '%U %a' /var/lib/kittycam").strip()
+        assert state == "kittycam 700", state
+        pi.fail("su visitor -c 'cat /var/lib/kittycam/environment'")
+        pi.fail("su visitor -c 'kittycam pair'")
+
+    with subtest("the service is confined like the one in the Debian package"):
+        debian = Path("${../../deploy/kittycam.service}")
+        pi.succeed(f"cp {debian} /run/systemd/system/debian.service", "systemctl daemon-reload")
+        settings = set(re.findall(r"^(\w+)=", debian.read_text().split("[Service]")[1], re.M))
+        settings -= {"ExecStart", "EnvironmentFile", "WantedBy"}
+        for setting in sorted(settings):
+            ours, theirs = (
+                pi.succeed(f"systemctl show --property {setting} {unit}")
+                for unit in ["kittycam", "debian"]
+            )
+            assert ours == theirs, f"{ours.strip()} instead of {theirs.strip()}"
+  '';
+}

@@ -78,7 +78,7 @@ export class Phone {
     return Phone.create(await (await browser.newContext()).newPage());
   }
 
-  async pair(pi: Pi, name: string) {
+  async pair(pi: Pick<Pi, 'pairingLink'>, name: string) {
     await this.page.goto(await pi.pairingLink());
     await this.page.getByLabel('Phone name').fill(name);
     await this.page.getByRole('button', { name: 'Pair this phone' }).click();
