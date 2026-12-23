@@ -9,26 +9,20 @@ export async function openStream(
   fetcher: Fetcher,
   timeoutMs = 5000,
 ): Promise<MediaStream> {
-  const video = new Promise<MediaStream>((resolve) => {
-    peer.addEventListener('track', ({ streams }) => resolve(streams[0]), { once: true });
-  });
+  const received: MediaStream[] = [];
+  peer.addEventListener('track', ({ streams }) => received.push(...streams));
   try {
     peer.addTransceiver('video', { direction: 'recvonly' });
     await peer.setLocalDescription();
     const sdp = await exchangeOffer(peer.localDescription!.sdp, fetcher, timeoutMs);
     await peer.setRemoteDescription({ type: 'answer', sdp });
-    return await Promise.race([video, noVideoAfter(timeoutMs)]);
+    // Tracks are announced before the description counts as set, so none can follow.
+    if (!received.length) throw new Error('The answer holds no video');
+    return received[0];
   } catch (error) {
     peer.close();
     throw error;
   }
-}
-
-/** An answer that declines the video never brings any, and nothing else says so. */
-function noVideoAfter(ms: number): Promise<never> {
-  return new Promise((_resolve, reject) => {
-    setTimeout(() => reject(new Error('The answer holds no video')), ms);
-  });
 }
 
 /** Sends the offer to the Pi and returns its answer. */

@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, test, vi } from 'vitest';
-import { openStream } from './stream';
+import { LoginNeeded, openStream } from './stream';
 
 const offer = readFileSync('../api/examples/offer.sdp', 'utf8');
 const live = { id: 'live' } as MediaStream;
@@ -18,8 +18,11 @@ class FakePeer extends EventTarget {
   localDescription: RTCSessionDescriptionInit | null = null;
 }
 
-const open = (peer: FakePeer, fetcher: (url: string, init: RequestInit) => Promise<Response>) =>
-  openStream(peer as unknown as RTCPeerConnection, fetcher);
+const open = (
+  peer: FakePeer,
+  fetcher: (url: string, init: RequestInit) => Promise<Response>,
+  timeoutMs?: number,
+) => openStream(peer as unknown as RTCPeerConnection, fetcher, timeoutMs);
 
 const answers = async () => new Response('the answer', { status: 201 });
 
@@ -58,4 +61,28 @@ test.each([
   await expect(open(peer, fetcher)).rejects.toThrow(message);
   expect(peer.close).toHaveBeenCalledOnce();
   expect(peer.setRemoteDescription).not.toHaveBeenCalled();
+});
+
+test('says when the phone must log in first', async () => {
+  const peer = new FakePeer();
+  const refuses = async () => new Response(null, { status: 401 });
+  await expect(open(peer, refuses)).rejects.toThrow(LoginNeeded);
+  expect(peer.close).toHaveBeenCalledOnce();
+});
+
+test('rejects and closes the connection when the Pi never answers', async () => {
+  const peer = new FakePeer();
+  const hangs = (_url: string, init: RequestInit) =>
+    new Promise<Response>((_resolve, reject) => {
+      init.signal!.addEventListener('abort', () => reject(init.signal!.reason));
+    });
+  await expect(open(peer, hangs, 10)).rejects.toThrow(/timeout/);
+  expect(peer.close).toHaveBeenCalledOnce();
+});
+
+test('rejects at once and closes the connection when the answer holds no video', async () => {
+  const peer = new FakePeer();
+  peer.setRemoteDescription.mockResolvedValue();
+  await expect(open(peer, answers, 60_000)).rejects.toThrow(/no video/);
+  expect(peer.close).toHaveBeenCalledOnce();
 });
