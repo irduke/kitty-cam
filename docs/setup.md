@@ -21,8 +21,9 @@ Fill in your name and token, and choose the line for your camera.
 
 ## 3. Let the router pass visitors on
 With UPnP on, the Pi opens the router itself, and only while a pairing code is live or a phone is
-paired. Without UPnP, give the Pi a fixed address in the router's settings and forward port 443, both TCP
-and UDP, to it. A forwarding rule made by hand stays open all the time.
+paired. Without UPnP, set `KITTYCAM_ROUTER=manual` in `/etc/kittycam.conf`, give the Pi a fixed
+address in the router's settings, and forward port 443, both TCP and UDP, to it. A forwarding rule
+made by hand stays open all the time.
 
 ## 4. Pair your iPhone
 ```
