@@ -161,7 +161,7 @@ mod tests {
         time::{pause, resume},
     };
 
-    use super::*;
+    use super::{super::client_tls, *};
 
     const HOUR: Duration = Duration::from_secs(60 * 60);
 
@@ -184,11 +184,8 @@ mod tests {
                     counted.fetch_add(1, SeqCst);
                 }
             });
-            let client = ClientConfig::builder_with_provider(aws_lc_rs::default_provider().into())
-                .with_safe_default_protocol_versions()
-                .unwrap()
-                .with_root_certificates(RootCertStore::empty())
-                .with_no_client_auth();
+            let provider = aws_lc_rs::default_provider().into();
+            let client = client_tls(&provider, RootCertStore::empty()).unwrap();
             Self {
                 home: TempDir::new().unwrap(),
                 request: Request {
