@@ -7,20 +7,29 @@ interface ConnectingScreen extends Screen {
 }
 
 /** Shows the live video, or says why there is none. */
-export function createScreen(player: Player, notice: HTMLElement, refreshPill: () => void): ConnectingScreen {
+export function createScreen(
+  stage: HTMLElement,
+  player: Player,
+  notice: HTMLElement,
+  refreshPill: () => void,
+): ConnectingScreen {
   let hasWorked = false;
   return {
     connecting() {
-      notice.textContent ||= 'Connecting…';
+      if (notice.textContent) return;
+      stage.dataset.state = 'connecting';
+      notice.textContent = 'Connecting…';
     },
     live(video) {
       hasWorked = true;
+      stage.dataset.state = 'live';
       notice.textContent = '';
       player.show(video);
       refreshPill();
     },
     lost() {
       player.clear();
+      stage.dataset.state = 'lost';
       notice.textContent = hasWorked ? 'Reconnecting…' : 'Video unavailable';
       refreshPill();
     },
