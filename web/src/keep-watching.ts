@@ -23,10 +23,13 @@ export async function keepWatching(
   for (;;) {
     try {
       const stream = await connect();
-      screen.live(stream.video);
-      pauseMs = FIRST_PAUSE_MS;
-      await stream.ended;
-      stream.close();
+      try {
+        screen.live(stream.video);
+        pauseMs = FIRST_PAUSE_MS;
+        await stream.ended;
+      } finally {
+        stream.close();
+      }
     } catch (error) {
       console.error(error);
     }

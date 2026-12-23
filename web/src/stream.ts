@@ -1,5 +1,8 @@
 import type { Fetcher } from './status';
 
+/** The Pi will not send video until this phone logs in. */
+export class LoginNeeded extends Error {}
+
 /** Connects to the Pi and resolves with its live video. */
 export async function openStream(
   peer: RTCPeerConnection,
@@ -14,11 +17,18 @@ export async function openStream(
     await peer.setLocalDescription();
     const sdp = await exchangeOffer(peer.localDescription!.sdp, fetcher, timeoutMs);
     await peer.setRemoteDescription({ type: 'answer', sdp });
-    return await video;
+    return await Promise.race([video, noVideoAfter(timeoutMs)]);
   } catch (error) {
     peer.close();
     throw error;
   }
+}
+
+/** An answer that declines the video never brings any, and nothing else says so. */
+function noVideoAfter(ms: number): Promise<never> {
+  return new Promise((_resolve, reject) => {
+    setTimeout(() => reject(new Error('The answer holds no video')), ms);
+  });
 }
 
 /** Sends the offer to the Pi and returns its answer. */
@@ -29,9 +39,7 @@ async function exchangeOffer(offer: string, fetcher: Fetcher, timeoutMs: number)
     body: offer,
     signal: AbortSignal.timeout(timeoutMs),
   });
+  if (response.status === 401) throw new LoginNeeded();
   if (!response.ok) throw new Error(`The Pi refused the stream: ${response.status}`);
   return response.text();
 }
-
-/** The Pi will not send video until this phone logs in. */
-export class LoginNeeded extends Error {}
