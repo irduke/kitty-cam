@@ -80,15 +80,9 @@ async fn the_answer_includes_the_public_address_once_known() {
         .unwrap();
     let home = candidate_addresses(&viewers.watch(OFFER, Pass::new()).await.unwrap());
 
-    viewers.set_public_ip(Some("203.0.113.7".parse().unwrap()));
+    viewers.set_public_ip("203.0.113.7".parse().unwrap());
     let everywhere = candidate_addresses(&viewers.watch(OFFER, Pass::new()).await.unwrap());
     let public = ("203.0.113.7".to_owned(), home[0].1.clone());
     assert_eq!(everywhere.len(), 2);
     assert!(everywhere.contains(&home[0]) && everywhere.contains(&public));
-
-    viewers.set_public_ip(None);
-    assert_eq!(
-        candidate_addresses(&viewers.watch(OFFER, Pass::new()).await.unwrap()),
-        home
-    );
 }

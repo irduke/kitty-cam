@@ -78,8 +78,8 @@ impl Viewers {
 
     /// Sets the address that phones away from home can reach, which the router passes on to this
     /// port. Later answers offer it alongside the local ones.
-    pub fn set_public_ip(&self, ip: Option<IpAddr>) {
-        self.public_ip.send_replace(ip);
+    pub fn set_public_ip(&self, ip: IpAddr) {
+        self.public_ip.send_replace(Some(ip));
     }
 
     /// The camera that everyone is watching.

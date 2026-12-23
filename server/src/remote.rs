@@ -99,7 +99,7 @@ impl Remote {
         let name = async {
             tokio::join!(
                 OptionFuture::from(self.update_link.map(keep_updated)),
-                watch_public_ip(domain, |ip| viewers.set_public_ip(Some(ip.into()))),
+                watch_public_ip(domain, |ip| viewers.set_public_ip(ip.into())),
             )
         };
         let serving = https::serve(listener, app, self.https, wanted.clone());

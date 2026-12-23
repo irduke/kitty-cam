@@ -41,7 +41,7 @@ async fn a_phone_away_from_home_can_watch() {
         .await
         .unwrap();
     let public_ip = PUBLIC_IP.parse().unwrap();
-    viewers.set_public_ip(Some(public_ip));
+    viewers.set_public_ip(public_ip);
     let router = HomeRouter {
         public: SocketAddr::new(public_ip, viewers.address.port()),
         camera: viewers.address,

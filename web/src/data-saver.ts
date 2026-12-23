@@ -1,6 +1,6 @@
 import type { Quality } from './quality';
 
-export interface SharedQuality {
+interface SharedQuality {
   fetch(): Promise<Quality>;
   change(quality: Quality): Promise<void>;
 }
