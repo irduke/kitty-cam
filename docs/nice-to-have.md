@@ -2,9 +2,6 @@
 
 Ideas for later. They are not part of a slice until they move into [the design](design.md).
 
-- [ ] **Signed updates.** Merges to `main` reach the Pi by themselves (see
-      [Working on it from afar](remote-work.md)), and the Pi trusts whatever GitHub hands it.
-      Signing builds with a key that GitHub does not have would remove that trust.
 - [ ] **Resiliency tests.** The slices already test a Pi restart, a camera that stops, and a failing
       router or domain provider. Still to add:
   - [ ] Slow, lossy and changing networks, such as moving from Wi-Fi to cellular

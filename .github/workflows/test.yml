@@ -2,7 +2,7 @@ name: test
 on:
   push:
   pull_request:
-  # By hand, for any branch: tests it and puts it on the Pi.
+  # By hand, for any branch.
   workflow_dispatch:
 permissions:
   contents: read
@@ -68,20 +68,3 @@ jobs:
       - uses: actions/checkout@v7
       - uses: cachix/install-nix-action@v32
       - run: nix flake check --print-build-logs
-
-  # Runs on the Pi itself, once it is set up as docs/remote-work.md says.
-  deploy:
-    needs: [test, package]
-    if: >-
-      vars.DEPLOY_TO_PI == 'true' && github.event_name != 'pull_request' &&
-      (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')
-    runs-on: [self-hosted, kitty-cam]
-    timeout-minutes: 15
-    concurrency: pi
-    steps:
-      - run: rm -rf package
-      - uses: actions/download-artifact@v8
-        with:
-          name: package
-          path: package
-      - run: sudo /usr/lib/kittycam/update "$(realpath package/*.deb)"

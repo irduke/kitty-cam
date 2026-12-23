@@ -38,9 +38,6 @@ between phone and Pi, and no cloud software handles it.
   - *Video.* The Pi looks up its own name to learn the public address it must offer to phones.
 - **Polish (8).** Snapshots are made on the phone. Data saver changes what the camera films, so it
   applies to everyone watching.
-- **Remote work (9).** Merges to `main` install themselves on the Pi through GitHub's runner, and undo
-  themselves if they do not keep running. This never carries video or logins, and is optional. See
-  [Working on it from afar](remote-work.md).
 
 ## Slices
 | # | Slice | First failing test | State |
@@ -54,7 +51,6 @@ between phone and Pi, and no cloud software handles it.
 | 6 | Real camera | The Pi's camera passes the same tests as the fake | Done |
 | 7 | Remote access | Ports stay closed until the owner starts pairing | Done |
 | 8 | Polish | Snapshot, quality and Home Screen install | Done |
-| 9 | Remote work | An update that does not keep running is undone | Done |
 
 ## Known limits
 - A paired phone, or someone on the network path who repeats a packet they saw, can make the Pi send
