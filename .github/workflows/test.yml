@@ -10,7 +10,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - run: rustup update stable && rustup default stable && rustup component add clippy rustfmt
+      - run: cd server && rustup toolchain install
       - uses: actions/setup-node@v4
         with:
           node-version: 22

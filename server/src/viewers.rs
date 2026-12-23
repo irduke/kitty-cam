@@ -294,7 +294,7 @@ mod tests {
     /// Films keyframes until `done`, because connecting takes an unknown time.
     async fn film_until(camera: &broadcast::Sender<Frame>, done: impl Future<Output = ()>) {
         let film = async {
-            for index in 0.. {
+            for index in 0..u32::MAX {
                 // Fails until `viewers` starts watching.
                 let _ = camera.send(keyframe(index));
                 sleep(Duration::from_millis(20)).await;
