@@ -4,6 +4,8 @@ pub mod access;
 pub mod admin;
 mod api;
 pub mod camera;
+pub mod command_camera;
+mod h264;
 pub mod pass;
 pub mod quality;
 pub mod test_pattern;
