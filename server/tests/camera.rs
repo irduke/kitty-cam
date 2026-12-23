@@ -14,6 +14,7 @@ use tokio::{
 
 const SPS: u8 = 7;
 const PPS: u8 = 8;
+const SLICE: u8 = 1;
 const KEYFRAME_SLICE: u8 = 5;
 
 #[tokio::test]
@@ -51,31 +52,45 @@ async fn a_command_that_stops_is_started_again() {
 }
 
 #[tokio::test]
-async fn a_command_that_cannot_run_is_not_the_end() {
-    let camera = CommandCamera::start(vec!["/no/such/camera".into()]);
-    let silence = timeout(Duration::from_secs(2), camera.watch().recv()).await;
-    assert!(
-        silence.is_err(),
-        "viewers wait for the camera to be plugged in"
-    );
+async fn a_camera_can_be_plugged_in_later() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let program = dir.path().join("camera");
+    let camera = CommandCamera::start(vec!["sh".into(), program.display().to_string()]);
+    let mut frames = camera.watch();
+    let early = timeout(Duration::from_secs(1), frames.recv()).await;
+    assert!(early.is_err(), "viewers wait");
+
+    let clip = concat!(env!("CARGO_MANIFEST_DIR"), "/assets/test-pattern.h264");
+    let film = format!("exec ffmpeg -loglevel error -re -i {clip} -c copy -f h264 -");
+    std::fs::write(&program, film).unwrap();
+    next(&mut frames).await;
 }
 
 #[tokio::test]
-async fn the_command_ends_with_the_camera() {
+async fn everything_the_command_started_ends_with_the_camera() {
     let dir = tempfile::TempDir::new().unwrap();
-    let pid_file = dir.path().join("pid");
-    let script = format!("echo $$ > {}; exec sleep 60", pid_file.display());
+    let pid_file = dir.path().join("pids");
+    let script = format!("sleep 60 & echo $$ $! > {}; wait", pid_file.display());
     let camera = CommandCamera::start(vec!["sh".into(), "-c".into(), script]);
-    let pid = wait_for(|| {
+    let pids = wait_for(|| {
         std::fs::read_to_string(&pid_file)
             .ok()
-            .filter(|pid| pid.ends_with('\n'))
+            .filter(|pids| pids.ends_with('\n'))
     })
     .await;
-    let process = std::path::PathBuf::from("/proc").join(pid.trim());
-    assert!(process.exists());
+    let running = || {
+        pids.split_whitespace()
+            .filter(|pid| is_running(pid))
+            .count()
+    };
+    assert_eq!(running(), 2);
     drop(camera);
-    wait_for(|| (!process.exists()).then_some(())).await;
+    wait_for(|| (running() == 0).then_some(())).await;
+}
+
+/// Whether a process still runs, rather than only waiting for its parent to notice its end.
+fn is_running(pid: &str) -> bool {
+    std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| !stat.contains(") Z "))
 }
 
 /// A command that films a moving picture in real time.
@@ -105,8 +120,8 @@ async fn wait_for<T>(mut check: impl FnMut() -> Option<T>) -> T {
 
 async fn behaves_like_a_camera(camera: &dyn Camera, watch_for: Duration) {
     let (mut one, mut two) = (camera.watch(), camera.watch());
-    let started = Instant::now();
     let mut frames = vec![next(&mut one).await];
+    let started = Instant::now(); // after the camera has warmed up
     assert_eq!(next(&mut two).await, frames[0], "viewers share frames");
 
     while started.elapsed() < watch_for {
@@ -115,6 +130,7 @@ async fn behaves_like_a_camera(camera: &dyn Camera, watch_for: Duration) {
 
     for frame in &frames {
         let units = nal_unit_types(&frame.data);
+        assert_eq!(first_slices(&frame.data), 1, "one whole picture each");
         assert!(!units.is_empty(), "frames are Annex B");
         assert_eq!(units.contains(&KEYFRAME_SLICE), frame.is_keyframe);
         if frame.is_keyframe {
@@ -144,10 +160,19 @@ async fn behaves_like_a_camera(camera: &dyn Camera, watch_for: Duration) {
 }
 
 async fn next(frames: &mut Receiver<Frame>) -> Frame {
-    timeout(Duration::from_secs(2), frames.recv())
+    timeout(Duration::from_secs(5), frames.recv())
         .await
         .expect("a frame in time")
         .expect("the camera keeps running")
+}
+
+/// How many pictures begin here. Only a picture's first slice starts at macroblock 0, which H.264
+/// writes as a leading 1 bit.
+fn first_slices(data: &[u8]) -> usize {
+    data.windows(5)
+        .filter(|bytes| bytes.starts_with(&[0, 0, 1]))
+        .filter(|bytes| matches!(bytes[3] & 0x1f, SLICE | KEYFRAME_SLICE) && bytes[4] & 0x80 != 0)
+        .count()
 }
 
 fn nal_unit_types(data: &[u8]) -> Vec<u8> {

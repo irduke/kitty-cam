@@ -778,6 +778,7 @@ dependencies = [
  "clap",
  "if-addrs",
  "rust-embed",
+ "rustix",
  "serde_json",
  "str0m",
  "tempfile",

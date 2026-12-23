@@ -7,9 +7,10 @@ use std::{
     time::Duration,
 };
 
+use rustix::process::{Pid, Signal, kill_process_group};
 use tokio::{
     io::{AsyncRead, AsyncReadExt},
-    process::Command,
+    process::{Child, Command},
     sync::broadcast,
     task::JoinHandle,
     time::{Instant, sleep, timeout},
@@ -26,7 +27,8 @@ const READ_SIZE: usize = 16 * 1024;
 /// Far more than any real picture, so whatever is arriving is not video.
 const LARGEST_PICTURE: usize = 4 * 1024 * 1024;
 const LONGEST_SILENCE: Duration = Duration::from_secs(10);
-const PAUSE_BETWEEN_RUNS: Duration = Duration::from_millis(500);
+const FIRST_PAUSE: Duration = Duration::from_millis(500);
+const LONGEST_PAUSE: Duration = Duration::from_secs(10);
 /// Video clocks tick 90,000 times a second, and pictures on the same tick would become one.
 const SMALLEST_GAP: Duration = Duration::from_millis(1);
 
@@ -37,6 +39,7 @@ pub struct CommandCamera {
 
 impl CommandCamera {
     /// Runs `command`, a program and its arguments, and runs it again whenever it stops.
+    /// Its video needs regular IDR keyframes, where new viewers start, and no B-frames.
     /// Must be called within a Tokio runtime.
     pub fn start(command: Vec<String>) -> Self {
         let frames = broadcast::Sender::new(FRAMES_KEPT);
@@ -65,25 +68,49 @@ async fn keep_running(command: Vec<String>, frames: broadcast::Sender<Frame>) {
         .args(words)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
+        .process_group(0)
         .kill_on_drop(true);
     let mut clock = Clock::start();
+    let mut patience = Patience::default();
 
     loop {
+        let started = Instant::now();
         let Err(problem) = run(&mut command, &frames, &mut clock).await;
-        eprintln!("camera command {program:?}: {problem}, trying again");
-        sleep(PAUSE_BETWEEN_RUNS).await;
+        let pause = patience.pause_after(started.elapsed());
+        eprintln!("camera command {program:?}: {problem}, trying again in {pause:?}");
+        sleep(pause).await;
     }
 }
 
-/// Runs the command until there is a problem. By then the command has ended or been killed.
+/// Runs the command until there is a problem. By then it and all it started have been killed.
 async fn run(
     command: &mut Command,
     frames: &broadcast::Sender<Frame>,
     clock: &mut Clock,
 ) -> Result<Infallible> {
     let mut process = command.spawn()?;
+    let _group = Group::led_by(&process);
     let output = process.stdout.take().expect("the output is piped");
     film(output, frames, clock).await
+}
+
+/// A command and every process it started, which are killed when this is dropped.
+struct Group(Option<Pid>);
+
+impl Group {
+    fn led_by(process: &Child) -> Self {
+        let id = process.id().and_then(|id| i32::try_from(id).ok());
+        Self(id.and_then(Pid::from_raw))
+    }
+}
+
+impl Drop for Group {
+    fn drop(&mut self) {
+        if let Some(leader) = self.0 {
+            // Fails only when they have all ended already.
+            let _ = kill_process_group(leader, Signal::KILL);
+        }
+    }
 }
 
 /// Sends every picture in `output` as it arrives, until there is a problem.
@@ -147,6 +174,31 @@ impl Clock {
     }
 }
 
+/// Decides how long to wait before running the command again.
+struct Patience {
+    next_pause: Duration,
+}
+
+impl Default for Patience {
+    fn default() -> Self {
+        Self {
+            next_pause: FIRST_PAUSE,
+        }
+    }
+}
+
+impl Patience {
+    /// The pause after a run of this length. It grows while the command keeps failing.
+    fn pause_after(&mut self, run: Duration) -> Duration {
+        if run > LONGEST_PAUSE {
+            self.next_pause = FIRST_PAUSE;
+        }
+        let pause = self.next_pause;
+        self.next_pause = (pause * 2).min(LONGEST_PAUSE);
+        pause
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use tokio::io::{duplex, repeat};
@@ -189,6 +241,16 @@ mod tests {
     async fn gives_up_on_endless_output_without_pictures() {
         let (_, problem) = film_until_problem(repeat(b'?')).await;
         assert_eq!(problem, ErrorKind::InvalidData);
+    }
+
+    #[test]
+    fn waits_longer_for_a_camera_that_keeps_failing() {
+        let mut patience = Patience::default();
+        let instantly = Duration::ZERO;
+        let pauses = [(); 7].map(|()| patience.pause_after(instantly).as_millis());
+        assert_eq!(pauses, [500, 1000, 2000, 4000, 8000, 10_000, 10_000]);
+        let pause = patience.pause_after(Duration::from_secs(60));
+        assert_eq!(pause.as_millis(), 500, "it worked for a while");
     }
 
     #[tokio::test]
