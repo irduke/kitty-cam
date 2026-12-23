@@ -50,11 +50,11 @@ pub fn send(data_dir: &Path, command: &Command) -> io::Result<String> {
 }
 
 /// Starts obeying commands. Only the user that runs the service can give them.
-pub fn listen(data_dir: &Path, access: Access, origin: Url) -> io::Result<()> {
+pub fn listen(data_dir: &Path, access: Access) -> io::Result<()> {
     let listener = private_socket(data_dir)?;
     thread::spawn(move || {
         for owner in listener.incoming() {
-            let answered = owner.and_then(|owner| answer(&owner, &access, &origin));
+            let answered = owner.and_then(|owner| answer(&owner, &access));
             if let Err(error) = answered {
                 eprintln!("A command failed: {error}");
                 // Some errors, such as too many open files, would only repeat at once.
@@ -87,17 +87,17 @@ fn private_socket(data_dir: &Path) -> io::Result<UnixListener> {
     Ok(listener)
 }
 
-fn answer(owner: &UnixStream, access: &Access, origin: &Url) -> io::Result<()> {
+fn answer(owner: &UnixStream, access: &Access) -> io::Result<()> {
     owner.set_read_timeout(Some(PATIENCE))?;
     owner.set_write_timeout(Some(PATIENCE))?;
     let command = serde_json::from_reader(owner.take(MAX_COMMAND_SIZE))?;
-    serde_json::to_writer(owner, &obey(command, access, origin))?;
+    serde_json::to_writer(owner, &obey(command, access))?;
     Ok(())
 }
 
-fn obey(command: Command, access: &Access, origin: &Url) -> Reply {
+fn obey(command: Command, access: &Access) -> Reply {
     match command {
-        Command::Pair => invitation(origin, &access.new_pairing_code()),
+        Command::Pair => invitation(access.origin(), &access.new_pairing_code()),
         Command::Phones => Ok(access.phones().join("\n")),
         Command::Revoke { name } => match access.revoke(&name) {
             Ok(()) => Ok(format!("{name:?} can no longer watch.")),

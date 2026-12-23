@@ -19,7 +19,11 @@ impl PrivateFiles {
         DirBuilder::new()
             .recursive(true)
             .mode(0o700)
-            .create(directory)?;
+            .create(directory)
+            .map_err(|error| {
+                let message = format!("Cannot create {}: {error}", directory.display());
+                io::Error::new(error.kind(), message)
+            })?;
         // It may have existed already.
         fs::set_permissions(directory, Permissions::from_mode(0o700))?;
         Ok(Self {

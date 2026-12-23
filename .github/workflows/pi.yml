@@ -1,0 +1,21 @@
+name: pi
+# Shows how the Pi is doing, without needing a way in. Run it by hand.
+on:
+  workflow_dispatch:
+    inputs:
+      lines:
+        description: How many lines of the log to show
+        default: "200"
+permissions: {}
+jobs:
+  report:
+    runs-on: [self-hosted, kitty-cam]
+    timeout-minutes: 5
+    env:
+      LINES: ${{ inputs.lines }}
+    steps:
+      - run: systemctl status kittycam --no-pager || true
+      - run: journalctl --unit kittycam --lines "$LINES" --no-pager
+      - run: uptime && free -h && df -h / && dpkg-query -W kittycam
+      # 0x0 means that power and temperature are fine.
+      - run: vcgencmd get_throttled && vcgencmd measure_temp || true

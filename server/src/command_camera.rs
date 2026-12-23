@@ -2,16 +2,17 @@
 
 use std::{
     convert::Infallible,
+    future::pending,
     io::{Error, ErrorKind, Result},
     process::Stdio,
     time::Duration,
 };
 
-use rustix::process::{Pid, Signal, kill_process_group};
+use rustix::process::{Pid, Signal, kill_process_group, test_kill_process_group};
 use tokio::{
     io::{AsyncRead, AsyncReadExt},
     process::{Child, Command},
-    sync::broadcast,
+    sync::{broadcast, watch},
     task::JoinHandle,
     time::{Instant, sleep, timeout},
 };
@@ -19,6 +20,7 @@ use tokio::{
 use crate::{
     camera::{Camera, Frame},
     h264::{Picture, Pictures},
+    quality::Quality,
 };
 
 /// About a second of video.
@@ -31,26 +33,43 @@ const FIRST_PAUSE: Duration = Duration::from_millis(500);
 const LONGEST_PAUSE: Duration = Duration::from_secs(10);
 /// Video clocks tick 90,000 times a second, and pictures on the same tick would become one.
 const SMALLEST_GAP: Duration = Duration::from_millis(1);
+/// How long killed processes may take to disappear. It is almost always a few milliseconds.
+const LONGEST_FAREWELL: Duration = Duration::from_secs(1);
 
 pub struct CommandCamera {
     frames: broadcast::Sender<Frame>,
+    quality: watch::Sender<Quality>,
     running: JoinHandle<()>,
 }
 
 impl CommandCamera {
     /// Runs `command`, a program and its arguments, and runs it again whenever it stops.
     /// Its video needs regular IDR keyframes, where new viewers start, and no B-frames.
-    /// Must be called within a Tokio runtime.
+    /// `{width}`, `{height}` and `{bitrate}` in it are filled in to match the chosen quality, and
+    /// it runs again when that changes them. Must be called within a Tokio runtime.
     pub fn start(command: Vec<String>) -> Self {
         let frames = broadcast::Sender::new(FRAMES_KEPT);
-        let running = tokio::spawn(keep_running(command, frames.clone()));
-        Self { frames, running }
+        let quality = watch::Sender::default();
+        let running = tokio::spawn(keep_running(command, quality.subscribe(), frames.clone()));
+        Self {
+            frames,
+            quality,
+            running,
+        }
     }
 }
 
 impl Camera for CommandCamera {
     fn watch(&self) -> broadcast::Receiver<Frame> {
         self.frames.subscribe()
+    }
+
+    fn quality(&self) -> Quality {
+        *self.quality.borrow()
+    }
+
+    fn set_quality(&self, quality: Quality) {
+        self.quality.send_replace(quality);
     }
 }
 
@@ -60,56 +79,125 @@ impl Drop for CommandCamera {
     }
 }
 
-async fn keep_running(command: Vec<String>, frames: broadcast::Sender<Frame>) {
-    let mut words = command.iter();
-    let program = words.next().map_or("", String::as_str);
-    let mut command = Command::new(program);
-    command
-        .args(words)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .process_group(0)
-        .kill_on_drop(true);
+async fn keep_running(
+    template: Vec<String>,
+    mut quality: watch::Receiver<Quality>,
+    frames: broadcast::Sender<Frame>,
+) {
     let mut clock = Clock::start();
     let mut patience = Patience::default();
 
     loop {
+        let words = filled_in(&template, *quality.borrow_and_update());
         let started = Instant::now();
-        let Err(problem) = run(&mut command, &frames, &mut clock).await;
+        let change = change_from(&words, &template, &mut quality);
+        let Some(problem) = run(&words, &frames, &mut clock, change).await else {
+            continue;
+        };
         let pause = patience.pause_after(started.elapsed());
+        let program = words.first().map_or("", String::as_str);
         eprintln!("camera command {program:?}: {problem}, trying again in {pause:?}");
-        sleep(pause).await;
+        let change = change_from(&words, &template, &mut quality);
+        // Either way it is time to run the command again.
+        let _ = timeout(pause, change).await;
     }
 }
 
-/// Runs the command until there is a problem. By then it and all it started have been killed.
+fn filled_in(template: &[String], quality: Quality) -> Vec<String> {
+    let (width, height) = quality.size();
+    let fill_in = |word: &String| {
+        word.replace("{width}", &width.to_string())
+            .replace("{height}", &height.to_string())
+            .replace("{bitrate}", &quality.bitrate().to_string())
+    };
+    template.iter().map(fill_in).collect()
+}
+
+/// Waits until the chosen quality needs another command than `words`.
+async fn change_from(
+    words: &[String],
+    template: &[String],
+    quality: &mut watch::Receiver<Quality>,
+) {
+    let needs_another = |quality: &Quality| filled_in(template, *quality) != words;
+    if quality.wait_for(needs_another).await.is_err() {
+        // The camera was dropped, which ends this task.
+        pending().await
+    }
+}
+
+/// Runs the command until there is a problem, which it returns, or until `change`. By then the
+/// command and everything it started have ended.
 async fn run(
-    command: &mut Command,
+    words: &[String],
     frames: &broadcast::Sender<Frame>,
     clock: &mut Clock,
-) -> Result<Infallible> {
-    let mut process = command.spawn()?;
-    let _group = Group::led_by(&process);
-    let output = process.stdout.take().expect("the output is piped");
-    film(output, frames, clock).await
+    change: impl Future<Output = ()>,
+) -> Option<Error> {
+    let mut group = match Group::start(words) {
+        Ok(group) => group,
+        Err(problem) => return Some(problem),
+    };
+    let output = group.leader.stdout.take().expect("the output is piped");
+    let problem = tokio::select! {
+        Err(problem) = film(output, frames, clock) => Some(problem),
+        () = change => None,
+    };
+    group.end().await;
+    problem
 }
 
 /// A command and every process it started, which are killed when this is dropped.
-struct Group(Option<Pid>);
+struct Group {
+    leader: Child,
+    id: Option<Pid>,
+}
 
 impl Group {
-    fn led_by(process: &Child) -> Self {
-        let id = process.id().and_then(|id| i32::try_from(id).ok());
-        Self(id.and_then(Pid::from_raw))
+    fn start(words: &[String]) -> Result<Self> {
+        let mut words = words.iter();
+        let program = words.next().map_or("", String::as_str);
+        let leader = Command::new(program)
+            .args(words)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .process_group(0)
+            .kill_on_drop(true)
+            .spawn()?;
+        let id = leader.id().and_then(|id| i32::try_from(id).ok());
+        Ok(Self {
+            leader,
+            id: id.and_then(Pid::from_raw),
+        })
+    }
+
+    /// Kills them all and waits until they have gone, so that the camera is free again.
+    async fn end(mut self) {
+        self.kill();
+        let Some(id) = self.id.take() else { return };
+        let gone = async {
+            // Fails only when it was waited for before.
+            let _ = self.leader.wait().await;
+            while test_kill_process_group(id).is_ok() {
+                sleep(Duration::from_millis(5)).await;
+            }
+        };
+        if timeout(LONGEST_FAREWELL, gone).await.is_err() {
+            eprintln!("the camera command has not ended yet");
+        }
+    }
+
+    fn kill(&self) {
+        if let Some(id) = self.id {
+            // Fails only when they have all ended already.
+            let _ = kill_process_group(id, Signal::KILL);
+        }
     }
 }
 
 impl Drop for Group {
     fn drop(&mut self) {
-        if let Some(leader) = self.0 {
-            // Fails only when they have all ended already.
-            let _ = kill_process_group(leader, Signal::KILL);
-        }
+        self.kill();
     }
 }
 
