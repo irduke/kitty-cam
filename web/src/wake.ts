@@ -1,3 +1,15 @@
+/** Calls `wake` whenever the network returns or the app comes back to the foreground. */
+export function onWake(wake: () => void, options?: AddEventListenerOptions) {
+  window.addEventListener('online', wake, options);
+  document.addEventListener(
+    'visibilitychange',
+    () => {
+      if (document.visibilityState === 'visible') wake();
+    },
+    options,
+  );
+}
+
 /** Waits for `ms`, or less if the network returns or the app comes back to the foreground. */
 export function pauseUntilWoken(ms: number): Promise<void> {
   return new Promise((resolve) => {
@@ -8,13 +20,6 @@ export function pauseUntilWoken(ms: number): Promise<void> {
       resolve();
     };
     const timer = setTimeout(wake, ms);
-    window.addEventListener('online', wake, listening);
-    document.addEventListener(
-      'visibilitychange',
-      () => {
-        if (document.visibilityState === 'visible') wake();
-      },
-      listening,
-    );
+    onWake(wake, listening);
   });
 }

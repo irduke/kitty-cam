@@ -1,0 +1,77 @@
+import { expect, test, vi } from 'vitest';
+import { createPlayer } from './player';
+
+const live = { id: 'live' } as MediaStream;
+const refusal = new DOMException('needs a tap', 'NotAllowedError');
+const interruption = new DOMException('a new picture was loaded', 'AbortError');
+
+/** A video that plays only while the browser allows it. */
+class FakeVideo extends EventTarget {
+  srcObject: MediaStream | null = null;
+  play = vi.fn(async () => {});
+  refuse(reason = refusal) { this.play.mockRejectedValue(reason); }
+  allow() { this.play.mockResolvedValue(); }
+}
+
+function start() {
+  const video = new FakeVideo();
+  const button = Object.assign(new EventTarget(), { hidden: true });
+  const player = createPlayer(video as unknown as HTMLVideoElement, button as unknown as HTMLElement);
+  return { video, button, player };
+}
+
+const settle = () => new Promise((resolve) => setTimeout(resolve));
+
+test('plays the video it is given', async () => {
+  const { video, button, player } = start();
+  player.show(live);
+  await settle();
+  expect(video.srcObject).toBe(live);
+  expect(video.play).toHaveBeenCalledOnce();
+  expect(button.hidden).toBe(true);
+});
+
+test('plays again by itself when something pauses the video', async () => {
+  const { video, player } = start();
+  player.show(live);
+  video.dispatchEvent(new Event('pause'));
+  expect(video.play).toHaveBeenCalledTimes(2);
+});
+
+test('offers a button when the browser refuses to play, until a tap works', async () => {
+  const { video, button, player } = start();
+  video.refuse();
+  player.show(live);
+  await settle();
+  expect(button.hidden).toBe(false);
+
+  video.allow();
+  button.dispatchEvent(new Event('click'));
+  await settle();
+  expect(video.play).toHaveBeenCalledTimes(2);
+  expect(button.hidden).toBe(true);
+});
+
+test('offers no button when playing was only interrupted', async () => {
+  const { video, button, player } = start();
+  video.refuse(interruption);
+  player.show(live);
+  await settle();
+  expect(button.hidden).toBe(true);
+});
+
+test('removes the last picture and the button once the video is lost', async () => {
+  const { video, button, player } = start();
+  video.refuse();
+  player.show(live);
+  await settle();
+  player.clear();
+  expect(video.srcObject).toBeNull();
+  expect(button.hidden).toBe(true);
+});
+
+test('does not play when there is no video', () => {
+  const { video, player } = start();
+  player.play();
+  expect(video.play).not.toHaveBeenCalled();
+});

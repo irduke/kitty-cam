@@ -1,0 +1,44 @@
+import { expect, test, vi } from 'vitest';
+import { createScreen } from './screen';
+
+const live = { id: 'live' } as MediaStream;
+
+function start() {
+  const player = { show: vi.fn(), clear: vi.fn(), play: vi.fn() };
+  const notice = { textContent: '' };
+  const refreshPill = vi.fn();
+  const screen = createScreen(player, notice as HTMLElement, refreshPill);
+  return { player, notice, refreshPill, screen };
+}
+
+test('says that the video is unavailable when it has never worked', () => {
+  const { notice, screen } = start();
+  screen.lost();
+  expect(notice.textContent).toBe('Video unavailable');
+});
+
+test('removes the last picture and says it is reconnecting after a drop', () => {
+  const { player, notice, screen } = start();
+  screen.live(live);
+  screen.lost();
+  expect(player.clear).toHaveBeenCalledOnce();
+  expect(notice.textContent).toBe('Reconnecting…');
+  screen.lost();
+  expect(notice.textContent).toBe('Reconnecting…');
+});
+
+test('shows only the video once it is live', () => {
+  const { player, notice, screen } = start();
+  screen.lost();
+  screen.live(live);
+  expect(player.show).toHaveBeenCalledExactlyOnceWith(live);
+  expect(notice.textContent).toBe('');
+});
+
+test('asks how the Pi is doing whenever the video comes or goes', () => {
+  const { refreshPill, screen } = start();
+  screen.live(live);
+  expect(refreshPill).toHaveBeenCalledTimes(1);
+  screen.lost();
+  expect(refreshPill).toHaveBeenCalledTimes(2);
+});
