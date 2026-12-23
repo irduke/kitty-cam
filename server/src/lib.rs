@@ -3,6 +3,7 @@
 pub mod access;
 pub mod camera;
 pub mod domain_name;
+pub mod https;
 mod private_files;
 pub mod router_ports;
 pub mod serving;

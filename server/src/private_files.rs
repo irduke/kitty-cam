@@ -8,6 +8,7 @@ use std::{
 };
 
 /// A directory of private files.
+#[derive(Clone)]
 pub struct PrivateFiles {
     directory: PathBuf,
 }
