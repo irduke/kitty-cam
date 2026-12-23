@@ -1,5 +1,6 @@
 //! The kitty-cam API and web app, served over HTTP.
 
+pub mod access;
 pub mod camera;
 pub mod test_pattern;
 pub mod viewers;
@@ -13,7 +14,10 @@ use axum::{
 };
 use serde_json::json;
 
-use crate::viewers::{UnusableOffer, Viewers};
+use crate::{
+    access::Access,
+    viewers::{UnusableOffer, Viewers},
+};
 
 const SDP: &str = "application/sdp";
 
@@ -30,7 +34,7 @@ impl IntoResponse for Asset {
 }
 
 /// Builds the service. `find_asset` looks up a web app file by path, such as `index.html`.
-pub fn router(find_asset: fn(&str) -> Option<Asset>, viewers: Viewers) -> Router {
+pub fn router(find_asset: fn(&str) -> Option<Asset>, viewers: Viewers, _access: Access) -> Router {
     let serve = move |path: &str| find_asset(path).ok_or(StatusCode::NOT_FOUND);
 
     Router::new()
