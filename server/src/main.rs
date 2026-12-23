@@ -14,6 +14,8 @@ use kittycam::{
     Asset,
     access::Access,
     admin::{self, Command},
+    camera::Camera,
+    command_camera::CommandCamera,
     remote::{self, Remote},
     router,
     test_pattern::TestPattern,
@@ -32,7 +34,7 @@ use url::Url;
 #[derive(Parser)]
 struct Args {
     /// Where the service keeps the paired phones.
-    #[arg(long, default_value = "data")]
+    #[arg(long, env = "KITTYCAM_DATA_DIR", default_value = "/var/lib/kittycam")]
     data_dir: PathBuf,
     #[command(subcommand)]
     task: Task,
@@ -43,11 +45,15 @@ enum Task {
     /// Run the service.
     Serve {
         /// Address to listen on, with TCP for the app and UDP for video.
-        #[arg(long, default_value = "127.0.0.1:8080")]
+        #[arg(long, env = "KITTYCAM_ADDR", default_value = "127.0.0.1:8080")]
         addr: SocketAddr,
         /// Address that phones open the app at. Passkeys only work there.
-        #[arg(long, default_value = "http://localhost:8080")]
+        #[arg(long, env = "KITTYCAM_ORIGIN", default_value = "http://localhost:8080")]
         origin: Url,
+        /// Command that films and writes H.264 to its standard output. {width}, {height} and
+        /// {bitrate} in it are filled in. Without one, there is a test pattern.
+        #[arg(long, env = "KITTYCAM_CAMERA", value_parser = camera_command)]
+        camera: Option<CameraCommand>,
         #[command(flatten)]
         remote: remote::Options,
     },
@@ -57,6 +63,19 @@ enum Task {
     Phones,
     /// Lock out a lost phone at once.
     Revoke { name: String },
+}
+
+/// A program and its arguments.
+#[derive(Clone)]
+struct CameraCommand(Vec<String>);
+
+/// Splits the command the way a shell would, without running one.
+fn camera_command(typed: &str) -> Result<CameraCommand, String> {
+    let words = shell_words::split(typed).map_err(|error| error.to_string())?;
+    if words.is_empty() {
+        return Err("the command is empty".to_owned());
+    }
+    Ok(CameraCommand(words))
 }
 
 /// The compiled web app, built into the program by `make build`.
@@ -78,8 +97,9 @@ fn main() -> ExitCode {
         Task::Serve {
             addr,
             origin,
+            camera,
             remote,
-        } => serve(&data_dir, addr, origin, remote),
+        } => serve(&data_dir, addr, &origin, camera, remote),
         Task::Pair => command(&data_dir, &Command::Pair),
         Task::Phones => command(&data_dir, &Command::Phones),
         Task::Revoke { name } => command(&data_dir, &Command::Revoke { name }),
@@ -101,12 +121,13 @@ fn command(data_dir: &Path, command: &Command) -> io::Result<()> {
     Ok(())
 }
 
-/// Runs until the service is told to stop.
+/// Runs until the service is told to stop. Returning drops the camera, which ends its command.
 #[tokio::main]
 async fn serve(
     data_dir: &Path,
     addr: SocketAddr,
-    origin: Url,
+    origin: &Url,
+    camera: Option<CameraCommand>,
     options: remote::Options,
 ) -> io::Result<()> {
     let mut terminated = signal(SignalKind::terminate())?;
@@ -116,13 +137,17 @@ async fn serve(
             result = ctrl_c() => result,
         }
     };
-    let remote = Remote::for_origin(&origin, data_dir, options).map_err(io::Error::other)?;
+    let remote = Remote::for_origin(origin, data_dir, options).map_err(io::Error::other)?;
     let listener = TcpListener::bind(addr).await?;
     let addr = listener.local_addr()?;
-    let access = Access::open(data_dir, &origin, Arc::new(SystemTime::now))?;
-    let viewers = Viewers::bind(addr, Arc::new(TestPattern::start())).await?;
+    let access = Access::open(data_dir, origin, Arc::new(SystemTime::now))?;
+    let camera: Arc<dyn Camera> = match camera {
+        Some(CameraCommand(words)) => Arc::new(CommandCamera::start(words)),
+        None => Arc::new(TestPattern::start()),
+    };
+    let viewers = Viewers::bind(addr, camera).await?;
     let certificate = remote.as_ref().map(Remote::certificate);
-    admin::listen(data_dir, access.clone(), origin, certificate)?;
+    admin::listen(data_dir, access.clone(), certificate)?;
     println!("kitty-cam listening on {addr}");
     let app = router(find_asset, viewers.clone(), access.clone());
     match remote {

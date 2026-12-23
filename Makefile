@@ -1,4 +1,4 @@
-.PHONY: setup build package test test-server test-certificates test-web test-e2e icons
+.PHONY: setup build package test test-server test-certificates test-web test-e2e test-deploy icons
 
 setup:
 	cd web && npm ci
@@ -8,7 +8,7 @@ build:
 	cd web && npm run build
 	cd server && cargo build --release --locked
 
-test: test-server test-web test-e2e
+test: test-server test-web test-e2e test-deploy
 
 test-server:
 	cd server && cargo fmt --check
@@ -27,7 +27,11 @@ test-web:
 test-e2e: build
 	cd e2e && npm test
 
+test-deploy:
+	deploy/test-update.sh
+
 package: build
+	rm -f target/kittycam_*_arm64.deb
 	deploy/package.sh
 	deploy/test.sh target/kittycam_*_arm64.deb
 

@@ -11,22 +11,22 @@ const RETRY_AFTER_MS = 1000;
 
 /**
  * Keeps the video playing. Phones pause it for calls and may refuse to start it, as in Low Power
- * Mode. `button` then lets the person play it with a tap. `controls` need a moving picture.
+ * Mode. `prompt` then lets the person play it with a tap. `controls` need a moving picture.
  */
 export function createPlayer(
   video: HTMLVideoElement,
-  button: HTMLElement,
+  prompt: HTMLElement,
   controls: Controls,
 ): Player {
   async function play() {
     if (!video.srcObject) return;
     try {
       await video.play();
-      button.hidden = true;
+      prompt.hidden = true;
       controls.show();
     } catch (error) {
       if ((error as DOMException).name !== 'NotAllowedError') return;
-      button.hidden = false;
+      prompt.hidden = false;
       controls.hide();
     }
   }
@@ -39,7 +39,7 @@ export function createPlayer(
       if (document.visibilityState === 'visible') play();
     }, RETRY_AFTER_MS);
   });
-  button.addEventListener('click', play);
+  prompt.addEventListener('click', play);
 
   return {
     show(stream) {
@@ -48,7 +48,7 @@ export function createPlayer(
     },
     clear() {
       video.srcObject = null;
-      button.hidden = true;
+      prompt.hidden = true;
       controls.hide();
     },
     play,

@@ -30,7 +30,7 @@ const refreshDataSaver = createDataSaver(find('#data-saver'), {
   fetch: () => fetchQuality(fetcher),
   change: (quality) => changeQuality(quality, fetcher),
 });
-const screen = createScreen(player, notice, refreshPill);
+const screen = createScreen(find('main'), player, notice, refreshPill);
 
 function ask(
   form: HTMLFormElement,

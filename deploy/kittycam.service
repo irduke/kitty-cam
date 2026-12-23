@@ -11,6 +11,8 @@ SupplementaryGroups=video render
 StateDirectory=kittycam
 StateDirectoryMode=0700
 UMask=0077
+# The service ends the camera command itself.
+KillMode=mixed
 Restart=always
 RestartSec=3
 

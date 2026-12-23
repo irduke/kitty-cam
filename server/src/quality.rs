@@ -11,3 +11,21 @@ pub enum Quality {
     /// 640x360, for slow connections.
     Low,
 }
+
+impl Quality {
+    /// Width and height, in pixels.
+    pub fn size(self) -> (u32, u32) {
+        match self {
+            Self::High => (1280, 720),
+            Self::Low => (640, 360),
+        }
+    }
+
+    /// Bits per second, for cameras that let us choose.
+    pub fn bitrate(self) -> u32 {
+        match self {
+            Self::High => 3_000_000,
+            Self::Low => 600_000,
+        }
+    }
+}

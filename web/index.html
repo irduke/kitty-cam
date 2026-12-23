@@ -12,24 +12,49 @@
   </head>
   <body>
     <video aria-label="Live camera" muted playsinline></video>
-    <main>
-      <form id="pairing" hidden>
-        <h1 tabindex="-1">kitty-cam</h1>
-        <label for="phone-name">Phone name</label>
-        <input id="phone-name" value="My iPhone" maxlength="40" required autocomplete="off" spellcheck="false" enterkeyhint="go" />
-        <button>Pair this phone</button>
-      </form>
-      <form id="login" hidden>
-        <h1 tabindex="-1">kitty-cam</h1>
-        <button>Open with Face ID</button>
-      </form>
-      <button id="play" hidden>Tap to play</button>
-      <div role="alert"></div>
+    <main data-state="connecting">
+      <!-- The cat of icon.svg, in parts that can move. -->
+      <svg id="cat" viewBox="96 104 320 296" aria-hidden="true">
+        <g class="head">
+          <path d="M134 236 128 126c-1-16 17-25 29-14l86 74z" />
+          <path d="M378 236 384 126c1-16-17-25-29-14l-86 74z" />
+          <rect x="104" y="166" width="304" height="232" rx="84" />
+        </g>
+        <path class="whiskers" d="M128 268l36 8M128 304l36-4M384 268l-36 8M384 304l-36-4" />
+        <circle class="lens" cx="256" cy="284" r="84" />
+        <g class="gaze">
+          <g class="eye">
+            <circle class="iris" cx="256" cy="284" r="62" />
+            <ellipse class="pupil" cx="256" cy="284" rx="17" ry="48" />
+            <circle class="glint" cx="282" cy="256" r="12" />
+          </g>
+        </g>
+      </svg>
+      <div id="panel">
+        <form id="pairing" hidden>
+          <h1 tabindex="-1">kitty-cam</h1>
+          <p>Set up this phone to watch the camera with Face ID.</p>
+          <label for="phone-name">Phone name</label>
+          <input id="phone-name" value="My iPhone" maxlength="40" required autocomplete="off" spellcheck="false" enterkeyhint="go" />
+          <button>Pair this phone</button>
+        </form>
+        <form id="login" hidden>
+          <h1 tabindex="-1">kitty-cam</h1>
+          <p>Only paired phones can watch this camera.</p>
+          <button>Open with Face ID</button>
+        </form>
+        <div id="play" hidden>
+          <p>Your phone paused the video.</p>
+          <button>Tap to play</button>
+        </div>
+        <div role="alert"></div>
+        <p id="hint">It keeps trying by itself.</p>
+      </div>
     </main>
     <div id="controls" hidden>
       <button id="snapshot" aria-label="Take a snapshot">
         <svg viewBox="0 0 24 24" aria-hidden="true">
-          <path d="M3 9a2 2 0 0 1 2-2h2.5L9 4.5h6L16.5 7H19a2 2 0 0 1 2 2v8.500a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+          <path d="M3 9a2 2 0 0 1 2-2h2.5L9 4.5h6L16.5 7H19a2 2 0 0 1 2 2v8.5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
           <circle cx="12" cy="13" r="3.5" />
         </svg>
       </button>
@@ -39,7 +64,7 @@
         </svg>
       </button>
     </div>
-    <div role="status">Connecting…</div>
+    <div role="status"></div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

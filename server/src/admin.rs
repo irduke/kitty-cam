@@ -63,14 +63,12 @@ pub fn send(data_dir: &Path, command: &Command) -> io::Result<String> {
 pub fn listen(
     data_dir: &Path,
     access: Access,
-    origin: Url,
     certificate: Option<Arc<Certificate>>,
 ) -> io::Result<()> {
     let listener = private_socket(data_dir)?;
     thread::spawn(move || {
         for owner in listener.incoming() {
-            let answered =
-                owner.and_then(|owner| answer(&owner, &access, &origin, certificate.as_deref()));
+            let answered = owner.and_then(|owner| answer(&owner, &access, certificate.as_deref()));
             if let Err(error) = answered {
                 eprintln!("A command failed: {error}");
                 // Some errors, such as too many open files, would only repeat at once.
@@ -106,25 +104,19 @@ fn private_socket(data_dir: &Path) -> io::Result<UnixListener> {
 fn answer(
     owner: &UnixStream,
     access: &Access,
-    origin: &Url,
     certificate: Option<&Certificate>,
 ) -> io::Result<()> {
     owner.set_read_timeout(Some(PATIENCE))?;
     owner.set_write_timeout(Some(PATIENCE))?;
     let command = serde_json::from_reader(owner.take(MAX_COMMAND_SIZE))?;
-    serde_json::to_writer(owner, &obey(command, access, origin, certificate))?;
+    serde_json::to_writer(owner, &obey(command, access, certificate))?;
     Ok(())
 }
 
-fn obey(
-    command: Command,
-    access: &Access,
-    origin: &Url,
-    certificate: Option<&Certificate>,
-) -> Reply {
+fn obey(command: Command, access: &Access, certificate: Option<&Certificate>) -> Reply {
     match command {
         Command::Pair => {
-            let mut reply = invitation(origin, &access.new_pairing_code())?;
+            let mut reply = invitation(access.origin(), &access.new_pairing_code())?;
             if certificate.is_some_and(|certificate| !certificate.is_ready()) {
                 reply.push_str(NO_CERTIFICATE);
             }

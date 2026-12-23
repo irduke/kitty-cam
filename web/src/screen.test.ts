@@ -7,8 +7,9 @@ function start() {
   const player = { show: vi.fn(), clear: vi.fn(), play: vi.fn() };
   const notice = { textContent: '' };
   const refreshPill = vi.fn();
-  const screen = createScreen(player, notice as HTMLElement, refreshPill);
-  return { player, notice, refreshPill, screen };
+  const stage = { dataset: {} as DOMStringMap };
+  const screen = createScreen(stage as HTMLElement, player, notice as HTMLElement, refreshPill);
+  return { stage, player, notice, refreshPill, screen };
 }
 
 test('says that the video is unavailable when it has never worked', () => {
@@ -53,4 +54,16 @@ test('says that it is connecting until there is something better to say', () => 
   notice.textContent = 'This pairing code has expired.';
   screen.connecting();
   expect(notice.textContent).toBe('This pairing code has expired.');
+});
+
+test('marks what it is doing, for the look of the page', () => {
+  const { stage, screen } = start();
+  screen.connecting();
+  expect(stage.dataset.state).toBe('connecting');
+  screen.lost();
+  expect(stage.dataset.state).toBe('lost');
+  screen.connecting();
+  expect(stage.dataset.state).toBe('lost');
+  screen.live(live);
+  expect(stage.dataset.state).toBe('live');
 });

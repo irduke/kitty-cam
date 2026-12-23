@@ -2,10 +2,9 @@
 
 Ideas for later. They are not part of a slice until they move into [the design](design.md).
 
-- [ ] **Automatic software updates.** When a merge to `main` passes CI, the Pi gets the new
-      version. The Pi should fetch signed builds itself, so that GitHub needs no way into the home
-      network, and go back to the previous version if the new one does not start. This includes
-      security updates for Raspberry Pi OS.
+- [ ] **Signed updates.** Merges to `main` reach the Pi by themselves (see
+      [Working on it from afar](remote-work.md)), and the Pi trusts whatever GitHub hands it.
+      Signing builds with a key that GitHub does not have would remove that trust.
 - [ ] **Resiliency tests.** The slices already test a Pi restart, a camera that stops, and a failing
       router or domain provider. Still to add:
   - [ ] Slow, lossy and changing networks, such as moving from Wi-Fi to cellular
