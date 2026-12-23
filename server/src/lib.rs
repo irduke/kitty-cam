@@ -5,6 +5,7 @@ pub mod admin;
 mod api;
 pub mod camera;
 pub mod pass;
+pub mod quality;
 pub mod test_pattern;
 pub mod viewers;
 

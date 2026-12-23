@@ -118,3 +118,37 @@ paths:
           description: The passkey was not accepted.
         '410':
           description: The attempt is unknown, expired or already finished. Start another.
+  /api/quality:
+    get:
+      summary: The current video quality, which all phones share
+      responses:
+        '200':
+          description: See examples/quality.json.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Quality' }
+        '401':
+          description: The phone is not logged in.
+    put:
+      summary: Change the video quality for everyone
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Quality' }
+      responses:
+        '204':
+          description: Changed. The video continues in the new quality after a moment.
+        '401':
+          description: The phone is not logged in.
+        '422':
+          description: There is no such quality.
+components:
+  schemas:
+    Quality:
+      type: object
+      required: [quality]
+      properties:
+        quality:
+          enum: [high, low]
+          description: High is 1280x720. Low is 640x360, for slow connections.

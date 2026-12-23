@@ -1,0 +1,57 @@
+# Setting up kitty-cam
+
+You need a Raspberry Pi with 64-bit Raspberry Pi OS 12 or later, a ribbon or USB camera, and an
+iPhone with a recent iOS. The home router needs its own public IPv4 address.
+
+## 1. Get a name for your home
+Passkeys and https need a real name. [DuckDNS](https://www.duckdns.org) gives one for free: sign
+in, add a name, and copy the token. Protect that account well, because whoever controls the name
+could pretend to be your Pi.
+
+## 2. Install
+Copy the package to the Pi, then:
+
+```
+sudo apt install ./kittycam_*_arm64.deb
+sudo nano /etc/kittycam.conf
+sudo systemctl enable --now kittycam
+```
+
+Fill in your name and token, and choose the line for your camera.
+
+## 3. Let the router pass visitors on
+With UPnP on, the Pi opens the router itself, and only while a pairing code is live or a phone is
+paired. Without UPnP, give the Pi a fixed address in the router's settings and forward port 443, both TCP
+and UDP, to it. A forwarding rule made by hand stays open all the time.
+
+## 4. Pair your iPhone
+```
+sudo kittycam pair
+```
+
+Scan the code with the camera app within 10 minutes. The very first time, wait about a minute
+before scanning, while the Pi gets its certificate. Then choose Share, Add to Home Screen.
+
+## Every day
+| To | Run on the Pi |
+|---|---|
+| Pair another phone | `sudo kittycam pair` |
+| See paired phones | `sudo kittycam phones` |
+| Lock out a lost phone | `sudo kittycam revoke "My iPhone"` |
+| See what is going on | `journalctl -u kittycam -e` |
+
+## Check by hand
+Automated tests cannot cover these.
+
+- [ ] The camera's picture appears, sharp, the right way up and with less than a second of delay
+- [ ] It works on home Wi-Fi. If it only works away from home, the router lacks NAT loopback
+- [ ] It works on cellular, with Wi-Fi off
+- [ ] Walking out of Wi-Fi range while watching, the video comes back by itself
+- [ ] From the Home Screen: Face ID, full screen, and controls clear of the edges
+- [ ] A snapshot can be saved to Photos
+- [ ] Data saver changes the picture, and changes back
+- [ ] In Low Power Mode the video plays, or "Tap to play" works
+- [ ] After a phone call, or switching apps, the video continues
+- [ ] After pulling the Pi's power, it all comes back within a few minutes
+- [ ] After revoking a phone, its video stops at once
+- [ ] With no phone paired and no live code, the router lists no open kitty-cam port

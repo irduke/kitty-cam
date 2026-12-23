@@ -1,4 +1,4 @@
-.PHONY: setup build test test-server test-web test-e2e
+.PHONY: setup build package test test-server test-web test-e2e
 
 setup:
 	cd web && npm ci
@@ -20,3 +20,7 @@ test-web:
 
 test-e2e: build
 	cd e2e && npm test
+
+package: build
+	deploy/package.sh
+	deploy/test.sh target/kittycam_*_arm64.deb

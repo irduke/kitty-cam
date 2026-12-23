@@ -1,6 +1,7 @@
 # kitty-cam
 
-Watch a Raspberry Pi camera live from an iPhone. See [the design](docs/design.md).
+Watch a Raspberry Pi camera live from an iPhone. See [the design](docs/design.md) and
+[how to set it up](docs/setup.md).
 
 Needs Rust, Node 22 and Make.
 
