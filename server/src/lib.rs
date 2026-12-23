@@ -2,6 +2,7 @@
 
 pub mod access;
 pub mod camera;
+pub mod quality;
 pub mod test_pattern;
 pub mod viewers;
 

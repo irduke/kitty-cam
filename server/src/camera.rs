@@ -5,6 +5,8 @@ use std::time::Duration;
 use bytes::Bytes;
 use tokio::sync::broadcast;
 
+use crate::quality::Quality;
+
 /// One encoded picture.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Frame {
@@ -19,4 +21,9 @@ pub struct Frame {
 pub trait Camera: Send + Sync + 'static {
     /// Starts watching. All viewers share one encoding, and slow viewers skip frames.
     fn watch(&self) -> broadcast::Receiver<Frame>;
+
+    /// Changes the quality for every viewer. The next picture in it is a keyframe.
+    fn set_quality(&self, _quality: Quality) {
+        unimplemented!()
+    }
 }
