@@ -1,28 +1,7 @@
 import { expect, type Page, test } from '@playwright/test';
+import { seesMovingPicture } from './moving-picture';
 
 const liveVideo = (page: Page) => page.getByLabel('Live camera');
-
-/** Resolves once two different, non-blank pictures have been shown. */
-async function seesMovingPicture(page: Page, timeout: number) {
-  await page.waitForFunction(
-    () => {
-      const video = document.querySelector('video');
-      if (!video?.videoWidth) return false;
-      const canvas = document.createElement('canvas');
-      canvas.width = 64;
-      canvas.height = 36;
-      const context = canvas.getContext('2d')!;
-      context.drawImage(video, 0, 0, canvas.width, canvas.height);
-      const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
-      if (new Set(pixels).size < 10) return false;
-      const seen = ((window as any).picturesSeen ??= new Set<string>());
-      seen.add(pixels.join());
-      return seen.size >= 2;
-    },
-    undefined,
-    { timeout, polling: 50 },
-  );
-}
 
 test('a moving picture appears within 2 seconds of opening the page', async ({ page }) => {
   const opened = Date.now();

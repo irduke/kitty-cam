@@ -21,15 +21,6 @@ export async function openStream(
   }
 }
 
-/** Resolves when the connection fails for good, which can happen after the stream has opened. */
-export function untilFailed(peer: RTCPeerConnection): Promise<void> {
-  return new Promise((resolve) => {
-    peer.addEventListener('connectionstatechange', () => {
-      if (peer.connectionState === 'failed') resolve();
-    });
-  });
-}
-
 /** Sends the offer to the Pi and returns its answer. */
 async function exchangeOffer(offer: string, fetcher: Fetcher, timeoutMs: number): Promise<string> {
   const response = await fetcher('/api/stream', {
