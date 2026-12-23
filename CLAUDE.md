@@ -1,7 +1,7 @@
 # kitty-cam
 
 Raspberry Pi camera service (`server/`, Rust) and iPhone web app (`web/`, TypeScript).
-The plan and the current slice are in `docs/design.md`.
+The plan and the state of every slice are in `docs/design.md`.
 
 ## Always use TDD
 1. Start a slice with a failing end-to-end test in `e2e/`. Run it and see it fail for the expected reason.
@@ -35,10 +35,12 @@ private repo without a paid plan, so check it every time with `gh run list --bra
 - Build one slice at a time, in order. Do not add code for later slices.
 - The server is camera agnostic. Hardware sits behind a `Camera` trait, and code for a
   specific camera or Pi model stays inside its own adapter. Every adapter passes the same tests.
-- The clock, storage and router also sit behind small traits with fakes.
+- The clock and the router also sit behind small interfaces with fakes. Paired phones are kept in
+  plain files, which tests put in temporary directories.
 - API changes update `api/` first. Both test suites check against `api/examples/`.
-- No router port is opened until pairing and login exist (slices 3 to 5).
+- The router port is open only while a pairing code is live or a phone is paired.
 - No cloud-hosted software handles video or logins.
 
 ## Commands
-`make setup`, `make test`, `make test-server`, `make test-web`, `make test-e2e`, `make build`
+`make setup`, `make test`, `make test-server`, `make test-web`, `make test-e2e`,
+`make test-deploy`, `make build`, `make package`

@@ -1,31 +1,60 @@
 # Working on it from afar
 
-Set these up once, while you are still next to the Pi. After that you can change, deploy and repair
-kitty-cam from your iPhone, because each covers for the other when something breaks.
+Set this up once, while you are still next to the Pi. After that you ask Claude for changes in the
+Claude app on your iPhone, from any network, and Claude makes them on the Pi.
 
 | To | Use |
 |---|---|
-| Change the code | Claude Code or GitHub. Merging to `main` puts it on the Pi within minutes |
-| Try a branch on the Pi | GitHub, Actions, `test`, Run workflow, and pick the branch |
-| See logs and health | GitHub, Actions, `pi`, Run workflow. Claude can do this too |
-| Get a shell | [connect.raspberrypi.com](https://connect.raspberrypi.com) in Safari |
+| Change settings, install things, find out what is wrong | Claude on the Pi: Code tab, Devices, your Pi |
+| Change the code | Claude in the cloud, as before. Merging to `main` puts it on the Pi within minutes |
+| Do both in one conversation | Claude in the cloud, and ask it to use the Pi's `kitty-cam` folder |
+| See logs and health when Claude on the Pi is not there | Claude in the cloud, and ask it to run the `pi` workflow |
 
-The shell and the deploys need no open port, and never carry video or logins. Both do depend on a
-company's servers, unlike kitty-cam itself, so leave out what you do not want.
+None of this needs an open port, and none of it carries video or logins. It does depend on the
+servers of Anthropic and GitHub, unlike kitty-cam itself. Watching keeps working without them.
 
-## 1. A shell from anywhere
-[Raspberry Pi Connect](https://www.raspberrypi.com/software/connect/) is free for personal use and
-encrypted from end to end. It works even while kitty-cam or the router's settings are broken.
+## 1. Claude on the Pi
+This is [Remote Control](https://code.claude.com/docs/en/remote-control), a part of Claude Code. It
+needs a Pi with 4 GB of memory or more, and a paid Claude plan. Install kitty-cam first, as in
+[Setting up](setup.md). Then, as your own user on the Pi:
 
 ```
-sudo apt install rpi-connect-lite
-rpi-connect on
-loginctl enable-linger
-rpi-connect signin
+sudo apt install git gh
+gh auth login
+gh repo clone irduke/kitty-cam ~/kitty-cam
+curl -fsSL https://claude.ai/install.sh | bash
+cd ~/kitty-cam
+~/.local/bin/claude auth login
+~/.local/bin/claude remote-control
 ```
 
-`enable-linger` keeps it running after a restart. Turn on two-factor authentication for your
-Raspberry Pi ID, because whoever has that account has your Pi.
+Answer yes to its questions, and check that the Pi appears in the Claude app under Code, Devices.
+Then press Ctrl+C, and let it start with the Pi from now on:
+
+```
+systemctl --user enable --now ~/kitty-cam/deploy/claude.service
+sudo loginctl enable-linger $USER
+```
+
+For most changes Claude needs `sudo`. If `sudo -k; sudo true` asks for your password, Claude cannot
+use it, because nobody is there to type it. This lifts that:
+
+```
+echo "$USER ALL=(ALL) NOPASSWD: ALL" | sudo tee /etc/sudoers.d/claude
+sudo chmod 440 /etc/sudoers.d/claude
+```
+
+**What this trusts:** Claude asks on your phone before it changes anything, unless you choose another
+mode in the app. Whoever gets into your Claude account can say yes too, and so has your Pi. Protect
+that account, and the email address it uses, with two-factor authentication. What Claude reads on the
+Pi, such as logs, goes to Anthropic as part of the conversation. So does your DuckDNS token, if it
+opens `/etc/kittycam.conf`.
+
+**The login ends some day**, and only someone with a terminal on the Pi can renew it. To see when, ask
+Claude on the Pi to run `claude auth status --text`. Before a long trip, renew it with
+`~/.local/bin/claude auth login`. As a spare key,
+[Raspberry Pi Connect](https://www.raspberrypi.com/software/connect/) gives you that terminal in
+Safari: `sudo apt install rpi-connect-lite`, `rpi-connect on`, `rpi-connect signin`.
 
 ## 2. Deploys from GitHub
 GitHub's own runner waits on the Pi for work. It only makes outgoing connections, and keeps itself
@@ -58,15 +87,17 @@ Last, in Settings, Secrets and variables, Actions, Variables, add `DEPLOY_TO_PI`
 An update that does not start, or keeps crashing, is undone by itself. The workflow then fails, so
 GitHub emails you, and shows the log.
 
-**What this trusts:** anyone who can push to the repository can run programs on the Pi as root, on your home
-network. Keep the repository private, and use two-factor authentication on GitHub.
+**What this trusts:** anyone who can push to the repository can run programs on the Pi as root, on
+your home network. Keep the repository private, and use two-factor authentication on GitHub.
 
 ## 3. When the Pi itself hangs
 - A smart plug that works from your phone can cut the power and give it back.
 - `sudo apt install unattended-upgrades` keeps the system's security updates coming.
 
 ## Try it before you leave
-- [ ] With Wi-Fi off on the phone, open a shell with Connect
-- [ ] Restart the Pi from that shell, and open it again
+- [ ] With Wi-Fi off on the phone, ask Claude on the Pi how kitty-cam is doing
+- [ ] Ask it to restart the Pi, and see it come back under Devices within a few minutes
+- [ ] Unplug the router for 15 minutes, and see it come back again
+- [ ] In a cloud session, ask Claude to run `uptime` in the Pi's `kitty-cam` folder
 - [ ] Run the `pi` workflow and read the log
 - [ ] Run the `test` workflow on `main`, and see it deploy

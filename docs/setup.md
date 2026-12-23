@@ -1,8 +1,11 @@
 # Setting up kitty-cam
 
-You need a Raspberry Pi with 64-bit Raspberry Pi OS 12 or later, a ribbon or USB camera, and an
-iPhone with iOS 18.4 or later and iCloud Keychain turned on, because that keeps the passkey. The home
-router needs its own public IPv4 address.
+You need:
+- A Raspberry Pi with 64-bit Raspberry Pi OS 12 or later. Choose one with 4 GB of memory or more, so
+  that Claude can [work on it from afar](remote-work.md).
+- A ribbon or USB camera.
+- An iPhone with iOS 18.4 or later and iCloud Keychain turned on, because that keeps the passkey.
+- A home router with its own public IPv4 address.
 
 ## 1. Get a name for your home
 Passkeys and https need a real name. [DuckDNS](https://www.duckdns.org) gives one for free: sign

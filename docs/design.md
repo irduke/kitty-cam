@@ -39,8 +39,9 @@ between phone and Pi, and no cloud software handles it.
 - **Polish (8).** Snapshots are made on the phone. Data saver changes what the camera films, so it
   applies to everyone watching.
 - **Remote work (9).** Merges to `main` install themselves on the Pi through GitHub's runner, and undo
-  themselves if they do not keep running. Raspberry Pi Connect gives a shell from anywhere. See
-  [Working on it from afar](remote-work.md). Neither carries video or logins, and both are optional.
+  themselves if they do not keep running. Claude Code runs on the Pi, for everything else, and is
+  controlled from the phone. See [Working on it from afar](remote-work.md). Neither carries video or
+  logins, and both are optional.
 
 ## Slices
 | # | Slice | First failing test | State |

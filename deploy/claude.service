@@ -1,0 +1,17 @@
+[Unit]
+Description=Claude Code, for working on this Pi from a phone
+# It gives up after ten minutes without internet, so never stop trying.
+StartLimitIntervalSec=0
+
+[Service]
+WorkingDirectory=%h/kitty-cam
+# Asks on the phone before it changes anything.
+ExecStart=%h/.local/bin/claude remote-control --permission-mode default --no-create-session-in-dir
+Restart=always
+RestartSec=30
+# The video comes first when the Pi is short of time or memory.
+Nice=10
+OOMScoreAdjust=500
+
+[Install]
+WantedBy=default.target
