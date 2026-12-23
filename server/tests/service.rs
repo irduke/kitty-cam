@@ -11,14 +11,17 @@ use std::{
 
 use tempfile::TempDir;
 
-/// A service that gets every setting from its environment.
+/// A service that gets every setting from its environment, kept away from the real router and
+/// certificate authority.
 fn service(data_dir: &Path) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_kittycam"));
     command
         .arg("serve")
         .env("KITTYCAM_DATA_DIR", data_dir)
         .env("KITTYCAM_ADDR", "127.0.0.1:0")
-        .env("KITTYCAM_ORIGIN", "https://cam.example.com");
+        .env("KITTYCAM_ORIGIN", "https://cam.example.com")
+        .env("KITTYCAM_ROUTER", "manual")
+        .env("KITTYCAM_ACME_DIRECTORY", "https://127.0.0.1:9/directory");
     command
 }
 
