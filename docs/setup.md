@@ -1,7 +1,8 @@
 # Setting up kitty-cam
 
 You need a Raspberry Pi with 64-bit Raspberry Pi OS 12 or later, a ribbon or USB camera, and an
-iPhone with a recent iOS. The home router needs its own public IPv4 address.
+iPhone with iOS 18.4 or later and iCloud Keychain turned on, because that keeps the passkey. The home
+router needs its own public IPv4 address.
 
 ## 1. Get a name for your home
 Passkeys and https need a real name. [DuckDNS](https://www.duckdns.org) gives one for free: sign
@@ -9,15 +10,21 @@ in, add a name, and copy the token. Protect that account well, because whoever c
 could pretend to be your Pi.
 
 ## 2. Install
-Copy the package to the Pi, then:
+Get the package on a computer: in this repository on GitHub, choose Actions, `test`, the newest green
+run on `main`, and download `package` at the bottom. If there is none, run the `test` workflow again.
+Unzip it and copy it to the Pi, for example with `scp kittycam_*_arm64.deb pi@raspberrypi.local:`.
+Then, on the Pi:
 
 ```
+sudo apt update
 sudo apt install ./kittycam_*_arm64.deb
 sudo nano /etc/kittycam.conf
 sudo systemctl enable --now kittycam
 ```
 
-Fill in your name and token, and choose the line for your camera.
+Fill in your name and token, and choose the line for your camera. A ribbon camera needs
+`rpicam-apps` 1.6 or later, not `rpicam-apps-lite`, which cannot make video on a Pi 5. The install
+brings it along.
 
 ## 3. Let the router pass visitors on
 With UPnP on, the Pi opens the router itself, and only while a pairing code is live or a phone is
@@ -32,6 +39,7 @@ sudo kittycam pair
 
 Scan the code with the camera app within 10 minutes. The very first time, wait about a minute
 before scanning, while the Pi gets its certificate. Then choose Share, Add to Home Screen.
+The app on the Home Screen asks for Face ID once more.
 
 ## Every day
 | To | Run on the Pi |
