@@ -12,8 +12,17 @@ use std::{
 use support::mode;
 use tempfile::TempDir;
 
+/// The program, kept away from the real router and certificate authority.
+fn program() -> Command {
+    let mut program = Command::new(env!("CARGO_BIN_EXE_kittycam"));
+    program
+        .env("KITTYCAM_ROUTER", "manual")
+        .env("KITTYCAM_ACME_DIRECTORY", "https://127.0.0.1:9/directory");
+    program
+}
+
 fn kittycam(data_dir: &Path, arguments: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_kittycam"))
+    program()
         .arg("--data-dir")
         .arg(data_dir)
         .args(arguments)
@@ -25,7 +34,7 @@ struct Service(Child);
 
 impl Service {
     fn start(data_dir: &Path) -> Self {
-        let service = Command::new(env!("CARGO_BIN_EXE_kittycam"))
+        let service = program()
             .arg("--data-dir")
             .arg(data_dir)
             .args(["serve", "--addr", "127.0.0.1:0"])
@@ -113,7 +122,7 @@ fn unencrypted_addresses_are_refused() {
 #[test]
 fn the_secret_update_link_is_never_shown() {
     let data = TempDir::new().unwrap();
-    let mut service = Command::new(env!("CARGO_BIN_EXE_kittycam"))
+    let mut service = program()
         .arg("--data-dir")
         .arg(data.path())
         .args(["serve", "--addr", "127.0.0.1:0"])
@@ -129,7 +138,7 @@ fn the_secret_update_link_is_never_shown() {
     sleep(Duration::from_secs(1));
     service.kill().unwrap();
     let output = service.wait_with_output().unwrap();
-    let help = Command::new(env!("CARGO_BIN_EXE_kittycam"))
+    let help = program()
         .args(["serve", "--help"])
         .env(
             "KITTYCAM_UPDATE_LINK",
