@@ -1,6 +1,6 @@
 //! Serves connections, without letting slow or silent clients tie up the server.
 
-use std::{sync::Arc, time::Duration};
+use std::{net::IpAddr, sync::Arc, time::Duration};
 
 use axum::Router;
 use hyper_util::{
@@ -12,7 +12,7 @@ use rustls::ServerConfig;
 use rustls_acme::acme::ACME_TLS_ALPN_NAME;
 use tokio::{
     net::{TcpListener, TcpStream},
-    task::JoinSet,
+    task::{AbortHandle, JoinSet},
     time::{sleep, timeout},
 };
 use tokio_rustls::TlsAcceptor;
@@ -24,6 +24,8 @@ const PATIENCE: Duration = Duration::from_secs(10);
 /// Every request is short, so a client that stays longer is asked to connect again.
 const LONGEST_CONNECTION: Duration = Duration::from_secs(60);
 const MOST_CONNECTIONS: usize = 100;
+/// Phones at home may share one address, and each needs only a connection or two.
+const MOST_PER_ADDRESS: usize = 20;
 
 /// The usual reason for not getting a connection is having too many open files.
 const PAUSE_AFTER_PROBLEM: Duration = Duration::from_secs(1);
@@ -32,11 +34,18 @@ const PAUSE_AFTER_PROBLEM: Duration = Duration::from_secs(1);
 pub async fn serve(listener: TcpListener, tls: Arc<ServerConfig>, app: Router) {
     let tls = TlsAcceptor::from(tls);
     let mut connections = JoinSet::new();
+    let mut addresses: Vec<(IpAddr, AbortHandle)> = vec![];
     loop {
         tokio::select! {
             accepted = listener.accept(), if connections.len() < MOST_CONNECTIONS => match accepted {
-                Ok((client, _)) => {
-                    connections.spawn(serve_one(client, tls.clone(), app.clone()));
+                Ok((client, from)) => {
+                    addresses.retain(|(_, connection)| !connection.is_finished());
+                    let from = from.ip();
+                    let open = addresses.iter().filter(|(address, _)| *address == from).count();
+                    if open < MOST_PER_ADDRESS {
+                        let connection = serve_one(client, tls.clone(), app.clone());
+                        addresses.push((from, connections.spawn(connection)));
+                    }
                 }
                 Err(problem) => {
                     eprintln!("cannot accept a connection: {problem}");
@@ -96,6 +105,7 @@ mod tests {
     };
     use tokio::{
         io::{AsyncReadExt, AsyncWriteExt},
+        net::TcpSocket,
         time::{Instant, pause, resume},
     };
     use tokio_rustls::{TlsConnector, client::TlsStream};
@@ -212,12 +222,24 @@ mod tests {
         assert!(time_until_hung_up_on(client).await <= PATIENCE * 2);
     }
 
+    /// Opens connections from a made-up machine that then say nothing.
+    async fn silent_clients(server: &Server, machine: u8, count: usize) -> Vec<TcpStream> {
+        let mut clients = vec![];
+        for _ in 0..count {
+            let socket = TcpSocket::new_v4().unwrap();
+            socket.bind(([127, 0, 0, machine], 0).into()).unwrap();
+            clients.push(socket.connect(server.address).await.unwrap());
+        }
+        clients
+    }
+
     #[tokio::test]
     async fn a_crowd_of_silent_clients_does_not_lock_others_out_for_long() {
         let server = Server::start().await;
         let mut crowd = vec![];
-        for _ in 0..MOST_CONNECTIONS {
-            crowd.push(TcpStream::connect(server.address).await.unwrap());
+        for machine in 0..MOST_CONNECTIONS / MOST_PER_ADDRESS {
+            let machine = u8::try_from(machine).unwrap() + 2;
+            crowd.extend(silent_clients(&server, machine, MOST_PER_ADDRESS).await);
         }
         let one_too_many = server.get(server.client(&TLS13));
         let answer = timeout(Duration::from_millis(500), one_too_many).await;
@@ -227,6 +249,14 @@ mod tests {
         sleep(PATIENCE * 2).await;
         resume();
         assert_eq!(server.get(server.client(&TLS13)).await.1, "hello");
+    }
+
+    #[tokio::test]
+    async fn one_address_cannot_take_every_connection() {
+        let server = Server::start().await;
+        let _greedy = silent_clients(&server, 2, MOST_CONNECTIONS * 2).await;
+        let answer = timeout(PATIENCE / 2, server.get(server.client(&TLS13))).await;
+        assert_eq!(answer.expect("others are served").1, "hello");
     }
 
     #[tokio::test]
