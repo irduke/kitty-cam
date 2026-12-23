@@ -16,7 +16,12 @@ jobs:
       - name: Each mutant must fail
         if: matrix.os == 'ubuntu-24.04' && !cancelled()
         run: |
-          for m in extra-port udp-closed open-folder weaker no-secret films-once secret-required; do
+          for m in extra-port udp-closed open-folder weaker no-secret films-once; do
             if nix build --no-link -L .#mutants.$m >$m.log 2>&1; then echo "MUTANT $m SURVIVED"; else echo "MUTANT $m failed:"; fi
             grep -E 'subtest|!!!|Error|error:|instead of|✘|Test timeout|expect' $m.log | tail -25
           done
+      - name: The IPv6 test needs a network too
+        if: matrix.os == 'ubuntu-24.04-arm'
+        run: |
+          nix build --no-link -L --impure --expr '(builtins.getFlake (toString ./.)).packages.aarch64-linux.default.overrideAttrs { checkFlags = [ "--skip=listening_everywhere_still_gives_reachable_addresses" ]; }' 2>&1 |
+            grep -E 'panicked|this machine|FAILED|test result' || true

@@ -26,8 +26,8 @@ let
       } >$out
     '';
 
-  # Two seconds of colour bars, brightest at the top left.
-  bars = "videotestsrc num-buffers=60 ! video/x-raw,width=1280,height=720,framerate=30/1";
+  # Two seconds of colour bars, brightest at the top left. Camera links often have a & in them too.
+  bars = "videotestsrc name=cat&kitty num-buffers=60 ! video/x-raw,width=1280,height=720,framerate=30/1";
 
   sourceCheck =
     source:

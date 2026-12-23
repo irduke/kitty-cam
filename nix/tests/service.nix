@@ -6,13 +6,26 @@ let
     chmod +w $out
     ln -s ${pkgs.playwright-test}/lib/node_modules $out/node_modules
   '';
+
+  # Browsers refuse video from port 443 of a private address, like the ones that machines have here.
+  publicAddress = address: {
+    networking.interfaces.eth1.ipv4.addresses = [
+      {
+        inherit address;
+        prefixLength = 24;
+      }
+    ];
+  };
 in
 pkgs.testers.runNixOSTest {
   name = "kitty-cam";
   globalTimeout = 600;
 
   nodes.pi = {
-    imports = [ module ];
+    imports = [
+      module
+      (publicAddress "203.0.113.1")
+    ];
     services.kitty-cam = {
       enable = true;
       origin = "http://localhost:443";
@@ -21,6 +34,7 @@ pkgs.testers.runNixOSTest {
   };
 
   nodes.phone = {
+    imports = [ (publicAddress "203.0.113.2") ];
     virtualisation = {
       cores = 2;
       memorySize = 2048;
@@ -53,7 +67,7 @@ pkgs.testers.runNixOSTest {
         pi.succeed(f"kill -KILL {first}")
         pi.wait_until_succeeds(f"{camera} | grep -vx {first}")
 
-    with subtest("a phone on the same network pairs and sees the camera"):
+    with subtest("a phone pairs and sees the camera"):
         # Browsers only allow passkeys on https or localhost. The video still goes straight to the Pi.
         phone.succeed("socat TCP-LISTEN:443,fork,reuseaddr TCP4:pi:443 >/dev/null 2>&1 &")
         link = re.search(r"http\S+#pair=\S+", pi.succeed("kittycam pair"))
