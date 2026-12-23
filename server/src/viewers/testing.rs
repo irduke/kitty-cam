@@ -1,0 +1,116 @@
+//! A phone and a few pictures to test with.
+
+use std::{
+    net::SocketAddr,
+    time::{Duration, Instant},
+};
+
+use bytes::Bytes;
+use str0m::{
+    Candidate, Event, Input, Output, Rtc,
+    change::{SdpAnswer, SdpPendingOffer},
+    media::{Direction, MediaData, MediaKind},
+    net::{Protocol, Receive, Transmit},
+};
+
+use crate::camera::Frame;
+
+/// The browser's side of a call. Like the web app, its offer has no addresses in it.
+pub struct Phone {
+    pub address: SocketAddr,
+    pub pictures: Vec<MediaData>,
+    pub outbox: Vec<Transmit>,
+    rtc: Rtc,
+    pending: Option<SdpPendingOffer>,
+}
+
+impl Phone {
+    /// Returns the phone and its offer.
+    pub fn new(address: SocketAddr, now: Instant) -> (Self, String) {
+        Self::offering(Direction::RecvOnly, address, now)
+    }
+
+    pub fn offering(direction: Direction, address: SocketAddr, now: Instant) -> (Self, String) {
+        let mut rtc = Rtc::builder().clear_codecs().enable_h264(true).build(now);
+        let mut change = rtc.sdp_api();
+        change.add_media(MediaKind::Video, direction, None, None, None);
+        let (offer, pending) = change.apply().unwrap();
+        rtc.add_local_candidate(Candidate::host(address, "udp").unwrap());
+        let phone = Self {
+            address,
+            pictures: vec![],
+            outbox: vec![],
+            rtc,
+            pending: Some(pending),
+        };
+        (phone, offer.to_sdp_string())
+    }
+
+    pub fn accept(&mut self, answer: &str) {
+        let answer = SdpAnswer::from_sdp_string(answer).unwrap();
+        let pending = self.pending.take().unwrap();
+        self.rtc.sdp_api().accept_answer(pending, answer).unwrap();
+        self.drain();
+    }
+
+    pub fn receive(&mut self, from: SocketAddr, packet: &[u8], now: Instant) {
+        let received = Receive {
+            proto: Protocol::Udp,
+            source: from,
+            destination: self.address,
+            contents: packet.try_into().unwrap(),
+        };
+        self.rtc
+            .handle_input(Input::Receive(now, received))
+            .unwrap();
+        self.drain();
+    }
+
+    pub fn advance(&mut self, now: Instant) {
+        self.rtc.handle_input(Input::Timeout(now)).unwrap();
+        self.drain();
+    }
+
+    pub fn hang_up(&mut self) {
+        self.rtc.close().unwrap();
+        self.drain();
+    }
+
+    /// Whether each picture received so far was a keyframe.
+    pub fn keyframes_seen(&self) -> Vec<bool> {
+        self.pictures.iter().map(MediaData::is_keyframe).collect()
+    }
+
+    fn drain(&mut self) {
+        loop {
+            match self.rtc.poll_output().unwrap() {
+                Output::Transmit(packet) => self.outbox.push(packet),
+                Output::Event(Event::MediaData(picture)) => self.pictures.push(picture),
+                Output::Event(_) => {}
+                Output::Timeout(_) => return,
+            }
+        }
+    }
+}
+
+const SPS_PPS_AND_KEYFRAME: &[u8] = &[
+    0, 0, 0, 1, 0x67, 1, 2, 0, 0, 0, 1, 0x68, 3, 4, 0, 0, 0, 1, 0x65, 5, 6,
+];
+const CHANGE_ONLY: &[u8] = &[0, 0, 0, 1, 0x41, 7, 8];
+
+pub fn keyframe(index: u32) -> Frame {
+    frame(index, SPS_PPS_AND_KEYFRAME, true)
+}
+
+/// A picture that only makes sense after the one before it.
+pub fn change(index: u32) -> Frame {
+    frame(index, CHANGE_ONLY, false)
+}
+
+fn frame(index: u32, data: &'static [u8], is_keyframe: bool) -> Frame {
+    Frame {
+        data: Bytes::from_static(data),
+        timestamp: Duration::from_millis(33) * index,
+        is_keyframe,
+    }
+}

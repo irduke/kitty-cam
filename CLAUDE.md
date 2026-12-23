@@ -13,11 +13,16 @@ The plan and the current slice are in `docs/design.md`.
 Bug fixes start with a test that reproduces the bug. Show the user the failing result before the passing one.
 Do not weaken, skip or delete a test to get to green.
 
-## Parallel work
-Once a slice has failing end-to-end, server and web tests, two subagents make them pass in
-parallel: one owns `server/`, the other `web/`. Each works in its own git worktree and branch.
-The tests, `api/` and `e2e/` are the shared contract, so neither subagent edits them.
-The lead reviews both branches and merges them into the slice branch, `slice-N-name`.
+## The build loop
+Work runs in a loop until every slice is done, without waiting for the user:
+
+1. **Lead writes failing tests** for the next slice while the agents finish the current one:
+   end-to-end, server and web. `api/` and `e2e/` are the contract.
+2. **Implementation agents** make them pass in parallel, one owning `server/` and one `web/`, each
+   in its own git worktree and branch. They may add tests but never change the lead's.
+3. **A review agent**, which did not write the code, tries to break it and proves what it finds.
+4. **Lead validates.** Fix real findings through the implementation agent and review again.
+   When everything passes, merge both into the slice branch and go through the merge gate.
 
 ## Merge gate
 Never commit directly to `main`. Push the slice branch, wait for the GitHub `test` workflow to

@@ -40,6 +40,8 @@ paths:
           description: The phone is not logged in.
         '415':
           description: The body is not application/sdp.
+        '503':
+          description: The camera is not running, or too many phones are watching.
   /api/pairing/start:
     post:
       summary: Begin registering a passkey for a new phone
@@ -113,4 +115,6 @@ paths:
         '204':
           description: Logged in. Sets the session cookie, which lasts 24 hours.
         '401':
-          description: The attempt is unknown or expired, or the passkey was not accepted.
+          description: The passkey was not accepted.
+        '410':
+          description: The attempt is unknown, expired or already finished. Start another.

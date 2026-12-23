@@ -1,9 +1,9 @@
 //! The service that runs on the Raspberry Pi.
 
-use std::{net::SocketAddr, sync::Arc};
+use std::{net::SocketAddr, path::Path, sync::Arc, time::SystemTime};
 
 use clap::Parser;
-use kittycam::{Asset, router, test_pattern::TestPattern, viewers::Viewers};
+use kittycam::{Asset, access::Access, router, test_pattern::TestPattern, viewers::Viewers};
 use rust_embed::RustEmbed;
 use tokio::net::TcpListener;
 
@@ -32,6 +32,8 @@ async fn main() -> std::io::Result<()> {
     let Args { addr } = Args::parse();
     let listener = TcpListener::bind(addr).await?;
     let viewers = Viewers::bind(addr, Arc::new(TestPattern::start())).await?;
+    let origin = "http://localhost:8080".parse().expect("a valid address");
+    let access = Access::open(Path::new("data"), &origin, Arc::new(SystemTime::now))?;
     println!("kitty-cam listening on http://{addr}");
-    axum::serve(listener, router(find_asset, viewers)).await
+    axum::serve(listener, router(find_asset, viewers, access)).await
 }

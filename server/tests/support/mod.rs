@@ -1,0 +1,165 @@
+//! A Pi and a phone for tests, connected without a network.
+#![allow(dead_code)] // Each test file uses only some of this.
+
+use std::{
+    path::Path,
+    sync::{Arc, Mutex},
+    time::{Duration, SystemTime},
+};
+
+use axum::{
+    Router,
+    body::{Body, to_bytes},
+    http::{HeaderMap, Request, StatusCode},
+};
+use kittycam::{Asset, access::Access, router, test_pattern::TestPattern, viewers::Viewers};
+use serde_json::Value;
+use tempfile::TempDir;
+use tower::ServiceExt;
+
+pub const OFFER: &str = include_str!("../../../api/examples/offer.sdp");
+pub const ORIGIN: &str = "http://localhost:8080";
+
+pub struct Response {
+    pub code: StatusCode,
+    pub headers: HeaderMap,
+    pub body: Vec<u8>,
+}
+
+impl Response {
+    pub fn json(&self) -> Value {
+        serde_json::from_slice(&self.body).expect("a JSON body")
+    }
+
+    /// The session cookie that this response sets, as the phone would send it back.
+    pub fn session(&self) -> Option<String> {
+        let cookie = self.headers.get("set-cookie")?.to_str().unwrap();
+        Some(cookie.split(';').next().unwrap().to_owned())
+    }
+}
+
+pub struct Pi {
+    pub access: Access,
+    pub data_dir: TempDir,
+    now: Arc<Mutex<SystemTime>>,
+    app: Router,
+}
+
+impl Pi {
+    pub async fn start() -> Self {
+        Self::start_with(TempDir::new().unwrap(), SystemTime::now()).await
+    }
+
+    /// Switches the Pi off and on again.
+    pub async fn restart(self) -> Self {
+        let now = *self.now.lock().unwrap();
+        Self::start_with(self.data_dir, now).await
+    }
+
+    async fn start_with(data_dir: TempDir, now: SystemTime) -> Self {
+        let now = Arc::new(Mutex::new(now));
+        let clock = Arc::clone(&now);
+        let access = Access::open(
+            &data_dir.path().join("data"),
+            &ORIGIN.parse().unwrap(),
+            Arc::new(move || *clock.lock().unwrap()),
+        )
+        .unwrap();
+        let camera = Arc::new(TestPattern::start());
+        let viewers = Viewers::bind("127.0.0.1:0".parse().unwrap(), camera)
+            .await
+            .unwrap();
+        let app = router(fake_asset, viewers, access.clone());
+        Self {
+            access,
+            data_dir,
+            now,
+            app,
+        }
+    }
+
+    pub fn wait(&self, time: Duration) {
+        *self.now.lock().unwrap() += time;
+    }
+
+    pub async fn send(&self, request: Request<Body>) -> Response {
+        let response = self.app.clone().oneshot(request).await.unwrap();
+        let (parts, body) = response.into_parts();
+        Response {
+            code: parts.status,
+            headers: parts.headers,
+            body: to_bytes(body, usize::MAX).await.unwrap().to_vec(),
+        }
+    }
+
+    pub async fn get(&self, path: &str) -> Response {
+        self.send(Request::get(path).body(Body::empty()).unwrap())
+            .await
+    }
+
+    pub async fn post_json(&self, path: &str, body: &Value) -> Response {
+        let request = Request::post(path).header("content-type", "application/json");
+        self.send(request.body(Body::from(body.to_string())).unwrap())
+            .await
+    }
+
+    /// Asks to watch, with the given session cookie.
+    pub async fn watch(&self, session: Option<&str>) -> Response {
+        self.post_offer(session, "application/sdp", OFFER).await
+    }
+
+    pub async fn post_offer(
+        &self,
+        session: Option<&str>,
+        content_type: &str,
+        offer: &str,
+    ) -> Response {
+        let mut request = Request::post("/api/stream").header("content-type", content_type);
+        if let Some(session) = session {
+            request = request.header("cookie", session);
+        }
+        self.send(request.body(Body::from(offer.to_owned())).unwrap())
+            .await
+    }
+}
+
+fn fake_asset(path: &str) -> Option<Asset> {
+    (path == "index.html").then(|| Asset {
+        content_type: "text/html".into(),
+        bytes: b"<h1>kitty</h1>".to_vec(),
+    })
+}
+
+/// A phone with a passkey made in software. Every call goes through the public API.
+pub struct Phone;
+
+impl Phone {
+    pub fn new() -> Self {
+        Self
+    }
+
+    /// Goes through pairing, and returns the Pi's last response.
+    pub async fn pair(&mut self, _pi: &Pi, _code: &str, _name: &str) -> Response {
+        unimplemented!("a software passkey")
+    }
+
+    /// Goes through login, and returns the Pi's last response.
+    pub async fn log_in(&mut self, _pi: &Pi) -> Response {
+        unimplemented!("a software passkey")
+    }
+
+    /// Pairs with a new code, and returns the session.
+    pub async fn paired(pi: &Pi, name: &str) -> (Self, String) {
+        let mut phone = Self::new();
+        let response = phone.pair(pi, &pi.access.new_pairing_code(), name).await;
+        assert_eq!(response.code, StatusCode::NO_CONTENT);
+        let session = response.session().expect("pairing logs in");
+        (phone, session)
+    }
+}
+
+/// The permission bits of a file.
+pub fn mode(path: &Path) -> u32 {
+    use std::os::unix::fs::PermissionsExt;
+    path.metadata().unwrap().permissions().mode() & 0o777
+}
