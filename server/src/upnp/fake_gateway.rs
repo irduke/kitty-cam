@@ -1,7 +1,8 @@
 //! A home router to test with, listening only on this machine.
 
 use std::{
-    net::SocketAddr,
+    future::pending,
+    net::{IpAddr, Ipv4Addr, SocketAddr},
     sync::{Arc, Mutex, MutexGuard},
 };
 
@@ -15,6 +16,8 @@ use tokio::{
     net::{TcpListener, UdpSocket},
     task::AbortHandle,
 };
+
+use super::{UpnpRouter, search::Search};
 
 const DESCRIPTION: &str = r#"<root><device><serviceList><service>
     <serviceType>urn:schemas-upnp-org:service:WANIPConnection:1</serviceType>
@@ -31,22 +34,48 @@ pub struct Mapping {
     pub lease: String,
 }
 
-#[derive(Default)]
 pub struct Settings {
+    ip: IpAddr,
     pub mappings: Vec<Mapping>,
     pub only_permanent_leases: bool,
+    /// The list of mappings fails from here on.
+    pub list_breaks_at: Option<usize>,
+    /// Requests get no answer.
+    pub is_stuck: bool,
     website: Option<(SocketAddr, AbortHandle)>,
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct FakeGateway(Arc<Mutex<Settings>>);
 
+/// Starts a gateway, and returns it with a client that takes it for the home router.
+pub async fn start() -> (FakeGateway, UpnpRouter) {
+    let (gateway, address) = FakeGateway::start_at(Ipv4Addr::LOCALHOST.into()).await;
+    let search = Search {
+        router: || Ok(Ipv4Addr::LOCALHOST),
+        port: address.port(),
+        everyone: address,
+    };
+    let router = UpnpRouter {
+        search,
+        ..UpnpRouter::default()
+    };
+    (gateway, router)
+}
+
 impl FakeGateway {
-    /// Returns the gateway and where to search for it.
-    pub async fn start() -> (Self, SocketAddr) {
-        let gateway = Self::default();
+    /// Returns the gateway and where it listens for searches.
+    pub async fn start_at(ip: IpAddr) -> (Self, SocketAddr) {
+        let gateway = Self(Arc::new(Mutex::new(Settings {
+            ip,
+            mappings: vec![],
+            only_permanent_leases: false,
+            list_breaks_at: None,
+            is_stuck: false,
+            website: None,
+        })));
         gateway.change_address().await;
-        let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let socket = UdpSocket::bind((ip, 0)).await.unwrap();
         let address = socket.local_addr().unwrap();
         tokio::spawn(answer_searches(socket, gateway.clone()));
         (gateway, address)
@@ -63,7 +92,8 @@ impl FakeGateway {
             .route("/schema", get(schema))
             .route("/control", post(control))
             .with_state(self.clone());
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let ip = self.settings().ip;
+        let listener = TcpListener::bind((ip, 0)).await.unwrap();
         let address = listener.local_addr().unwrap();
         let serving = tokio::spawn(async move { axum::serve(listener, app).await });
         let new = Some((address, serving.abort_handle()));
@@ -116,6 +146,9 @@ async fn control(
     headers: HeaderMap,
     body: String,
 ) -> (StatusCode, String) {
+    if gateway.settings().is_stuck {
+        pending::<()>().await;
+    }
     let action = headers["soapaction"].to_str().unwrap().trim_matches('"');
     let action = action.split_once('#').unwrap().1;
     let result = match action {
@@ -177,6 +210,9 @@ impl Settings {
 
     fn list(&self, request: &str) -> Answer {
         let index: usize = field(request, "NewPortMappingIndex").parse().unwrap();
+        if self.list_breaks_at.is_some_and(|broken| index >= broken) {
+            return Err(501);
+        }
         let mapping = self.mappings.get(index).ok_or(713_u16)?;
         Ok(format!(
             "<NewRemoteHost></NewRemoteHost>\

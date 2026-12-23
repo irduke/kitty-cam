@@ -114,7 +114,23 @@ async fn leases_are_short_and_renewed_without_bothering_the_router() {
         longest <= Instant::now() + HOUR,
         "a dead Pi is not left open for long"
     );
-    assert!(*router.requests.lock().unwrap() < 200);
+    assert!(*router.requests.lock().unwrap() < 700);
+}
+
+#[tokio::test(start_paused = true)]
+async fn ports_open_again_soon_after_the_router_forgets_them() {
+    let (router, _wanted) = start(true);
+    sleep(SECOND * 2).await;
+    router.leases.lock().unwrap().clear();
+    sleep(SECOND * 60 * 5).await;
+    assert_eq!(router.is_open(), [true, true]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_closed_port_needs_no_more_requests() {
+    let (router, _wanted) = start(false);
+    sleep(HOUR * 24).await;
+    assert_eq!(*router.requests.lock().unwrap(), 2);
 }
 
 #[tokio::test(start_paused = true)]

@@ -148,12 +148,12 @@ async fn serve(
     let viewers = Viewers::bind(addr, camera).await?;
     let certificate = remote.as_ref().map(Remote::certificate);
     admin::listen(data_dir, access.clone(), certificate)?;
-    println!("kitty-cam listening on {addr}");
+    println!("kitty-cam listening on {}://{addr}", origin.scheme());
     let app = router(find_asset, viewers.clone(), access.clone());
     match remote {
         Some(remote) => remote.serve(listener, app, access, viewers, stopped).await,
         None => tokio::select! {
-            result = axum::serve(listener, app) => result,
+            result = axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>()) => result,
             result = stopped => result,
         },
     }

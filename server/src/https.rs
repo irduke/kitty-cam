@@ -1,5 +1,6 @@
 //! Serves over HTTPS, with a certificate that it gets and renews by itself.
 
+mod allowance;
 mod cache;
 mod certificate;
 mod connections;

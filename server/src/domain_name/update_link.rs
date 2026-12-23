@@ -14,10 +14,31 @@ use rustls::crypto::aws_lc_rs;
 use tokio::time::timeout;
 use url::Url;
 
+use crate::serving::is_this_machine;
+
 const PATIENCE: Duration = Duration::from_secs(30);
 const LONGEST_ANSWER: usize = 64 * 1024;
-/// DuckDNS says this with a successful status.
-const REFUSAL: &[u8] = b"KO";
+/// How providers refuse with a successful status: DuckDNS with the first, and those that speak
+/// the DynDNS protocol with the others.
+const REFUSALS: [&str; 12] = [
+    "ko", "badauth", "nohost", "notfqdn", "numhost", "abuse", "badagent", "badsys", "!donator",
+    "!yours", "dnserr", "911",
+];
+
+/// Refuses links that are not safe. Says why without quoting the link, even if it has a typo.
+pub fn parse(typed: &str) -> Result<Url, String> {
+    let link =
+        Url::parse(typed).map_err(|problem| format!("the update link is not usable: {problem}"))?;
+    let is_private = match link.scheme() {
+        "https" => true,
+        "http" => link.host().is_some_and(|host| is_this_machine(&host)),
+        _ => false,
+    };
+    match is_private {
+        true => Ok(link),
+        false => Err("the update link must start with https, to keep it secret".into()),
+    }
+}
 
 /// Asks the provider to point the name at whoever is calling.
 pub async fn call(link: &Url) -> Result<(), String> {
@@ -25,10 +46,16 @@ pub async fn call(link: &Url) -> Result<(), String> {
         .await
         .map_err(|_| "no answer".to_owned())?
         .map_err(|error| root_cause(&*error))?;
-    match answer.starts_with(REFUSAL) {
+    match is_refusal(&answer) {
         true => Err("the provider refused the update link".into()),
         false => Ok(()),
     }
+}
+
+fn is_refusal(answer: &[u8]) -> bool {
+    let answer = String::from_utf8_lossy(answer).to_lowercase();
+    let first_word = answer.split_whitespace().next();
+    first_word.is_some_and(|word| REFUSALS.contains(&word))
 }
 
 async fn fetch(link: &Url) -> Result<Bytes, Box<dyn Error + Send + Sync>> {
@@ -65,10 +92,13 @@ fn root_cause(error: &(dyn Error + 'static)) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::net::SocketAddr;
+    use std::{net::SocketAddr, sync::Arc};
 
     use axum::{Router, http::StatusCode, routing::get};
+    use rcgen::{CertifiedKey, generate_simple_self_signed};
+    use rustls::{ServerConfig, pki_types::PrivateKeyDer};
     use tokio::net::TcpListener;
+    use tokio_rustls::TlsAcceptor;
 
     use super::*;
 
@@ -109,10 +139,57 @@ mod tests {
         }
     }
 
+    #[test]
+    fn only_links_that_keep_the_secret_are_accepted() {
+        for link in ["https://example.com/a?token=TOKEN", "http://127.0.0.1:80/"] {
+            assert_eq!(parse(link).unwrap().as_str(), link.replace(":80/", "/"));
+        }
+        for link in [
+            "",
+            "example.com/TOKEN",
+            "http://example.com/TOKEN",
+            "ftp://localhost/",
+        ] {
+            let problem = parse(link).unwrap_err();
+            assert!(!problem.contains("TOKEN"), "{problem}");
+        }
+    }
+
     #[tokio::test]
-    async fn calls_https_links_securely() {
-        let not_https = provider(StatusCode::OK, "OK").await;
-        let link = format!("https://{not_https}/update?token=secret");
-        assert!(call(&link.parse().unwrap()).await.is_err());
+    async fn knows_every_way_to_refuse() {
+        for answer in [
+            "KO", "badauth", "nohost", "notfqdn", "numhost", "abuse", "badagent", "!donator",
+            "!yours", "dnserr", "911\n", "BadAuth",
+        ] {
+            let address = provider(StatusCode::OK, answer).await;
+            let result = call_at(&address.to_string()).await;
+            assert!(result.is_err(), "{answer}");
+        }
+    }
+
+    #[tokio::test]
+    async fn never_tells_the_secret_to_a_server_without_a_trusted_certificate() {
+        let CertifiedKey { cert, key_pair } =
+            generate_simple_self_signed(["localhost".to_owned()]).unwrap();
+        let key = PrivateKeyDer::try_from(key_pair.serialize_der()).unwrap();
+        let tls = ServerConfig::builder_with_provider(aws_lc_rs::default_provider().into())
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(vec![cert.der().clone()], key)
+            .unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = tokio::spawn(async move {
+            let (client, _) = listener.accept().await.unwrap();
+            TlsAcceptor::from(Arc::new(tls))
+                .accept(client)
+                .await
+                .is_ok()
+        });
+        let link = format!("https://localhost:{port}/update?token=secret");
+        let problem = call(&link.parse().unwrap()).await.unwrap_err();
+        assert!(problem.contains("certificate"), "{problem}");
+        assert!(!server.await.unwrap(), "the connection was refused");
     }
 }

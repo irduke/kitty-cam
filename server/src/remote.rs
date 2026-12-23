@@ -11,9 +11,9 @@ use url::Url;
 
 use crate::{
     access::Access,
-    domain_name::{keep_updated, watch_public_ip},
+    domain_name::{keep_updated, parse_update_link, watch_public_ip},
     https::{self, Certificate, LETS_ENCRYPT},
-    router_ports::{Router, close, guard},
+    router_ports::guard,
     serving::Serving,
     upnp::UpnpRouter,
     viewers::Viewers,
@@ -71,7 +71,7 @@ impl Remote {
             update_link: options
                 .update_link
                 .as_deref()
-                .map(secret_link)
+                .map(parse_update_link)
                 .transpose()?,
             router: options.router,
         }))
@@ -117,18 +117,9 @@ impl Remote {
     }
 }
 
-/// Never quotes the link, not even one with a typo.
-fn secret_link(typed: &str) -> Result<Url, String> {
-    match Url::parse(typed) {
-        Ok(link) if link.scheme() == "https" => Ok(link),
-        Ok(_) => Err("the update link must start with https, to keep it secret".into()),
-        Err(problem) => Err(format!("the update link is not usable: {problem}")),
-    }
-}
-
 /// Keeps the port open on `router` while `wanted`, until `work` is done.
 async fn with_open_port<T>(
-    router: impl Router + Clone,
+    router: UpnpRouter,
     wanted: impl Fn() -> bool + Send,
     work: impl Future<Output = T>,
 ) -> T {
@@ -136,7 +127,7 @@ async fn with_open_port<T>(
         result = work => result,
         never = guard(router.clone(), PORT, wanted) => match never {},
     };
-    let closing = timeout(LONGEST_GOODBYE, close(&router, PORT)).await;
+    let closing = timeout(LONGEST_GOODBYE, router.close_opened()).await;
     if let Err(problem) = closing.unwrap_or_else(|late| Err(late.into())) {
         eprintln!("cannot close port {PORT} on the router: {problem}");
     }
@@ -145,69 +136,49 @@ async fn with_open_port<T>(
 
 #[cfg(test)]
 mod tests {
-    use std::{
-        future::pending,
-        sync::{Mutex, MutexGuard},
-    };
+    use std::time::Instant;
 
-    use tokio::time::{Instant, sleep};
+    use tokio::time::sleep;
 
     use super::*;
-    use crate::router_ports::Protocol::{self, Tcp, Udp};
+    use crate::upnp::fake_gateway;
 
-    #[derive(Clone, Default)]
-    struct FakeRouter {
-        open: Arc<Mutex<Vec<Protocol>>>,
-        is_stuck: bool,
-    }
+    const SECOND: Duration = Duration::from_secs(1);
 
-    impl FakeRouter {
-        fn ports(&self) -> MutexGuard<'_, Vec<Protocol>> {
-            self.open.lock().unwrap()
-        }
-
-        async fn answer(&self) -> io::Result<()> {
-            match self.is_stuck {
-                true => pending().await,
-                false => Ok(()),
-            }
-        }
-    }
-
-    impl Router for FakeRouter {
-        async fn open(&self, protocol: Protocol, port: u16, _: Duration) -> io::Result<()> {
-            assert_eq!(port, 443);
-            self.ports().push(protocol);
-            self.answer().await
-        }
-
-        async fn close(&self, protocol: Protocol, port: u16) -> io::Result<()> {
-            assert_eq!(port, 443);
-            self.ports().retain(|open| *open != protocol);
-            self.answer().await
-        }
-    }
-
-    #[tokio::test(start_paused = true)]
+    #[tokio::test]
     async fn the_port_is_open_only_until_the_work_is_done() {
-        let router = FakeRouter::default();
+        let (gateway, router) = fake_gateway::start().await;
         let work = async {
-            sleep(Duration::from_secs(1)).await;
-            assert_eq!(*router.ports(), [Tcp, Udp]);
-            "done"
+            sleep(SECOND).await;
+            let mappings = gateway.settings().mappings.clone();
+            mappings.into_iter().map(|mapping| mapping.port).collect()
         };
-        assert_eq!(with_open_port(router.clone(), || true, work).await, "done");
-        assert_eq!(*router.ports(), []);
+        let open: Vec<String> = with_open_port(router, || true, work).await;
+        assert_eq!(open, ["443", "443"]);
+        assert_eq!(gateway.settings().mappings, []);
     }
 
-    #[tokio::test(start_paused = true)]
-    async fn a_router_that_does_not_answer_cannot_stop_the_service_from_ending() {
-        let router = FakeRouter {
-            is_stuck: true,
-            ..FakeRouter::default()
+    #[tokio::test]
+    async fn a_router_that_stops_answering_cannot_keep_the_service_from_ending() {
+        let (gateway, router) = fake_gateway::start().await;
+        let work = async {
+            sleep(SECOND).await;
+            gateway.settings().is_stuck = true;
+            Instant::now()
         };
-        let started = Instant::now();
-        with_open_port(router, || true, sleep(Duration::from_secs(1))).await;
-        assert!(started.elapsed() < Duration::from_secs(10));
+        let done = with_open_port(router, || true, work).await;
+        assert!(done.elapsed() < LONGEST_GOODBYE + SECOND);
+    }
+
+    #[tokio::test]
+    async fn without_open_ports_there_is_nothing_to_wait_for() {
+        let (gateway, router) = fake_gateway::start().await;
+        gateway.settings().is_stuck = true;
+        let work = async {
+            sleep(SECOND).await;
+            Instant::now()
+        };
+        let done = with_open_port(router, || true, work).await;
+        assert!(done.elapsed() < SECOND);
     }
 }

@@ -33,7 +33,7 @@ impl Serving {
     }
 }
 
-fn is_this_machine(host: &Host<&str>) -> bool {
+pub fn is_this_machine(host: &Host<&str>) -> bool {
     match host {
         Host::Domain(name) => *name == "localhost",
         Host::Ipv4(ip) => ip.is_loopback(),
