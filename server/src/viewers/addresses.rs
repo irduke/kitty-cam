@@ -3,7 +3,8 @@
 use std::net::{IpAddr, SocketAddr};
 
 /// The addresses to give phones when the socket is bound to `bound`. Listening on every
-/// interface gives each one's address, or none if the machine has no network yet.
+/// interface gives each one's address, or none if the machine has no network yet. Listening on
+/// IPv6 includes IPv4.
 pub fn reachable(bound: SocketAddr) -> Vec<SocketAddr> {
     let interfaces = if_addrs::get_if_addrs().unwrap_or_default();
     among(bound, interfaces.iter().map(|interface| interface.ip()))
@@ -15,7 +16,7 @@ fn among(bound: SocketAddr, interfaces: impl IntoIterator<Item = IpAddr>) -> Vec
     }
     interfaces
         .into_iter()
-        .filter(|ip| ip.is_ipv4() == bound.is_ipv4() && is_usable_by_others(ip))
+        .filter(|ip| (ip.is_ipv4() || bound.is_ipv6()) && is_usable_by_others(ip))
         .map(|ip| SocketAddr::new(ip, bound.port()))
         .collect()
 }
@@ -57,6 +58,10 @@ mod tests {
     #[test]
     fn listening_everywhere_gives_the_addresses_other_machines_can_use() {
         assert_eq!(addresses("0.0.0.0:8080"), ["192.168.1.20:8080"]);
-        assert_eq!(addresses("[::]:8080"), ["[2001:db8::20]:8080"]);
+        assert_eq!(
+            addresses("[::]:8080"),
+            ["192.168.1.20:8080", "[2001:db8::20]:8080"],
+            "listening on IPv6 includes IPv4"
+        );
     }
 }

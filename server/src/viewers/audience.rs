@@ -1,0 +1,271 @@
+//! Everyone watching right now, and who may join them. Like `Viewer`, it does no networking.
+
+use std::{mem, net::SocketAddr, time::Instant};
+
+use str0m::net::Transmit;
+
+use super::{CannotWatch, viewer::Viewer};
+use crate::{camera::Frame, pass::Pass};
+
+/// Enough for a household, and few enough for a Raspberry Pi to serve them all smoothly.
+const MAX_VIEWERS: usize = 8;
+
+/// A phone may watch in both Safari and the Home Screen app.
+const MAX_VIEWERS_PER_PASS: usize = 2;
+
+#[derive(Default)]
+pub struct Audience {
+    /// In the order they joined.
+    members: Vec<Member>,
+    outbox: Vec<Transmit>,
+}
+
+struct Member {
+    viewer: Viewer,
+    pass: Pass,
+}
+
+impl Audience {
+    /// Lets a viewer in. Others with the same pass make way for it, so a phone that keeps
+    /// reconnecting is never locked out by its own earlier attempts.
+    pub fn admit(&mut self, viewer: Viewer, pass: Pass) -> Result<(), CannotWatch> {
+        if pass.is_revoked() {
+            return Err(CannotWatch::PassRevoked);
+        }
+        let is_same_phone = |member: &Member| member.pass.is_same_as(&pass);
+        self.dismiss(|member| is_same_phone(member) && member.viewer.is_connecting());
+
+        let is_full = self.members.len() == MAX_VIEWERS;
+        let same_phone = self.members.iter().filter(|member| is_same_phone(member));
+        let is_at_own_limit = same_phone.count() == MAX_VIEWERS_PER_PASS;
+        if is_full || is_at_own_limit {
+            let oldest = self.members.iter().position(is_same_phone);
+            let oldest = self.members.remove(oldest.ok_or(CannotWatch::NoRoom)?);
+            self.outbox.extend(oldest.viewer.hang_up());
+        }
+
+        self.members.push(Member { viewer, pass });
+        Ok(())
+    }
+
+    pub fn show(&mut self, frame: &Frame, now: Instant) {
+        for member in &mut self.members {
+            member.viewer.show(frame, now);
+        }
+    }
+
+    pub fn skip_to_keyframe(&mut self) {
+        for member in &mut self.members {
+            member.viewer.skip_to_keyframe();
+        }
+    }
+
+    /// Gives the packet to the viewer whose phone sent it, if any.
+    pub fn receive(&mut self, from: SocketAddr, packet: &[u8], now: Instant) {
+        for member in &mut self.members {
+            if member.viewer.receive(from, packet, now) {
+                return;
+            }
+        }
+    }
+
+    /// When to call `advance`, if nothing else happens first.
+    pub fn wake_at(&self) -> Option<Instant> {
+        self.members
+            .iter()
+            .map(|member| member.viewer.wake_at())
+            .min()
+    }
+
+    /// Brings every viewer up to date, sends away those whose pass was revoked, and forgets
+    /// those who have gone. Returns the packets to send.
+    pub fn advance(&mut self, now: Instant) -> Vec<Transmit> {
+        self.dismiss(|member| member.pass.is_revoked());
+        for member in &mut self.members {
+            member.viewer.advance(now);
+            self.outbox.extend(member.viewer.take_packets());
+        }
+        self.members.retain(|member| member.viewer.is_present());
+        mem::take(&mut self.outbox)
+    }
+
+    fn dismiss(&mut self, is_leaving: impl Fn(&Member) -> bool) {
+        let leaving = self.members.extract_if(.., |member| is_leaving(member));
+        self.outbox
+            .extend(leaving.flat_map(|member| member.viewer.hang_up()));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+    use crate::viewers::testing::{Phone, change, keyframe};
+
+    const SERVER: &str = "192.0.2.1:8080";
+
+    /// An audience and the phones that ever joined it, on a perfect network.
+    struct Party {
+        audience: Audience,
+        phones: Vec<Phone>,
+        now: Instant,
+    }
+
+    impl Party {
+        fn new() -> Self {
+            Self {
+                audience: Audience::default(),
+                phones: vec![],
+                now: Instant::now(),
+            }
+        }
+
+        /// Returns the index of the phone that asked to join.
+        fn invite(&mut self, pass: &Pass) -> Result<usize, CannotWatch> {
+            let index = self.phones.len();
+            let address = SocketAddr::from(([198, 51, 100, 1], 5000 + index as u16));
+            let (mut phone, offer) = Phone::new(address, self.now);
+            let addresses = [SERVER.parse().unwrap()];
+            let (viewer, answer) = Viewer::from_offer(&offer, &addresses, self.now).unwrap();
+            phone.accept(&answer);
+            self.phones.push(phone);
+            self.audience.admit(viewer, pass.clone())?;
+            Ok(index)
+        }
+
+        fn watch(&mut self, pass: &Pass) -> usize {
+            let index = self.invite(pass).unwrap();
+            self.run_for(Duration::from_millis(500));
+            index
+        }
+
+        fn run_for(&mut self, time: Duration) {
+            let end = self.now + time;
+            while self.now < end {
+                self.now += Duration::from_millis(5);
+                for phone in &mut self.phones {
+                    phone.advance(self.now);
+                    for packet in mem::take(&mut phone.outbox) {
+                        self.audience
+                            .receive(phone.address, &packet.contents, self.now);
+                    }
+                }
+                self.deliver();
+            }
+        }
+
+        fn deliver(&mut self) {
+            for packet in self.audience.advance(self.now) {
+                let phone = self.phones.iter_mut();
+                let phone = phone.into_iter().find(|p| p.address == packet.destination);
+                let from = SERVER.parse().unwrap();
+                phone.unwrap().receive(from, &packet.contents, self.now);
+            }
+        }
+
+        /// Which phones get the next picture.
+        fn who_sees(&mut self, frame: Frame) -> Vec<usize> {
+            let before: Vec<_> = self.phones.iter().map(|p| p.pictures.len()).collect();
+            self.audience.show(&frame, self.now);
+            self.run_for(Duration::from_millis(33));
+            (0..self.phones.len())
+                .filter(|index| self.phones[*index].pictures.len() > before[*index])
+                .collect()
+        }
+    }
+
+    #[test]
+    fn revoking_a_pass_cuts_every_viewer_with_it_and_nobody_else() {
+        let mut party = Party::new();
+        let (lost, kept) = (Pass::new(), Pass::new());
+        let one = party.watch(&lost);
+        let other = party.watch(&kept);
+        let two = party.watch(&lost);
+        assert_eq!(party.who_sees(keyframe(0)), [one, other, two]);
+
+        lost.revoke();
+
+        assert_eq!(party.who_sees(change(1)), [other]);
+        assert!(party.phones[one].has_been_hung_up_on);
+        assert!(party.phones[two].has_been_hung_up_on);
+        assert!(!party.phones[other].has_been_hung_up_on);
+    }
+
+    #[test]
+    fn a_revoked_pass_does_not_let_anyone_in() {
+        let mut party = Party::new();
+        let pass = Pass::new();
+        pass.revoke();
+        assert_eq!(party.invite(&pass), Err(CannotWatch::PassRevoked));
+    }
+
+    #[test]
+    fn a_pass_revoked_while_connecting_never_shows_anything() {
+        let mut party = Party::new();
+        let pass = Pass::new();
+        party.invite(&pass).unwrap();
+        pass.revoke();
+        party.run_for(Duration::from_secs(1));
+        assert!(party.who_sees(keyframe(0)).is_empty());
+    }
+
+    #[test]
+    fn there_is_a_limit_that_revoked_and_gone_viewers_do_not_count_towards() {
+        let mut party = Party::new();
+        let passes: Vec<_> = (0..MAX_VIEWERS).map(|_| Pass::new()).collect();
+        for pass in &passes {
+            party.watch(pass);
+        }
+        assert_eq!(party.invite(&Pass::new()), Err(CannotWatch::NoRoom));
+        passes[3].revoke();
+        party.deliver();
+        assert!(party.invite(&Pass::new()).is_ok());
+    }
+
+    #[test]
+    fn someone_already_watching_can_reconnect_when_it_is_full() {
+        let mut party = Party::new();
+        let pass = Pass::new();
+        let first = party.watch(&pass);
+        for _ in 1..MAX_VIEWERS {
+            party.watch(&Pass::new());
+        }
+        let again = party.watch(&pass);
+        let seen_by = party.who_sees(keyframe(0));
+        assert!(seen_by.contains(&again) && !seen_by.contains(&first));
+        assert_eq!(seen_by.len(), MAX_VIEWERS);
+    }
+
+    #[test]
+    fn offers_that_never_connect_take_one_place_per_phone() {
+        let mut party = Party::new();
+        let (watching, flooding) = (Pass::new(), Pass::new());
+        let watcher = party.watch(&watching);
+        for _ in 0..50 {
+            party.invite(&flooding).unwrap();
+            assert_eq!(party.audience.members.len(), 2);
+        }
+        assert!(party.who_sees(keyframe(0)).contains(&watcher));
+    }
+
+    #[test]
+    fn a_phone_watches_twice_at_most_and_the_oldest_makes_way() {
+        let mut party = Party::new();
+        let pass = Pass::new();
+        let oldest = party.watch(&pass);
+        let (two, three) = (party.watch(&pass), party.watch(&pass));
+        assert_eq!(party.who_sees(keyframe(0)), [two, three]);
+        assert!(party.phones[oldest].has_been_hung_up_on);
+    }
+
+    #[test]
+    fn viewers_who_have_gone_are_forgotten() {
+        let mut party = Party::new();
+        party.invite(&Pass::new()).unwrap();
+        assert!(party.audience.wake_at().is_some());
+        party.audience.advance(party.now + Duration::from_secs(60));
+        assert!(party.audience.members.is_empty(), "it never connected");
+        assert_eq!(party.audience.wake_at(), None);
+    }
+}

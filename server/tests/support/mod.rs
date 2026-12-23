@@ -13,7 +13,16 @@ use axum::{
     http::{HeaderMap, Request, StatusCode},
 };
 use kittycam::{Asset, access::Access, router, test_pattern::TestPattern, viewers::Viewers};
-use serde_json::Value;
+use passkey::{
+    authenticator::{Authenticator, UiHint, UserCheck, UserValidationMethod},
+    client::{Client, DefaultClientData},
+    crypto::rust_crypto::RustCryptoBackend,
+    types::{
+        Passkey,
+        ctap2::{Aaguid, Ctap2Error},
+    },
+};
+use serde_json::{Value, json};
 use tempfile::TempDir;
 use tower::ServiceExt;
 
@@ -131,21 +140,59 @@ fn fake_asset(path: &str) -> Option<Asset> {
 }
 
 /// A phone with a passkey made in software. Every call goes through the public API.
-pub struct Phone;
+#[derive(Default)]
+pub struct Phone {
+    passkey: Option<Passkey>,
+}
 
 impl Phone {
     pub fn new() -> Self {
-        Self
+        Self::default()
     }
 
     /// Goes through pairing, and returns the Pi's last response.
-    pub async fn pair(&mut self, _pi: &Pi, _code: &str, _name: &str) -> Response {
-        unimplemented!("a software passkey")
+    pub async fn pair(&mut self, pi: &Pi, code: &str, name: &str) -> Response {
+        let start = pi
+            .post_json("/api/pairing/start", &json!({ "code": code }))
+            .await;
+        if start.code != StatusCode::OK {
+            return start;
+        }
+        let credential = self.create_passkey(start.json()).await;
+        let finish = json!({ "code": code, "name": name, "credential": credential });
+        pi.post_json("/api/pairing/finish", &finish).await
     }
 
     /// Goes through login, and returns the Pi's last response.
-    pub async fn log_in(&mut self, _pi: &Pi) -> Response {
-        unimplemented!("a software passkey")
+    pub async fn log_in(&mut self, pi: &Pi) -> Response {
+        let start = pi.post_json("/api/login/start", &json!({})).await.json();
+        let credential = self.use_passkey(start["options"].clone()).await;
+        let finish = json!({ "id": start["id"], "credential": credential });
+        pi.post_json("/api/login/finish", &finish).await
+    }
+
+    /// Does what `navigator.credentials.create` does, with Face ID always succeeding.
+    pub async fn create_passkey(&mut self, options: Value) -> Value {
+        let options = serde_json::from_value(options).unwrap();
+        let mut browser =
+            Client::new(secure_enclave(self.passkey.take())).allows_insecure_localhost(true);
+        let credential = browser
+            .register(&ORIGIN.parse().unwrap(), options, DefaultClientData)
+            .await;
+        self.passkey = browser.authenticator().store().clone();
+        serde_json::to_value(credential.unwrap()).unwrap()
+    }
+
+    /// Does what `navigator.credentials.get` does, with Face ID always succeeding.
+    pub async fn use_passkey(&mut self, options: Value) -> Value {
+        let options = serde_json::from_value(options).unwrap();
+        let mut browser =
+            Client::new(secure_enclave(self.passkey.take())).allows_insecure_localhost(true);
+        let credential = browser
+            .authenticate(&ORIGIN.parse().unwrap(), options, DefaultClientData)
+            .await;
+        self.passkey = browser.authenticator().store().clone();
+        serde_json::to_value(credential.unwrap()).unwrap()
     }
 
     /// Pairs with a new code, and returns the session.
@@ -155,6 +202,40 @@ impl Phone {
         assert_eq!(response.code, StatusCode::NO_CONTENT);
         let session = response.session().expect("pairing logs in");
         (phone, session)
+    }
+}
+
+type SecureEnclave = Authenticator<Option<Passkey>, FaceId, RustCryptoBackend>;
+
+fn secure_enclave(passkey: Option<Passkey>) -> SecureEnclave {
+    Authenticator::new(Aaguid::new_empty(), passkey, FaceId, RustCryptoBackend)
+}
+
+/// Recognises everyone.
+struct FaceId;
+
+#[async_trait::async_trait]
+impl UserValidationMethod for FaceId {
+    type PasskeyItem = Passkey;
+
+    async fn check_user<'a>(
+        &self,
+        _hint: UiHint<'a, Passkey>,
+        _presence: bool,
+        _verification: bool,
+    ) -> Result<UserCheck, Ctap2Error> {
+        Ok(UserCheck {
+            presence: true,
+            verification: true,
+        })
+    }
+
+    fn is_presence_enabled(&self) -> bool {
+        true
+    }
+
+    fn is_verification_enabled(&self) -> Option<bool> {
+        Some(true)
     }
 }
 

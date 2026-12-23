@@ -1,39 +1,270 @@
 //! Who may watch: paired phones, their logins, and the codes that pair new ones.
 
-use std::{io, path::Path, sync::Arc, time::SystemTime};
+mod pairing_code;
+mod pending_logins;
+mod phone;
+mod phone_file;
+mod secret;
+
+use std::{
+    io::{self, ErrorKind},
+    path::Path,
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    time::SystemTime,
+};
 
 use url::Url;
+use webauthn_rs::{
+    Webauthn, WebauthnBuilder,
+    prelude::{
+        CreationChallengeResponse, DiscoverableAuthentication, PublicKeyCredential,
+        RegisterPublicKeyCredential, RequestChallengeResponse, WebauthnError,
+    },
+};
+use webauthn_rs_proto::ResidentKeyRequirement;
+
+pub use self::{RevokeError::NoSuchPhone, phone::SESSION_LIFETIME};
+use self::{
+    pairing_code::PairingCode,
+    pending_logins::PendingLogins,
+    phone::{Phone, usable_name},
+    phone_file::PhoneFile,
+};
+use crate::pass::Pass;
+
+const SERVICE_NAME: &str = "kitty-cam";
 
 /// Tells the time. Tests use one they control.
 pub type Clock = Arc<dyn Fn() -> SystemTime + Send + Sync>;
 
-/// No phone has this name.
+/// Why a phone was not revoked. It is still paired.
 #[derive(Debug, PartialEq, Eq)]
-pub struct NoSuchPhone;
+pub enum RevokeError {
+    /// No phone has this name.
+    NoSuchPhone,
+    NotSaved(ErrorKind),
+}
+
+#[derive(Debug)]
+pub enum PairingError {
+    /// The code or the passkey was not accepted.
+    Refused,
+    UnusableName,
+    NameTaken,
+    NotSaved(io::Error),
+}
+
+#[derive(Debug)]
+pub enum LoginError {
+    /// The attempt is unknown, expired or already finished.
+    Expired,
+    /// The passkey was not accepted.
+    Refused,
+    NotSaved(io::Error),
+}
+
+impl From<WebauthnError> for PairingError {
+    fn from(_: WebauthnError) -> Self {
+        Self::Refused
+    }
+}
+
+impl From<WebauthnError> for LoginError {
+    fn from(_: WebauthnError) -> Self {
+        Self::Refused
+    }
+}
 
 /// Decides who may watch. Clones refer to the same phones.
 #[derive(Clone)]
-pub struct Access;
+pub struct Access {
+    webauthn: Arc<Webauthn>,
+    clock: Clock,
+    state: Arc<Mutex<State>>,
+}
+
+struct State {
+    file: PhoneFile,
+    phones: Vec<Phone>,
+    code: Option<PairingCode>,
+    logins: PendingLogins<DiscoverableAuthentication>,
+}
 
 impl Access {
     /// Loads the paired phones from `data_dir`, which is created if needed.
     /// `origin` is the address that phones open, and passkeys only work there.
-    pub fn open(_data_dir: &Path, _origin: &Url, _clock: Clock) -> io::Result<Self> {
-        Ok(Self)
+    pub fn open(data_dir: &Path, origin: &Url, clock: Clock) -> io::Result<Self> {
+        let webauthn = webauthn_for(origin).ok_or_else(|| {
+            let message = format!("Passkeys need an address with a domain name, unlike {origin}");
+            io::Error::new(ErrorKind::InvalidInput, message)
+        })?;
+        let file = PhoneFile::in_directory(data_dir)?;
+        let state = State {
+            phones: file.load()?,
+            file,
+            code: None,
+            logins: PendingLogins::new(),
+        };
+        Ok(Self {
+            webauthn: Arc::new(webauthn),
+            clock,
+            state: Arc::new(Mutex::new(state)),
+        })
     }
 
     /// Makes a code that pairs one phone within 10 minutes. Any earlier code stops working.
     pub fn new_pairing_code(&self) -> String {
-        unimplemented!()
+        let (typed, code) = PairingCode::new(self.now());
+        self.state().code = Some(code);
+        typed
     }
 
     /// The names of the paired phones, in the order they were paired.
     pub fn phones(&self) -> Vec<String> {
-        unimplemented!()
+        let state = self.state();
+        state
+            .phones
+            .iter()
+            .map(|phone| phone.name.clone())
+            .collect()
     }
 
     /// Forgets a phone, ends its logins and cuts its live video.
-    pub fn revoke(&self, _name: &str) -> Result<(), NoSuchPhone> {
-        unimplemented!()
+    pub fn revoke(&self, name: &str) -> Result<(), RevokeError> {
+        let mut state = self.state();
+        let mut phones = state.phones.clone();
+        let index = phones.iter().position(|phone| phone.name == name);
+        let revoked = phones.remove(index.ok_or(NoSuchPhone)?);
+        state
+            .replace_phones(phones)
+            .map_err(|error| RevokeError::NotSaved(error.kind()))?;
+        revoked.pass.revoke();
+        Ok(())
     }
+
+    /// Returns the options for making a passkey. The code stays usable until pairing finishes.
+    pub fn start_pairing(&self, code: &str) -> Result<CreationChallengeResponse, PairingError> {
+        let mut state = self.state();
+        let code = state.valid_code(code, self.now())?;
+        let (mut options, attempt) = self.webauthn.start_passkey_registration(
+            code.user_id,
+            SERVICE_NAME,
+            SERVICE_NAME,
+            None,
+        )?;
+        // Login finds the passkey without asking who it is for, which only these allow.
+        if let Some(selection) = &mut options.public_key.authenticator_selection {
+            selection.resident_key = Some(ResidentKeyRequirement::Required);
+            selection.require_resident_key = true;
+        }
+        code.attempt = Some(attempt);
+        Ok(options)
+    }
+
+    /// Pairs the phone, uses up the code, and returns a session token.
+    pub fn finish_pairing(
+        &self,
+        code: &str,
+        name: &str,
+        passkey: &RegisterPublicKeyCredential,
+    ) -> Result<String, PairingError> {
+        let mut state = self.state();
+        let mut phones = state.phones.clone();
+        let code = state.valid_code(code, self.now())?;
+        let name = usable_name(name).ok_or(PairingError::UnusableName)?;
+        if phones.iter().any(|phone| phone.name == name) {
+            return Err(PairingError::NameTaken);
+        }
+        let attempt = code.attempt.take().ok_or(PairingError::Refused)?;
+        let passkey = self
+            .webauthn
+            .finish_passkey_registration(passkey, &attempt)?;
+
+        let mut phone = Phone::new(name, code.user_id, passkey);
+        let session = phone.log_in(self.now());
+        phones.push(phone);
+        state
+            .replace_phones(phones)
+            .map_err(PairingError::NotSaved)?;
+        state.code = None;
+        Ok(session)
+    }
+
+    /// Returns an id for this attempt, and the options for using a passkey.
+    pub fn start_login(&self) -> Result<(String, RequestChallengeResponse), LoginError> {
+        let (options, challenge) = self.webauthn.start_discoverable_authentication()?;
+        let id = self.state().logins.add(challenge, self.now());
+        Ok((id, options))
+    }
+
+    /// Returns a session token.
+    pub fn finish_login(
+        &self,
+        id: &str,
+        passkey: &PublicKeyCredential,
+    ) -> Result<String, LoginError> {
+        let mut state = self.state();
+        let challenge = state.logins.take(id, self.now());
+        let challenge = challenge.ok_or(LoginError::Expired)?;
+        let (user_id, _) = self
+            .webauthn
+            .identify_discoverable_authentication(passkey)?;
+
+        let mut phones = state.phones.clone();
+        let phone = phones.iter_mut().find(|phone| phone.user_id == user_id);
+        let phone = phone.ok_or(LoginError::Refused)?;
+        let result = self.webauthn.finish_discoverable_authentication_v2(
+            passkey,
+            challenge,
+            &phone.passkey,
+        )?;
+        phone.passkey.update_credential(&result);
+        let session = phone.log_in(self.now());
+        state.replace_phones(phones).map_err(LoginError::NotSaved)?;
+        Ok(session)
+    }
+
+    /// The pass of the phone that this session token was given to, while the session lasts.
+    pub fn pass(&self, session: &str) -> Option<Pass> {
+        let now = self.now();
+        let state = self.state();
+        let mut phones = state.phones.iter();
+        let phone = phones.find(|phone| phone.is_logged_in(session, now))?;
+        Some(phone.pass.clone())
+    }
+
+    fn now(&self) -> SystemTime {
+        (self.clock)()
+    }
+
+    /// Every change to the state is made in one step, so it is sound even after a panic.
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl State {
+    fn valid_code(
+        &mut self,
+        typed: &str,
+        now: SystemTime,
+    ) -> Result<&mut PairingCode, PairingError> {
+        self.code
+            .as_mut()
+            .filter(|code| code.accepts(typed, now))
+            .ok_or(PairingError::Refused)
+    }
+
+    /// Changes nothing if the phones cannot be saved.
+    fn replace_phones(&mut self, phones: Vec<Phone>) -> io::Result<()> {
+        self.file.save(&phones)?;
+        self.phones = phones;
+        Ok(())
+    }
+}
+
+fn webauthn_for(origin: &Url) -> Option<Webauthn> {
+    WebauthnBuilder::new(origin.domain()?, origin)
+        .and_then(|builder| builder.rp_name(SERVICE_NAME).build())
+        .ok()
 }

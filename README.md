@@ -8,8 +8,15 @@ Needs Rust, Node 22 and Make.
 make setup
 (cd e2e && npx playwright install chromium)
 make test
-make build && ./server/target/release/kittycam
+make build && ./server/target/release/kittycam serve
 ```
 
-Then open http://127.0.0.1:8080. To open it from other devices on your network, add
-`--addr 0.0.0.0:8080`. There is no login yet, so do not expose it to the internet.
+Then, in another terminal, pair a browser with the link that `kittycam pair` prints:
+
+```
+./server/target/release/kittycam pair
+```
+
+`kittycam phones` lists the paired phones, and `kittycam revoke NAME` locks one out at once.
+Phones are remembered in `data`, or wherever `--data-dir` says; give every command the same one.
+Passkeys only work at the address given with `serve --origin`, which must be HTTPS or localhost.

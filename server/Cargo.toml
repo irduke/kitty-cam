@@ -8,17 +8,27 @@ publish = false
 unsafe_code = "forbid"
 
 [dependencies]
-axum = "0.8.9"
+axum = { version = "0.8.9", features = ["macros"] }
 bytes = "1.12.2"
 clap = { version = "4.6.10", features = ["derive"] }
+getrandom = "0.4.4"
 if-addrs = "0.16.0"
+qrcode = { version = "0.15.0", default-features = false }
 rust-embed = { version = "8.14.0", features = ["mime-guess"] }
+serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
+sha2 = "0.11.3"
 str0m = { version = "0.26.0", default-features = false, features = ["aws-lc-rs"] }
+subtle = "2.6.1"
 tokio = { version = "1.55.0", features = ["macros", "rt-multi-thread", "net", "sync", "time"] }
 url = "2.5.9"
 webauthn-rs = { version = "0.6.3", features = ["conditional-ui"] }
+webauthn-rs-proto = "0.6.3"
 
 [dev-dependencies]
+async-trait = "0.1.92"
+passkey = "0.6.0"
+# Browsers send bytes as base64.
+passkey-types = { version = "0.6.1", features = ["serialize_bytes_as_base64_string"] }
 tempfile = "3.27.0"
 tower = { version = "0.5.3", features = ["util"] }
