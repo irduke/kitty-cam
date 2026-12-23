@@ -42,11 +42,11 @@ impl Camera for TestPattern {
 /// Loops the clip in real time until the camera is dropped.
 async fn play(camera: WeakSender<Frame>) {
     let frame_time = Duration::from_secs(1) / FRAMES_PER_SECOND;
-    let mut clock = interval(frame_time);
     let pictures: Vec<_> = split_pictures(CLIP)
         .into_iter()
         .map(|picture| (is_keyframe(&picture), picture))
         .collect();
+    let mut clock = interval(frame_time);
 
     for (index, (is_keyframe, picture)) in (0..).zip(pictures.iter().cycle()) {
         clock.tick().await;
@@ -87,7 +87,7 @@ fn is_keyframe(picture: &[u8]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tokio::sync::broadcast::error::RecvError;
+    use tokio::{sync::broadcast::error::RecvError, time::timeout};
 
     #[test]
     fn splits_the_clip_into_every_picture_without_losing_a_byte() {
@@ -115,6 +115,9 @@ mod tests {
 
         drop(camera);
 
-        assert_eq!(frames.recv().await, Err(RecvError::Closed));
+        let stopped = async { while frames.recv().await != Err(RecvError::Closed) {} };
+        timeout(Duration::from_secs(1), stopped)
+            .await
+            .expect("no more frames after those already sent");
     }
 }
