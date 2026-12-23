@@ -1,4 +1,4 @@
-.PHONY: setup build package test test-server test-web test-e2e
+.PHONY: setup build package test test-server test-web test-e2e icons
 
 setup:
 	cd web && npm ci
@@ -24,3 +24,10 @@ test-e2e: build
 package: build
 	deploy/package.sh
 	deploy/test.sh target/kittycam_*_arm64.deb
+
+# Draws the PNG icons again after a change to icon.svg.
+icons:
+	cd e2e && for size in 180 192 512; do \
+		npx playwright screenshot --viewport-size=$$size,$$size \
+			file://$(CURDIR)/web/public/icon.svg ../web/public/icon-$$size.png; \
+	done

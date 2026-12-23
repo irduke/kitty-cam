@@ -71,6 +71,7 @@ test('logs in with a passkey', async () => {
 
 test.each([
   [401, 'not-paired'],
+  [410, 'failed'],
   [500, 'failed'],
 ])('a login that ends with %i is %s', async (code, result) => {
   const pi = fakePi({ ...loginStart, '/api/login/finish': status(code) });
@@ -82,6 +83,14 @@ test('says when Face ID was cancelled', async () => {
   const pi = fakePi({ ...pairingStart, ...loginStart });
   expect(await pairPhone('code', 'My iPhone', keys, pi.fetcher)).toBe('face-id-unfinished');
   expect(await logIn(keys, pi.fetcher)).toBe('face-id-unfinished');
+});
+
+test('says when the browser is too old for passkeys', async () => {
+  const unsupported = () => Promise.reject(new DOMException('too old', 'NotSupportedError'));
+  const keys = { create: unsupported, get: unsupported };
+  const pi = fakePi({ ...pairingStart, ...loginStart });
+  expect(await pairPhone('code', 'My iPhone', keys, pi.fetcher)).toBe('unsupported');
+  expect(await logIn(keys, pi.fetcher)).toBe('unsupported');
 });
 
 test('fails without throwing when the network does', async () => {

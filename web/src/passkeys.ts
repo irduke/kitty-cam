@@ -1,3 +1,4 @@
+import { sendJson } from './send-json';
 import type { Fetcher } from './status';
 
 /** The parts of the browser's passkey support that are used, with everything in JSON form. */
@@ -10,8 +11,6 @@ type Failure = 'face-id-unfinished' | 'unsupported' | 'failed';
 export type PairingResult = 'paired' | 'code-rejected' | 'name-rejected' | 'name-taken' | Failure;
 export type LoginResult = 'logged-in' | 'not-paired' | Failure;
 
-const TIMEOUT_MS = 5000;
-
 export async function pairPhone(
   code: string,
   name: string,
@@ -19,12 +18,12 @@ export async function pairPhone(
   fetcher: Fetcher,
 ): Promise<PairingResult> {
   try {
-    const start = await post(fetcher, '/api/pairing/start', { code });
+    const start = await sendJson(fetcher, 'POST', '/api/pairing/start', { code });
     if (start.status === 403) return 'code-rejected';
     if (!start.ok) return 'failed';
     const { publicKey } = await start.json();
     const credential = await passkeys.create(publicKey);
-    const finish = await post(fetcher, '/api/pairing/finish', { code, name, credential });
+    const finish = await sendJson(fetcher, 'POST', '/api/pairing/finish', { code, name, credential });
     switch (finish.status) {
       case 204: return 'paired';
       case 400: return 'name-rejected';
@@ -39,11 +38,11 @@ export async function pairPhone(
 
 export async function logIn(passkeys: Passkeys, fetcher: Fetcher): Promise<LoginResult> {
   try {
-    const start = await post(fetcher, '/api/login/start', {});
+    const start = await sendJson(fetcher, 'POST', '/api/login/start', {});
     if (!start.ok) return 'failed';
     const { id, options } = await start.json();
     const credential = await passkeys.get(options.publicKey);
-    const finish = await post(fetcher, '/api/login/finish', { id, credential });
+    const finish = await sendJson(fetcher, 'POST', '/api/login/finish', { id, credential });
     switch (finish.status) {
       case 204: return 'logged-in';
       case 401: return 'not-paired';
@@ -52,15 +51,6 @@ export async function logIn(passkeys: Passkeys, fetcher: Fetcher): Promise<Login
   } catch (error) {
     return reasonFor(error);
   }
-}
-
-function post(fetcher: Fetcher, path: string, body: unknown): Promise<Response> {
-  return fetcher(path, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-    signal: AbortSignal.timeout(TIMEOUT_MS),
-  });
 }
 
 function reasonFor(error: unknown): Failure {

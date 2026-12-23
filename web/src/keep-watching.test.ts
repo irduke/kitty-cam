@@ -55,3 +55,15 @@ test('retries quickly again once the video has worked', async () => {
   const { pauses } = watch(refuse, refuse, async () => stream);
   await vi.waitFor(() => expect(pauses).toEqual([500, 1000, 500]));
 });
+
+test('closes a stream whose end is reported as an error', async () => {
+  const stream = {
+    video: {} as MediaStream,
+    ended: Promise.reject(new Error('no statistics')),
+    close: vi.fn(),
+  };
+  const screen = { live: vi.fn(), lost: vi.fn() };
+  void keepWatching(async () => stream, screen, () => new Promise(() => {}));
+  await vi.waitFor(() => expect(screen.lost).toHaveBeenCalledOnce());
+  expect(stream.close).toHaveBeenCalledOnce();
+});

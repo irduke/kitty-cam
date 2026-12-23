@@ -80,6 +80,50 @@ button[aria-disabled='true'] { opacity: 0.4; }
   outline-offset: 2px;
 }
 
+#controls:not([hidden]) {
+  position: fixed;
+  bottom: calc(env(safe-area-inset-bottom) + 0.75rem);
+  left: 50%;
+  translate: -50%;
+  display: flex;
+  gap: 0.25rem;
+  padding: 0.25rem;
+  border-radius: 1.75rem;
+  background: rgb(24 24 27 / 0.65);
+  backdrop-filter: blur(12px);
+  transition: opacity 0.4s;
+}
+
+/* Never quite invisible, so that no tap lands on a control by surprise. */
+#controls[data-idle]:not(:has(:focus-visible)) { opacity: 0.25; }
+
+#controls button {
+  display: grid;
+  place-items: center;
+  width: 3rem;
+  height: 3rem;
+  padding: 0;
+  border-radius: 50%;
+  background: none;
+  color: inherit;
+}
+
+#controls button:active { background: rgb(244 244 245 / 0.2); }
+
+#controls [aria-checked='true'] {
+  background: #f4f4f5;
+  color: #0a0a0b;
+}
+
+svg {
+  width: 1.5rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
 [role='status'],
 [role='alert']:not(:empty) {
   border-radius: 1.25rem;
