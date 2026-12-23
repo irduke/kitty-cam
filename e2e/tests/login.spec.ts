@@ -34,6 +34,7 @@ test('a phone that was never paired cannot log in', async ({ newPhone }) => {
   await newPhone.page.getByRole('button', open).click();
   await expect(newPhone.page.getByRole('alert')).not.toBeEmpty();
   await expect(newPhone.page.getByRole('button', open)).toBeVisible();
+  await expect(newPhone.page.getByText('To pair this one, scan a code from the Pi.')).toBeVisible();
 });
 
 test('the login survives a restart of the Pi', async ({ pi, phone }) => {
