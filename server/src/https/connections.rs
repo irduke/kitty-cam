@@ -1,8 +1,12 @@
 //! Serves connections, without letting slow or silent clients tie up the server.
 
-use std::{net::IpAddr, sync::Arc, time::Duration};
+use std::{
+    net::{IpAddr, SocketAddr},
+    sync::Arc,
+    time::Duration,
+};
 
-use axum::Router;
+use axum::{Extension, Router, extract::ConnectInfo};
 use hyper_util::{
     rt::{TokioExecutor, TokioIo, TokioTimer},
     server::conn::auto::Builder,
@@ -18,6 +22,7 @@ use tokio::{
 use tokio_rustls::TlsAcceptor;
 
 use super::HTTP_2;
+use crate::source::source;
 
 /// How long a client may take over one step, such as sending its request's headers.
 const PATIENCE: Duration = Duration::from_secs(10);
@@ -25,26 +30,29 @@ const PATIENCE: Duration = Duration::from_secs(10);
 const LONGEST_CONNECTION: Duration = Duration::from_secs(60);
 const MOST_CONNECTIONS: usize = 100;
 /// Phones at home may share one address, and each needs only a connection or two.
-const MOST_PER_ADDRESS: usize = 20;
+const MOST_PER_SOURCE: usize = 16;
+/// The app makes only a few requests at a time.
+const MOST_REQUESTS_AT_ONCE: u32 = 16;
 
 /// The usual reason for not getting a connection is having too many open files.
 const PAUSE_AFTER_PROBLEM: Duration = Duration::from_secs(1);
 
-/// Serves `app` to everyone who connects. Never returns.
+/// Serves `app` to everyone who connects, except those over a limit, who are hung up on at once.
+/// Never returns.
 pub async fn serve(listener: TcpListener, tls: Arc<ServerConfig>, app: Router) {
     let tls = TlsAcceptor::from(tls);
     let mut connections = JoinSet::new();
-    let mut addresses: Vec<(IpAddr, AbortHandle)> = vec![];
+    let mut sources: Vec<(IpAddr, AbortHandle)> = vec![];
     loop {
         tokio::select! {
-            accepted = listener.accept(), if connections.len() < MOST_CONNECTIONS => match accepted {
-                Ok((client, from)) => {
-                    addresses.retain(|(_, connection)| !connection.is_finished());
-                    let from = from.ip();
-                    let open = addresses.iter().filter(|(address, _)| *address == from).count();
-                    if open < MOST_PER_ADDRESS {
-                        let connection = serve_one(client, tls.clone(), app.clone());
-                        addresses.push((from, connections.spawn(connection)));
+            accepted = listener.accept() => match accepted {
+                Ok((client, peer)) => {
+                    let source = source(peer.ip());
+                    sources.retain(|(_, connection)| !connection.is_finished());
+                    let from_same = sources.iter().filter(|(other, _)| *other == source).count();
+                    if sources.len() < MOST_CONNECTIONS && from_same < MOST_PER_SOURCE {
+                        let connection = serve_one(client, peer, tls.clone(), app.clone());
+                        sources.push((source, connections.spawn(connection)));
                     }
                 }
                 Err(problem) => {
@@ -58,7 +66,7 @@ pub async fn serve(listener: TcpListener, tls: Arc<ServerConfig>, app: Router) {
 }
 
 /// Serves one client until it leaves or its time is up. Trouble with it is not worth a mention.
-async fn serve_one(client: TcpStream, tls: TlsAcceptor, app: Router) {
+async fn serve_one(client: TcpStream, peer: SocketAddr, tls: TlsAcceptor, app: Router) {
     let Ok(Ok(client)) = timeout(PATIENCE, tls.accept(client)).await else {
         return;
     };
@@ -66,6 +74,7 @@ async fn serve_one(client: TcpStream, tls: TlsAcceptor, app: Router) {
     http.http1()
         .timer(TokioTimer::new())
         .header_read_timeout(PATIENCE);
+    http.http2().max_concurrent_streams(MOST_REQUESTS_AT_ONCE);
     let http = match client.get_ref().1.alpn_protocol() {
         // Connecting was all the authority needed.
         Some(ACME_TLS_ALPN_NAME) => return,
@@ -73,7 +82,10 @@ async fn serve_one(client: TcpStream, tls: TlsAcceptor, app: Router) {
         _ => http.http1_only(),
     };
 
-    let connection = http.serve_connection(TokioIo::new(client), TowerToHyperService::new(app));
+    let connection = http.serve_connection(
+        TokioIo::new(client),
+        TowerToHyperService::new(app.layer(Extension(ConnectInfo(peer)))),
+    );
     tokio::pin!(connection);
     if timeout(LONGEST_CONNECTION, connection.as_mut())
         .await
@@ -86,7 +98,7 @@ async fn serve_one(client: TcpStream, tls: TlsAcceptor, app: Router) {
 
 #[cfg(test)]
 mod tests {
-    use std::net::SocketAddr;
+    use std::io;
 
     use axum::{
         http::{Request, Version},
@@ -112,6 +124,7 @@ mod tests {
 
     use super::*;
 
+    #[derive(Clone)]
     struct Server {
         address: SocketAddr,
         roots: RootCertStore,
@@ -119,6 +132,10 @@ mod tests {
 
     impl Server {
         async fn start() -> Self {
+            Self::serving(Router::new().route("/", get("hello"))).await
+        }
+
+        async fn serving(app: Router) -> Self {
             let CertifiedKey { cert, key_pair } =
                 generate_simple_self_signed(["localhost".to_owned()]).unwrap();
             let key = PrivateKeyDer::try_from(key_pair.serialize_der()).unwrap();
@@ -134,7 +151,6 @@ mod tests {
 
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let address = listener.local_addr().unwrap();
-            let app = Router::new().route("/", get("hello"));
             tokio::spawn(serve(listener, tls.into(), app));
             Self { address, roots }
         }
@@ -149,12 +165,20 @@ mod tests {
 
         /// Connects like a client that offers to speak `protocol`.
         async fn connect(&self, protocol: &[u8]) -> TlsStream<TcpStream> {
+            let tcp = TcpStream::connect(self.address).await.unwrap();
+            self.secure(protocol, tcp).await.unwrap()
+        }
+
+        async fn secure(
+            &self,
+            protocol: &[u8],
+            tcp: TcpStream,
+        ) -> io::Result<TlsStream<TcpStream>> {
             let mut tls = self.client(&TLS13);
             tls.alpn_protocols = vec![protocol.to_vec()];
-            let tcp = TcpStream::connect(self.address).await.unwrap();
             let name = ServerName::try_from("localhost").unwrap();
             let connector = TlsConnector::from(Arc::new(tls));
-            connector.connect(name, tcp).await.unwrap()
+            connector.connect(name, tcp).await
         }
 
         async fn get(&self, tls: ClientConfig) -> (Version, Bytes) {
@@ -226,24 +250,28 @@ mod tests {
     async fn silent_clients(server: &Server, machine: u8, count: usize) -> Vec<TcpStream> {
         let mut clients = vec![];
         for _ in 0..count {
-            let socket = TcpSocket::new_v4().unwrap();
-            socket.bind(([127, 0, 0, machine], 0).into()).unwrap();
-            clients.push(socket.connect(server.address).await.unwrap());
+            clients.push(connect_from(machine, server).await);
         }
         clients
+    }
+
+    async fn connect_from(machine: u8, server: &Server) -> TcpStream {
+        let socket = TcpSocket::new_v4().unwrap();
+        socket.bind(([127, 0, 0, machine], 0).into()).unwrap();
+        socket.connect(server.address).await.unwrap()
     }
 
     #[tokio::test]
     async fn a_crowd_of_silent_clients_does_not_lock_others_out_for_long() {
         let server = Server::start().await;
         let mut crowd = vec![];
-        for machine in 0..MOST_CONNECTIONS / MOST_PER_ADDRESS {
+        for machine in 0..MOST_CONNECTIONS.div_ceil(MOST_PER_SOURCE) {
             let machine = u8::try_from(machine).unwrap() + 2;
-            crowd.extend(silent_clients(&server, machine, MOST_PER_ADDRESS).await);
+            crowd.extend(silent_clients(&server, machine, MOST_PER_SOURCE).await);
         }
-        let one_too_many = server.get(server.client(&TLS13));
-        let answer = timeout(Duration::from_millis(500), one_too_many).await;
-        assert!(answer.is_err(), "there is a limit");
+        let mut one_too_many = TcpStream::connect(server.address).await.unwrap();
+        let hang_up = timeout(PATIENCE / 2, one_too_many.read_to_end(&mut vec![])).await;
+        assert!(hang_up.is_ok(), "nobody is kept waiting");
 
         pause();
         sleep(PATIENCE * 2).await;
@@ -251,12 +279,57 @@ mod tests {
         assert_eq!(server.get(server.client(&TLS13)).await.1, "hello");
     }
 
+    /// Holds as many connections as it can from a made-up machine, and opens a new one for each
+    /// that it loses.
+    fn reconnecting_crowd(server: &Server, finishes_tls: bool) -> JoinSet<()> {
+        let mut crowd = JoinSet::new();
+        for _ in 0..MOST_CONNECTIONS * 3 {
+            let server = server.clone();
+            crowd.spawn(async move {
+                loop {
+                    let tcp = connect_from(2, &server).await;
+                    // Being hung up on is what it expects.
+                    let _ = match finishes_tls {
+                        true => greet_over_tls(&server, tcp).await,
+                        false => { tcp }.read_to_end(&mut vec![]).await,
+                    };
+                }
+            });
+        }
+        crowd
+    }
+
+    async fn greet_over_tls(server: &Server, tcp: TcpStream) -> io::Result<usize> {
+        let mut client = server.secure(b"h2", tcp).await?;
+        let settings = [0, 0, 0, 4, 0, 0, 0, 0, 0];
+        client
+            .write_all(b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n")
+            .await?;
+        client.write_all(&settings).await?;
+        client.read_to_end(&mut vec![]).await
+    }
+
     #[tokio::test]
-    async fn one_address_cannot_take_every_connection() {
+    async fn a_reconnecting_crowd_at_one_address_does_not_hold_up_others() {
         let server = Server::start().await;
-        let _greedy = silent_clients(&server, 2, MOST_CONNECTIONS * 2).await;
-        let answer = timeout(PATIENCE / 2, server.get(server.client(&TLS13))).await;
-        assert_eq!(answer.expect("others are served").1, "hello");
+        for finishes_tls in [false, true] {
+            let _crowd = reconnecting_crowd(&server, finishes_tls);
+            sleep(Duration::from_secs(1)).await;
+            for _ in 0..5 {
+                let answer = timeout(PATIENCE / 2, server.get(server.client(&TLS13))).await;
+                assert_eq!(answer.expect("others are served").1, "hello");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn the_app_knows_who_asks() {
+        let app = Router::new().route(
+            "/",
+            get(async |ConnectInfo(peer): ConnectInfo<SocketAddr>| peer.ip().to_string()),
+        );
+        let server = Server::serving(app).await;
+        assert_eq!(server.get(server.client(&TLS13)).await.1, "127.0.0.1");
     }
 
     #[tokio::test]
