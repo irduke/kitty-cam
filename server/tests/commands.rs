@@ -97,3 +97,49 @@ fn only_the_service_user_can_give_commands_and_a_crash_does_not_block_restarting
         assert_eq!(mode(&path), 0o600, "{path:?}");
     }
 }
+
+#[test]
+fn unencrypted_addresses_are_refused() {
+    let data = TempDir::new().unwrap();
+    let serve = ["serve", "--addr", "127.0.0.1:0", "--origin"];
+    for origin in ["http://cam.example.com", "https://192.0.2.1"] {
+        let output = kittycam(data.path(), &[&serve[..], &[origin]].concat());
+        assert!(!output.status.success());
+        let text = String::from_utf8(output.stderr).unwrap();
+        assert!(text.contains(origin), "{text}");
+    }
+}
+
+#[test]
+fn the_secret_update_link_is_never_shown() {
+    let data = TempDir::new().unwrap();
+    let mut service = Command::new(env!("CARGO_BIN_EXE_kittycam"))
+        .arg("--data-dir")
+        .arg(data.path())
+        .args(["serve", "--addr", "127.0.0.1:0"])
+        .args(["--origin", "https://cam.example.com"])
+        .env(
+            "KITTYCAM_UPDATE_LINK",
+            "https://127.0.0.1:9/update?token=SECRET",
+        )
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    sleep(Duration::from_secs(1));
+    service.kill().unwrap();
+    let output = service.wait_with_output().unwrap();
+    let help = Command::new(env!("CARGO_BIN_EXE_kittycam"))
+        .args(["serve", "--help"])
+        .env(
+            "KITTYCAM_UPDATE_LINK",
+            "https://127.0.0.1:9/update?token=SECRET",
+        )
+        .output()
+        .unwrap();
+    let logs = String::from_utf8([output.stdout, output.stderr].concat()).unwrap();
+    assert!(logs.contains("cannot update the domain name"), "{logs}");
+    let help = String::from_utf8(help.stdout).unwrap();
+    assert!(help.contains("KITTYCAM_UPDATE_LINK"), "{help}");
+    assert!(!logs.contains("SECRET") && !help.contains("SECRET"));
+}
