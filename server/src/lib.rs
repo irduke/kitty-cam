@@ -2,6 +2,7 @@
 
 pub mod camera;
 pub mod command_camera;
+mod h264;
 pub mod test_pattern;
 pub mod viewers;
 
