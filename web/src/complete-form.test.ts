@@ -13,7 +13,7 @@ function show(earlierProblem?: string) {
     hidden: true,
     querySelector: (selector: string) => (selector === 'button' ? button : heading),
   });
-  const notice = { textContent: 'Reconnecting…' };
+  const notice = { textContent: 'Reconnecting…', scrollIntoView: vi.fn() };
   let end!: (outcome: Outcome) => void;
   const submit = vi.fn(() => new Promise<Outcome>((resolve) => { end = resolve; }));
   const completed = vi.fn();
@@ -78,6 +78,7 @@ test('says what went wrong and allows another try', async () => {
   press();
   await endWith(retry);
   expect(notice.textContent).toBe('Try again.');
+  expect(notice.scrollIntoView).toHaveBeenCalledOnce();
   expect(form.hidden).toBe(false);
 
   press();

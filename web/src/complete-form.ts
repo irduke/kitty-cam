@@ -30,6 +30,7 @@ export function completeForm(
         const { message, done } = await submit();
         button.ariaDisabled = 'false';
         notice.textContent = message;
+        notice.scrollIntoView({ block: 'nearest' }); // Large text can push it off the screen.
         if (!done) return;
         listening.abort();
         form.hidden = true;
