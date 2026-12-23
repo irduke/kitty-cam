@@ -11,16 +11,16 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: cd server && rustup toolchain install
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
             server/target
           key: rust-${{ hashFiles('server/Cargo.lock', 'server/rust-toolchain.toml') }}
           restore-keys: rust-
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg
@@ -33,25 +33,25 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: cd server && rustup toolchain install && rustup target add aarch64-unknown-linux-gnu
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
             server/target
           key: package-${{ hashFiles('server/Cargo.lock', 'server/rust-toolchain.toml') }}
           restore-keys: package-
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg qemu-user libc6-arm64-cross
-      - run: pipx install cargo-zigbuild==0.25.1 && pipx inject cargo-zigbuild ziglang==0.17.1
+      - run: pip install --user --break-system-packages cargo-zigbuild==0.25.1 ziglang==0.17.1
       - run: make setup
       - run: make package
         env:
           BUILD: ${{ github.run_number }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: package
           path: target/kittycam_*_arm64.deb
@@ -68,7 +68,7 @@ jobs:
     concurrency: pi
     steps:
       - run: rm -rf package
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: package
           path: package
