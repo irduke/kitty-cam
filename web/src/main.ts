@@ -1,14 +1,20 @@
 import './style.css';
+import { blink } from './blink';
 import { browserPasskeys } from './browser-passkeys';
 import { completeForm } from './complete-form';
 import { connect } from './connect';
+import { createControls } from './controls';
+import { createDataSaver } from './data-saver';
 import { keepWatching } from './keep-watching';
 import { outcomes } from './outcomes';
 import { takePairingCode } from './pairing-link';
 import { logIn, type LoginResult, pairPhone, type PairingResult } from './passkeys';
 import { createPill } from './pill';
 import { createPlayer } from './player';
+import { changeQuality, fetchQuality } from './quality';
+import { saveFile } from './save-file';
 import { createScreen } from './screen';
+import { takeSnapshot } from './snapshot';
 import { type Fetcher, fetchPiState } from './status';
 import { onWake, pauseUntilWoken } from './wake';
 import { withLogin } from './with-login';
@@ -17,8 +23,13 @@ const find = <T extends HTMLElement>(selector: string) => document.querySelector
 const fetcher: Fetcher = (url, init) => fetch(url, init);
 
 const notice = find('[role=alert]');
-const player = createPlayer(find<HTMLVideoElement>('video'), find('#play'));
+const video = find<HTMLVideoElement>('video');
+const player = createPlayer(video, find('#play'), createControls(find('#controls')));
 const refreshPill = createPill(find('[role=status]'), () => fetchPiState(fetcher));
+const refreshDataSaver = createDataSaver(find('#data-saver'), {
+  fetch: () => fetchQuality(fetcher),
+  change: (quality) => changeQuality(quality, fetcher),
+});
 const screen = createScreen(player, notice, refreshPill);
 
 function ask(
@@ -47,6 +58,13 @@ async function askToLogIn(earlierProblem: string) {
 window.addEventListener('hashchange', () => location.reload());
 onWake(refreshPill);
 onWake(player.play);
+onWake(refreshDataSaver);
+// The picture gets another size when it first appears and when any phone changes the quality.
+video.addEventListener('resize', refreshDataSaver);
+find('#snapshot').addEventListener('click', async () => {
+  blink(video);
+  await saveFile(await takeSnapshot(video));
+});
 refreshPill();
 
 const pairingCode = takePairingCode(location, history);

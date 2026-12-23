@@ -16,8 +16,13 @@ class FakeVideo extends EventTarget {
 function start() {
   const video = new FakeVideo();
   const button = Object.assign(new EventTarget(), { hidden: true });
-  const player = createPlayer(video as unknown as HTMLVideoElement, button as unknown as HTMLElement);
-  return { video, button, player };
+  const controls = { show: vi.fn(), hide: vi.fn() };
+  const player = createPlayer(
+    video as unknown as HTMLVideoElement,
+    button as unknown as HTMLElement,
+    controls,
+  );
+  return { video, button, controls, player };
 }
 
 const settle = () => new Promise((resolve) => setTimeout(resolve));
@@ -74,4 +79,20 @@ test('does not play when there is no video', () => {
   const { video, player } = start();
   player.play();
   expect(video.play).not.toHaveBeenCalled();
+});
+
+test('has controls only while a live picture is moving', async () => {
+  const { video, controls, player } = start();
+  player.show(live);
+  expect(controls.show).not.toHaveBeenCalled();
+  await settle();
+  expect(controls.show).toHaveBeenCalledOnce();
+
+  video.refuse();
+  video.dispatchEvent(new Event('pause'));
+  await settle();
+  expect(controls.hide).toHaveBeenCalledTimes(1);
+
+  player.clear();
+  expect(controls.hide).toHaveBeenCalledTimes(2);
 });
