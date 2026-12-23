@@ -1,6 +1,7 @@
 //! The kitty-cam API and web app, served over HTTP.
 
 pub mod access;
+pub mod admin;
 mod api;
 pub mod camera;
 pub mod pass;
