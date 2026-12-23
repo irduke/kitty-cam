@@ -136,3 +136,21 @@ async fn phones_are_remembered_in_files_only_the_service_can_read() {
     }
     assert!(files > 0);
 }
+
+#[tokio::test]
+async fn visitors_are_expected_only_while_pairing_or_paired() {
+    let pi = Pi::start().await;
+    assert!(!pi.access.expects_visitors(), "nobody is paired yet");
+
+    let code = pi.access.new_pairing_code();
+    assert!(pi.access.expects_visitors());
+    pi.wait(MINUTE * 10);
+    assert!(!pi.access.expects_visitors(), "the code expired");
+    assert_eq!(start_pairing(&pi, &code).await, StatusCode::FORBIDDEN);
+
+    Phone::paired(&pi, "My iPhone").await;
+    pi.wait(MINUTE * 60);
+    assert!(pi.access.expects_visitors());
+    pi.access.revoke("My iPhone").unwrap();
+    assert!(!pi.access.expects_visitors(), "the last phone is gone");
+}

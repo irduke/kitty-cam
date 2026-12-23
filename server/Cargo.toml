@@ -8,29 +8,40 @@ publish = false
 unsafe_code = "forbid"
 
 [dependencies]
+async-trait = "0.1.92"
 axum = { version = "0.8.9", features = ["macros"] }
 bytes = "1.12.2"
 clap = { version = "4.6.10", features = ["derive"] }
+futures-util = { version = "0.3.34", default-features = false }
 getrandom = "0.4.4"
+http-body-util = "0.1.5"
+hyper-rustls = { version = "0.27.11", default-features = false, features = ["aws-lc-rs", "http1", "tls12", "webpki-tokio"] }
+hyper-util = { version = "0.1.22", default-features = false, features = ["client-legacy", "http1", "http2", "server-auto", "service", "tokio"] }
 if-addrs = "0.16.0"
+igd-next = { version = "0.18.0", default-features = false, features = ["aio_tokio"] }
 qrcode = { version = "0.15.0", default-features = false }
 rust-embed = { version = "8.14.0", features = ["mime-guess"] }
 rustix = { version = "1.1.7", default-features = false, features = ["process", "std"] }
+rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+rustls-acme = { version = "0.15.4", default-features = false, features = ["aws-lc-rs", "tls12"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 sha2 = "0.11.3"
 str0m = { version = "0.26.0", default-features = false, features = ["aws-lc-rs"] }
 subtle = "2.6.1"
 tokio = { version = "1.55.0", features = ["macros", "rt-multi-thread", "net", "sync", "time", "process", "io-util"] }
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws-lc-rs", "tls12"] }
 url = "2.5.9"
 webauthn-rs = { version = "0.6.3", features = ["conditional-ui"] }
 webauthn-rs-proto = "0.6.3"
+webpki-roots = "1.0.12"
 
 [dev-dependencies]
-async-trait = "0.1.92"
+hyper-rustls = { version = "0.27.11", default-features = false, features = ["http2"] }
 passkey = "0.6.0"
 # Browsers send bytes as base64.
 passkey-types = { version = "0.6.1", features = ["serialize_bytes_as_base64_string"] }
+rcgen = { version = "0.13", default-features = false, features = ["aws_lc_rs", "pem"] }
 tempfile = "3.27.0"
 tokio = { version = "1.55.0", features = ["test-util"] }
 tower = { version = "0.5.3", features = ["util"] }

@@ -27,9 +27,15 @@ between phone and Pi, and no cloud software handles it.
 - **Lost phone (5).** Revoking a phone deletes its passkey and sessions and closes its live video.
 - **Real camera (6).** One adapter runs any command that writes H.264 to standard output. That
   covers `rpicam-vid` for ribbon cameras and `ffmpeg` for USB ones, without camera-specific code.
-- **Remote access (7).** The Pi serves HTTPS itself, with a certificate it gets and renews for the
-  domain name. It keeps the name pointed at home and opens the router ports, but only while at
-  least one phone is paired.
+- **Remote access (7).** One setting, the address phones open, decides how the Pi serves. An
+  `https` address makes it get and renew a Let's Encrypt certificate by itself. Plain `http` is
+  only allowed for `localhost`.
+  - *Ports.* One number, 443, for TCP and UDP. The Pi asks the router to open it (UPnP) only while a
+    pairing code is live or a phone is paired. The first pairing needs this, because a passkey
+    needs HTTPS, and the certificate needs an open port.
+  - *Name.* The Pi calls the domain provider's update link every few minutes, so the name follows
+    the home address.
+  - *Video.* The Pi looks up its own name to learn the public address it must offer to phones.
 
 ## Slices
 | # | Slice | First failing test | State |
@@ -41,7 +47,7 @@ between phone and Pi, and no cloud software handles it.
 | 4 | Passkey login | No video without a valid login | |
 | 5 | Lost phone | Revoking a phone cuts its live stream | |
 | 6 | Real camera | The Pi's camera passes the same tests as the fake | |
-| 7 | Remote access | Ports stay closed until a phone is paired | |
+| 7 | Remote access | Ports stay closed until the owner starts pairing | |
 | 8 | Polish | Snapshot, quality and Home Screen install | |
 
 ## Checked by hand

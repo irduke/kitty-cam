@@ -1,16 +1,17 @@
 use std::sync::Arc;
 
 use kittycam::{
+    pass::Pass,
     test_pattern::TestPattern,
-    viewers::{UnusableOffer, Viewers},
+    viewers::{CannotWatch, Viewers},
 };
 
 const OFFER: &str = include_str!("../../api/examples/offer.sdp");
 
-async fn answer_from(addr: &str, offer: &str) -> Result<String, UnusableOffer> {
+async fn answer_from(addr: &str, offer: &str) -> Result<String, CannotWatch> {
     let camera = Arc::new(TestPattern::start());
     let viewers = Viewers::bind(addr.parse().unwrap(), camera).await.unwrap();
-    viewers.add(offer).await
+    viewers.watch(offer, Pass::new()).await
 }
 
 #[tokio::test]
@@ -53,7 +54,10 @@ async fn listening_everywhere_still_gives_reachable_addresses() {
 async fn unusable_offers_are_refused() {
     let without_h264 = OFFER.replace("H264", "OTHER");
     for offer in ["", "not sdp", without_h264.as_str()] {
-        assert_eq!(answer_from("127.0.0.1:0", offer).await, Err(UnusableOffer));
+        assert_eq!(
+            answer_from("127.0.0.1:0", offer).await,
+            Err(CannotWatch::UnusableOffer)
+        );
     }
 }
 
@@ -66,4 +70,25 @@ fn candidate_addresses(sdp: &str) -> Vec<(String, String)> {
             (fields[4].to_owned(), fields[5].to_owned())
         })
         .collect()
+}
+
+#[tokio::test]
+async fn the_answer_includes_the_public_address_once_known() {
+    let camera = Arc::new(TestPattern::start());
+    let viewers = Viewers::bind("127.0.0.1:0".parse().unwrap(), camera)
+        .await
+        .unwrap();
+    let home = candidate_addresses(&viewers.watch(OFFER, Pass::new()).await.unwrap());
+
+    viewers.set_public_ip(Some("203.0.113.7".parse().unwrap()));
+    let everywhere = candidate_addresses(&viewers.watch(OFFER, Pass::new()).await.unwrap());
+    let public = ("203.0.113.7".to_owned(), home[0].1.clone());
+    assert_eq!(everywhere.len(), 2);
+    assert!(everywhere.contains(&home[0]) && everywhere.contains(&public));
+
+    viewers.set_public_ip(None);
+    assert_eq!(
+        candidate_addresses(&viewers.watch(OFFER, Pass::new()).await.unwrap()),
+        home
+    );
 }

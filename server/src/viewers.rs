@@ -2,15 +2,23 @@
 
 mod addresses;
 mod audience;
+#[cfg(test)]
+mod away_from_home;
 mod socket;
 #[cfg(test)]
 mod testing;
 mod viewer;
 
-use std::{future::pending, io, net::SocketAddr, sync::Arc, time::Instant};
+use std::{
+    future::pending,
+    io,
+    net::{IpAddr, SocketAddr},
+    sync::Arc,
+    time::Instant,
+};
 
 use tokio::{
-    sync::{broadcast::error::RecvError, mpsc, oneshot},
+    sync::{broadcast::error::RecvError, mpsc, oneshot, watch},
     time::sleep_until,
 };
 
@@ -42,6 +50,7 @@ impl From<UnusableOffer> for CannotWatch {
 #[derive(Clone)]
 pub struct Viewers {
     address: SocketAddr,
+    public_ip: watch::Sender<Option<IpAddr>>,
     joining: mpsc::Sender<Newcomer>,
 }
 
@@ -58,13 +67,25 @@ impl Viewers {
         let address = socket.address();
         let (joining, newcomers) = mpsc::channel(MAX_WAITING_TO_JOIN);
         tokio::spawn(serve(socket, camera, newcomers));
-        Ok(Self { address, joining })
+        Ok(Self {
+            address,
+            public_ip: watch::Sender::default(),
+            joining,
+        })
+    }
+
+    /// Sets the address that phones away from home can reach, which the router passes on to this
+    /// port. Later answers offer it alongside the local ones.
+    pub fn set_public_ip(&self, ip: Option<IpAddr>) {
+        self.public_ip.send_replace(ip);
     }
 
     /// Adds a viewer from its SDP offer, and returns the SDP answer. Revoking the pass cuts
     /// the video.
     pub async fn watch(&self, offer: &str, pass: Pass) -> Result<String, CannotWatch> {
-        let addresses = addresses::reachable(self.address);
+        let mut addresses = addresses::reachable(self.address);
+        let public_ip = *self.public_ip.borrow();
+        addresses.extend(public_ip.map(|ip| SocketAddr::new(ip, self.address.port())));
         let (viewer, answer) = Viewer::from_offer(offer, &addresses, Instant::now())?;
         let (decision, decided) = oneshot::channel();
         let newcomer = Newcomer {
@@ -76,12 +97,6 @@ impl Viewers {
         sent.map_err(|_| CannotWatch::CameraStopped)?;
         decided.await.map_err(|_| CannotWatch::CameraStopped)??;
         Ok(answer)
-    }
-
-    /// Adds a viewer who needs no permission, and does not say why if that fails.
-    pub async fn add(&self, offer: &str) -> Result<String, UnusableOffer> {
-        let answer = self.watch(offer, Pass::new()).await;
-        answer.map_err(|_| UnusableOffer)
     }
 }
 

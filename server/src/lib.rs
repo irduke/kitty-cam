@@ -5,11 +5,18 @@ pub mod admin;
 mod api;
 pub mod camera;
 pub mod command_camera;
+pub mod domain_name;
 mod h264;
+pub mod https;
 pub mod pass;
+mod private_files;
 pub mod quality;
+pub mod router_ports;
+pub mod serving;
 pub mod test_pattern;
+pub mod upnp;
 pub mod viewers;
+mod wanted;
 
 use axum::{
     Router,

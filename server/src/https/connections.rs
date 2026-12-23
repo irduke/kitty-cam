@@ -1,0 +1,244 @@
+//! Serves connections, without letting slow or silent clients tie up the server.
+
+use std::{sync::Arc, time::Duration};
+
+use axum::Router;
+use hyper_util::{
+    rt::{TokioExecutor, TokioIo, TokioTimer},
+    server::conn::auto::Builder,
+    service::TowerToHyperService,
+};
+use rustls::ServerConfig;
+use rustls_acme::acme::ACME_TLS_ALPN_NAME;
+use tokio::{
+    net::{TcpListener, TcpStream},
+    task::JoinSet,
+    time::{sleep, timeout},
+};
+use tokio_rustls::TlsAcceptor;
+
+use super::HTTP_2;
+
+/// How long a client may take over one step, such as sending its request's headers.
+const PATIENCE: Duration = Duration::from_secs(10);
+/// Every request is short, so a client that stays longer is asked to connect again.
+const LONGEST_CONNECTION: Duration = Duration::from_secs(60);
+const MOST_CONNECTIONS: usize = 100;
+
+/// The usual reason for not getting a connection is having too many open files.
+const PAUSE_AFTER_PROBLEM: Duration = Duration::from_secs(1);
+
+/// Serves `app` to everyone who connects. Never returns.
+pub async fn serve(listener: TcpListener, tls: Arc<ServerConfig>, app: Router) {
+    let tls = TlsAcceptor::from(tls);
+    let mut connections = JoinSet::new();
+    loop {
+        tokio::select! {
+            accepted = listener.accept(), if connections.len() < MOST_CONNECTIONS => match accepted {
+                Ok((client, _)) => {
+                    connections.spawn(serve_one(client, tls.clone(), app.clone()));
+                }
+                Err(problem) => {
+                    eprintln!("cannot accept a connection: {problem}");
+                    sleep(PAUSE_AFTER_PROBLEM).await;
+                }
+            },
+            Some(_) = connections.join_next() => {}
+        }
+    }
+}
+
+/// Serves one client until it leaves or its time is up. Trouble with it is not worth a mention.
+async fn serve_one(client: TcpStream, tls: TlsAcceptor, app: Router) {
+    let Ok(Ok(client)) = timeout(PATIENCE, tls.accept(client)).await else {
+        return;
+    };
+    let mut http = Builder::new(TokioExecutor::new());
+    http.http1()
+        .timer(TokioTimer::new())
+        .header_read_timeout(PATIENCE);
+    let http = match client.get_ref().1.alpn_protocol() {
+        // Connecting was all the authority needed.
+        Some(ACME_TLS_ALPN_NAME) => return,
+        Some(HTTP_2) => http.http2_only(),
+        _ => http.http1_only(),
+    };
+
+    let connection = http.serve_connection(TokioIo::new(client), TowerToHyperService::new(app));
+    tokio::pin!(connection);
+    if timeout(LONGEST_CONNECTION, connection.as_mut())
+        .await
+        .is_err()
+    {
+        connection.as_mut().graceful_shutdown();
+        let _ = timeout(PATIENCE, connection).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::SocketAddr;
+
+    use axum::{
+        http::{Request, Version},
+        routing::get,
+    };
+    use bytes::Bytes;
+    use http_body_util::{BodyExt, Empty};
+    use hyper_rustls::HttpsConnectorBuilder;
+    use hyper_util::client::legacy::Client;
+    use rcgen::{CertifiedKey, generate_simple_self_signed};
+    use rustls::{
+        ClientConfig, RootCertStore, SupportedProtocolVersion,
+        crypto::aws_lc_rs,
+        pki_types::{PrivateKeyDer, ServerName},
+        version::{TLS12, TLS13},
+    };
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        time::{Instant, pause, resume},
+    };
+    use tokio_rustls::{TlsConnector, client::TlsStream};
+
+    use super::*;
+
+    struct Server {
+        address: SocketAddr,
+        roots: RootCertStore,
+    }
+
+    impl Server {
+        async fn start() -> Self {
+            let CertifiedKey { cert, key_pair } =
+                generate_simple_self_signed(["localhost".to_owned()]).unwrap();
+            let key = PrivateKeyDer::try_from(key_pair.serialize_der()).unwrap();
+            let mut roots = RootCertStore::empty();
+            roots.add(cert.der().clone()).unwrap();
+            let mut tls = ServerConfig::builder_with_provider(aws_lc_rs::default_provider().into())
+                .with_safe_default_protocol_versions()
+                .unwrap()
+                .with_no_client_auth()
+                .with_single_cert(vec![cert.der().clone()], key)
+                .unwrap();
+            tls.alpn_protocols = super::super::protocols();
+
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = listener.local_addr().unwrap();
+            let app = Router::new().route("/", get("hello"));
+            tokio::spawn(serve(listener, tls.into(), app));
+            Self { address, roots }
+        }
+
+        fn client(&self, version: &'static SupportedProtocolVersion) -> ClientConfig {
+            ClientConfig::builder_with_provider(aws_lc_rs::default_provider().into())
+                .with_protocol_versions(&[version])
+                .unwrap()
+                .with_root_certificates(self.roots.clone())
+                .with_no_client_auth()
+        }
+
+        /// Connects like a client that offers to speak `protocol`.
+        async fn connect(&self, protocol: &[u8]) -> TlsStream<TcpStream> {
+            let mut tls = self.client(&TLS13);
+            tls.alpn_protocols = vec![protocol.to_vec()];
+            let tcp = TcpStream::connect(self.address).await.unwrap();
+            let name = ServerName::try_from("localhost").unwrap();
+            let connector = TlsConnector::from(Arc::new(tls));
+            connector.connect(name, tcp).await.unwrap()
+        }
+
+        async fn get(&self, tls: ClientConfig) -> (Version, Bytes) {
+            let connector = HttpsConnectorBuilder::new()
+                .with_tls_config(tls)
+                .https_only()
+                .enable_all_versions()
+                .build();
+            let client = Client::builder(TokioExecutor::new()).build(connector);
+            let request = Request::get(format!("https://localhost:{}", self.address.port()))
+                .body(Empty::<Bytes>::new())
+                .unwrap();
+            let response = client.request(request).await.unwrap();
+            let version = response.version();
+            (version, response.collect().await.unwrap().to_bytes())
+        }
+    }
+
+    /// How long the server takes to hang up, without really waiting that long.
+    async fn time_until_hung_up_on(mut client: impl AsyncReadExt + Unpin) -> Duration {
+        pause();
+        let start = Instant::now();
+        let mut answer = vec![];
+        let hang_up = timeout(LONGEST_CONNECTION * 10, client.read_to_end(&mut answer));
+        // Some hang up without a goodbye, which is an error but still an end.
+        let _ = hang_up.await.expect("the server hangs up");
+        let time = start.elapsed();
+        resume();
+        time
+    }
+
+    #[tokio::test]
+    async fn answers_new_and_old_clients() {
+        let server = Server::start().await;
+        for version in [&TLS12, &TLS13] {
+            let hello = (Version::HTTP_2, Bytes::from("hello"));
+            assert_eq!(server.get(server.client(version)).await, hello);
+        }
+
+        let mut client = server.connect(b"http/1.1").await;
+        let request = b"GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n";
+        client.write_all(request).await.unwrap();
+        let mut answer = String::new();
+        client.read_to_string(&mut answer).await.unwrap();
+        assert!(answer.starts_with("HTTP/1.1 200 OK"), "{answer}");
+        assert!(answer.ends_with("hello"), "{answer}");
+    }
+
+    #[tokio::test]
+    async fn hangs_up_on_clients_that_never_say_anything() {
+        let server = Server::start().await;
+        let silent = TcpStream::connect(server.address).await.unwrap();
+        assert!(time_until_hung_up_on(silent).await <= PATIENCE * 2);
+        let silent = server.connect(b"http/1.1").await;
+        assert!(time_until_hung_up_on(silent).await <= PATIENCE * 2);
+        let silent = server.connect(b"h2").await;
+        assert!(time_until_hung_up_on(silent).await <= LONGEST_CONNECTION + PATIENCE * 2);
+    }
+
+    #[tokio::test]
+    async fn hangs_up_on_clients_that_stop_halfway() {
+        let server = Server::start().await;
+        let mut client = server.connect(b"http/1.1").await;
+        client.write_all(b"GET / HTTP/1.1\r\nHos").await.unwrap();
+        assert!(time_until_hung_up_on(client).await <= PATIENCE * 2);
+    }
+
+    #[tokio::test]
+    async fn a_crowd_of_silent_clients_does_not_lock_others_out_for_long() {
+        let server = Server::start().await;
+        let mut crowd = vec![];
+        for _ in 0..MOST_CONNECTIONS {
+            crowd.push(TcpStream::connect(server.address).await.unwrap());
+        }
+        let one_too_many = server.get(server.client(&TLS13));
+        let answer = timeout(Duration::from_millis(500), one_too_many).await;
+        assert!(answer.is_err(), "there is a limit");
+
+        pause();
+        sleep(PATIENCE * 2).await;
+        resume();
+        assert_eq!(server.get(server.client(&TLS13)).await.1, "hello");
+    }
+
+    #[tokio::test]
+    async fn the_certificate_authority_gets_its_proof_and_nothing_more() {
+        let server = Server::start().await;
+        let mut authority = server.connect(b"acme-tls/1").await;
+        authority
+            .write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")
+            .await
+            .unwrap();
+        let mut answer = vec![];
+        let _ = authority.read_to_end(&mut answer).await;
+        assert!(answer.is_empty());
+    }
+}
