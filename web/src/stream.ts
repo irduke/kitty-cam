@@ -17,11 +17,18 @@ export async function openStream(
     await peer.setLocalDescription();
     const sdp = await exchangeOffer(peer.localDescription!.sdp, fetcher, timeoutMs);
     await peer.setRemoteDescription({ type: 'answer', sdp });
-    return await video;
+    return await Promise.race([video, noVideoAfter(timeoutMs)]);
   } catch (error) {
     peer.close();
     throw error;
   }
+}
+
+/** An answer that declines the video never brings any, and nothing else says so. */
+function noVideoAfter(ms: number): Promise<never> {
+  return new Promise((_resolve, reject) => {
+    setTimeout(() => reject(new Error('The answer holds no video')), ms);
+  });
 }
 
 /** Sends the offer to the Pi and returns its answer. */
