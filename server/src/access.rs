@@ -78,6 +78,7 @@ impl From<WebauthnError> for LoginError {
 /// Decides who may watch. Clones refer to the same phones.
 #[derive(Clone)]
 pub struct Access {
+    origin: Url,
     webauthn: Arc<Webauthn>,
     clock: Clock,
     state: Arc<Mutex<State>>,
@@ -106,10 +107,16 @@ impl Access {
             logins: PendingLogins::new(),
         };
         Ok(Self {
+            origin: origin.clone(),
             webauthn: Arc::new(webauthn),
             clock,
             state: Arc::new(Mutex::new(state)),
         })
+    }
+
+    /// The address that phones open.
+    pub fn origin(&self) -> &Url {
+        &self.origin
     }
 
     /// Makes a code that pairs one phone within 10 minutes. Any earlier code stops working.

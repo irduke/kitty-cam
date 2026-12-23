@@ -19,7 +19,11 @@ impl PhoneFile {
         DirBuilder::new()
             .recursive(true)
             .mode(0o700)
-            .create(directory)?;
+            .create(directory)
+            .map_err(|error| {
+                let message = format!("Cannot create {}: {error}", directory.display());
+                io::Error::new(error.kind(), message)
+            })?;
         Ok(Self {
             directory: directory.to_owned(),
         })

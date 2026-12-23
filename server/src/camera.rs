@@ -22,8 +22,9 @@ pub trait Camera: Send + Sync + 'static {
     /// Starts watching. All viewers share one encoding, and slow viewers skip frames.
     fn watch(&self) -> broadcast::Receiver<Frame>;
 
-    /// Changes the quality for every viewer. The next picture in it is a keyframe.
-    fn set_quality(&self, _quality: Quality) {
-        unimplemented!()
-    }
+    /// The quality that was chosen last. Cameras start with the default one.
+    fn quality(&self) -> Quality;
+
+    /// Changes the quality for every viewer. The first picture in it is a keyframe.
+    fn set_quality(&self, quality: Quality);
 }

@@ -41,6 +41,7 @@ impl From<UnusableOffer> for CannotWatch {
 /// Everyone watching, sharing one UDP port. Clones refer to the same viewers.
 #[derive(Clone)]
 pub struct Viewers {
+    camera: Arc<dyn Camera>,
     address: SocketAddr,
     joining: mpsc::Sender<Newcomer>,
 }
@@ -57,8 +58,17 @@ impl Viewers {
         let socket = Socket::bind(addr).await?;
         let address = socket.address();
         let (joining, newcomers) = mpsc::channel(MAX_WAITING_TO_JOIN);
-        tokio::spawn(serve(socket, camera, newcomers));
-        Ok(Self { address, joining })
+        tokio::spawn(serve(socket, Arc::clone(&camera), newcomers));
+        Ok(Self {
+            camera,
+            address,
+            joining,
+        })
+    }
+
+    /// The camera that everyone is watching.
+    pub fn camera(&self) -> &dyn Camera {
+        &*self.camera
     }
 
     /// Adds a viewer from its SDP offer, and returns the SDP answer. Revoking the pass cuts
@@ -143,6 +153,7 @@ mod tests {
     use super::*;
     use crate::{
         camera::Frame,
+        quality::Quality,
         test_pattern::TestPattern,
         viewers::testing::{Phone, change, keyframe},
     };
@@ -155,6 +166,12 @@ mod tests {
             let film = self.0.upgrade().expect("the test is still filming");
             film.subscribe()
         }
+
+        fn quality(&self) -> Quality {
+            Quality::default()
+        }
+
+        fn set_quality(&self, _: Quality) {}
     }
 
     /// A phone watching over a real network connection.
