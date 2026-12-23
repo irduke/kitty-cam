@@ -38,8 +38,9 @@ for _ in $(seq 100); do
   curl -fs http://127.0.0.1:18600/api/status >/dev/null && break
   sleep 0.2
 done
-curl -fsS http://127.0.0.1:18600/ | grep -q kitty-cam || fail "it serves the web app"
-"${kittycam[@]}" pair | grep -q '#pair=' || fail "it can pair a phone"
+curl -fsS http://127.0.0.1:18600/ | grep kitty-cam >/dev/null || fail "it serves the web app"
+# Without -q, grep reads to the end, so that the program never meets a closed pipe.
+"${kittycam[@]}" pair | grep '#pair=' >/dev/null || fail "it can pair a phone"
 kill $service
 wait $service || fail "it stops cleanly"
 
