@@ -140,14 +140,18 @@ fn fake_asset(path: &str) -> Option<Asset> {
 }
 
 /// A phone with a passkey made in software. Every call goes through the public API.
-#[derive(Default)]
 pub struct Phone {
+    /// Without it, the phone still answers, but admits that it checked nobody's face.
+    pub has_face_id: bool,
     passkey: Option<Passkey>,
 }
 
 impl Phone {
     pub fn new() -> Self {
-        Self::default()
+        Self {
+            has_face_id: true,
+            passkey: None,
+        }
     }
 
     /// Goes through pairing, and returns the Pi's last response.
@@ -171,11 +175,10 @@ impl Phone {
         pi.post_json("/api/login/finish", &finish).await
     }
 
-    /// Does what `navigator.credentials.create` does, with Face ID always succeeding.
+    /// Does what `navigator.credentials.create` does, with Face ID succeeding if there is one.
     pub async fn create_passkey(&mut self, options: Value) -> Value {
         let options = serde_json::from_value(options).unwrap();
-        let mut browser =
-            Client::new(secure_enclave(self.passkey.take())).allows_insecure_localhost(true);
+        let mut browser = Client::new(self.secure_enclave()).allows_insecure_localhost(true);
         let credential = browser
             .register(&ORIGIN.parse().unwrap(), options, DefaultClientData)
             .await;
@@ -183,16 +186,24 @@ impl Phone {
         serde_json::to_value(credential.unwrap()).unwrap()
     }
 
-    /// Does what `navigator.credentials.get` does, with Face ID always succeeding.
+    /// Does what `navigator.credentials.get` does, with Face ID succeeding if there is one.
     pub async fn use_passkey(&mut self, options: Value) -> Value {
         let options = serde_json::from_value(options).unwrap();
-        let mut browser =
-            Client::new(secure_enclave(self.passkey.take())).allows_insecure_localhost(true);
+        let mut browser = Client::new(self.secure_enclave()).allows_insecure_localhost(true);
         let credential = browser
             .authenticate(&ORIGIN.parse().unwrap(), options, DefaultClientData)
             .await;
         self.passkey = browser.authenticator().store().clone();
         serde_json::to_value(credential.unwrap()).unwrap()
+    }
+
+    /// Holds the passkey until the browser is done.
+    fn secure_enclave(&mut self) -> SecureEnclave {
+        let face_id = FaceId {
+            works: self.has_face_id,
+        };
+        let passkey = self.passkey.take();
+        Authenticator::new(Aaguid::new_empty(), passkey, face_id, RustCryptoBackend)
     }
 
     /// Pairs with a new code, and returns the session.
@@ -207,12 +218,10 @@ impl Phone {
 
 type SecureEnclave = Authenticator<Option<Passkey>, FaceId, RustCryptoBackend>;
 
-fn secure_enclave(passkey: Option<Passkey>) -> SecureEnclave {
-    Authenticator::new(Aaguid::new_empty(), passkey, FaceId, RustCryptoBackend)
+/// Recognises everyone, if it works.
+struct FaceId {
+    works: bool,
 }
-
-/// Recognises everyone.
-struct FaceId;
 
 #[async_trait::async_trait]
 impl UserValidationMethod for FaceId {
@@ -226,7 +235,7 @@ impl UserValidationMethod for FaceId {
     ) -> Result<UserCheck, Ctap2Error> {
         Ok(UserCheck {
             presence: true,
-            verification: true,
+            verification: self.works,
         })
     }
 
@@ -235,7 +244,7 @@ impl UserValidationMethod for FaceId {
     }
 
     fn is_verification_enabled(&self) -> Option<bool> {
-        Some(true)
+        Some(self.works)
     }
 }
 

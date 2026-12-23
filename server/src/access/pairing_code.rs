@@ -31,7 +31,7 @@ impl PairingCode {
     }
 
     pub fn accepts(&self, typed: &str, now: SystemTime) -> bool {
-        self.is_live(now) && self.secret.matches(typed)
+        self.is_live(now) && SecretHash::of(typed).as_ref() == Some(&self.secret)
     }
 
     pub fn is_live(&self, now: SystemTime) -> bool {

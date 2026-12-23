@@ -135,9 +135,11 @@ async fn serve(
     };
     let viewers = Viewers::bind(addr, camera).await?;
     admin::listen(data_dir, access.clone())?;
+    let app =
+        router(find_asset, viewers, access).into_make_service_with_connect_info::<SocketAddr>();
     println!("kitty-cam listening on http://{addr}");
     tokio::select! {
-        result = axum::serve(listener, router(find_asset, viewers, access)) => result,
+        result = axum::serve(listener, app) => result,
         _ = terminated.recv() => Ok(()),
         result = ctrl_c() => result,
     }

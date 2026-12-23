@@ -35,7 +35,7 @@ pub struct UnusableOffer;
 #[derive(Debug, PartialEq, Eq)]
 pub enum CannotWatch {
     UnusableOffer,
-    PassRevoked,
+    NotAllowed,
     NoRoom,
     CameraStopped,
 }
@@ -87,8 +87,8 @@ impl Viewers {
         &*self.camera
     }
 
-    /// Adds a viewer from its SDP offer, and returns the SDP answer. Revoking the pass cuts
-    /// the video.
+    /// Adds a viewer from its SDP offer, and returns the SDP answer. The video
+    /// ends when the pass does.
     pub async fn watch(&self, offer: &str, pass: Pass) -> Result<String, CannotWatch> {
         let mut addresses = addresses::reachable(self.address);
         let public_ip = *self.public_ip.borrow();
@@ -129,7 +129,7 @@ async fn serve(
             newcomer = newcomers.recv() => match newcomer {
                 Some(Newcomer { viewer, pass, decision }) => {
                     // Whoever asked may have given up. The viewer then never connects.
-                    let _ = decision.send(audience.admit(viewer, pass));
+                    let _ = decision.send(audience.admit(viewer, pass, Instant::now()));
                 }
                 None => return,
             },
@@ -350,7 +350,7 @@ mod tests {
         film_until(&camera, watching.until(|phone| phone.has_been_hung_up_on)).await;
         let offer = Phone::new(viewers.address, Instant::now()).1;
         let refused = viewers.watch(&offer, pass).await;
-        assert_eq!(refused, Err(CannotWatch::PassRevoked));
+        assert_eq!(refused, Err(CannotWatch::NotAllowed));
     }
 
     #[tokio::test]

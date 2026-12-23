@@ -5,6 +5,7 @@ mod pending_logins;
 mod phone;
 mod phone_file;
 mod secret;
+mod source;
 
 use std::{
     io::{self, ErrorKind},
@@ -23,12 +24,13 @@ use webauthn_rs::{
 };
 use webauthn_rs_proto::ResidentKeyRequirement;
 
-pub use self::{RevokeError::NoSuchPhone, phone::SESSION_LIFETIME};
+pub use self::{RevokeError::NoSuchPhone, phone::SESSION_LIFETIME, source::Source};
 use self::{
     pairing_code::PairingCode,
     pending_logins::PendingLogins,
     phone::{Phone, usable_name},
     phone_file::PhoneFile,
+    secret::SecretHash,
 };
 use crate::pass::Pass;
 
@@ -37,11 +39,12 @@ const SERVICE_NAME: &str = "kitty-cam";
 /// Tells the time. Tests use one they control.
 pub type Clock = Arc<dyn Fn() -> SystemTime + Send + Sync>;
 
-/// Why a phone was not revoked. It is still paired.
+/// Why revoking a phone did not succeed.
 #[derive(Debug, PartialEq, Eq)]
 pub enum RevokeError {
     /// No phone has this name.
     NoSuchPhone,
+    /// The phone is locked out, but will be back after a restart unless revoking it again works.
     NotSaved(ErrorKind),
 }
 
@@ -87,6 +90,8 @@ pub struct Access {
 struct State {
     file: PhoneFile,
     phones: Vec<Phone>,
+    /// The names of revoked phones that are still in the file.
+    revoked: Vec<String>,
     code: Option<PairingCode>,
     logins: PendingLogins<DiscoverableAuthentication>,
 }
@@ -103,6 +108,7 @@ impl Access {
         let state = State {
             phones: file.load()?,
             file,
+            revoked: vec![],
             code: None,
             logins: PendingLogins::new(),
         };
@@ -146,17 +152,19 @@ impl Access {
         is_pairing || !state.phones.is_empty()
     }
 
-    /// Forgets a phone, ends its logins and cuts its live video.
+    /// Forgets a phone, ends its logins and cuts its live video, even if that cannot be saved.
     pub fn revoke(&self, name: &str) -> Result<(), RevokeError> {
         let mut state = self.state();
-        let mut phones = state.phones.clone();
-        let index = phones.iter().position(|phone| phone.name == name);
-        let revoked = phones.remove(index.ok_or(NoSuchPhone)?);
-        state
-            .replace_phones(phones)
-            .map_err(|error| RevokeError::NotSaved(error.kind()))?;
-        revoked.pass.revoke();
-        Ok(())
+        if let Some(index) = state.phones.iter().position(|phone| phone.name == name) {
+            let phone = state.phones.remove(index);
+            state.revoked.push(phone.name.clone());
+            phone.lock_out();
+        } else if !state.revoked.iter().any(|revoked| revoked == name) {
+            return Err(NoSuchPhone);
+        }
+        let phones = state.phones.clone();
+        let saved = state.replace_phones(phones);
+        saved.map_err(|error| RevokeError::NotSaved(error.kind()))
     }
 
     /// Returns the options for making a passkey. The code stays usable until pairing finishes.
@@ -208,9 +216,12 @@ impl Access {
     }
 
     /// Returns an id for this attempt, and the options for using a passkey.
-    pub fn start_login(&self) -> Result<(String, RequestChallengeResponse), LoginError> {
+    pub fn start_login(
+        &self,
+        source: Source,
+    ) -> Result<(String, RequestChallengeResponse), LoginError> {
         let (options, challenge) = self.webauthn.start_discoverable_authentication()?;
-        let id = self.state().logins.add(challenge, self.now());
+        let id = self.state().logins.add(challenge, source, self.now());
         Ok((id, options))
     }
 
@@ -241,13 +252,16 @@ impl Access {
         Ok(session)
     }
 
-    /// The pass of the phone that this session token was given to, while the session lasts.
+    /// The pass of the phone that this session token was given to, for as long as the session
+    /// lasts.
     pub fn pass(&self, session: &str) -> Option<Pass> {
+        let token = SecretHash::of(session)?;
         let now = self.now();
         let state = self.state();
-        let mut phones = state.phones.iter();
-        let phone = phones.find(|phone| phone.is_logged_in(session, now))?;
-        Some(phone.pass.clone())
+        state
+            .phones
+            .iter()
+            .find_map(|phone| phone.pass(&token, now))
     }
 
     fn now(&self) -> SystemTime {
@@ -276,6 +290,7 @@ impl State {
     fn replace_phones(&mut self, phones: Vec<Phone>) -> io::Result<()> {
         self.file.save(&phones)?;
         self.phones = phones;
+        self.revoked.clear();
         Ok(())
     }
 }
