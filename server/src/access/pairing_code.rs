@@ -14,7 +14,13 @@ pub struct PairingCode {
     /// The same for every attempt, so that a phone which tries again replaces its passkey
     /// instead of keeping a second one that does not work.
     pub user_id: Uuid,
-    pub attempt: Option<PasskeyRegistration>,
+    pub attempt: Option<Attempt>,
+}
+
+/// A phone that has begun to pair, under a name that is free to use.
+pub struct Attempt {
+    pub name: String,
+    pub registration: PasskeyRegistration,
 }
 
 impl PairingCode {

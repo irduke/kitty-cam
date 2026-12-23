@@ -157,14 +157,18 @@ impl Phone {
     /// Goes through pairing, and returns the Pi's last response.
     pub async fn pair(&mut self, pi: &Pi, code: &str, name: &str) -> Response {
         let start = pi
-            .post_json("/api/pairing/start", &json!({ "code": code }))
+            .post_json("/api/pairing/start", &json!({ "code": code, "name": name }))
             .await;
         if start.code != StatusCode::OK {
             return start;
         }
         let credential = self.create_passkey(start.json()).await;
-        let finish = json!({ "code": code, "name": name, "credential": credential });
+        let finish = json!({ "code": code, "credential": credential });
         pi.post_json("/api/pairing/finish", &finish).await
+    }
+
+    pub fn has_passkey(&self) -> bool {
+        self.passkey.is_some()
     }
 
     /// Goes through login, and returns the Pi's last response.

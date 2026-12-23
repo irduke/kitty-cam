@@ -18,17 +18,20 @@ export async function pairPhone(
   fetcher: Fetcher,
 ): Promise<PairingResult> {
   try {
-    const start = await sendJson(fetcher, 'POST', '/api/pairing/start', { code });
-    if (start.status === 403) return 'code-rejected';
-    if (!start.ok) return 'failed';
-    const { publicKey } = await start.json();
-    const credential = await passkeys.create(publicKey);
-    const finish = await sendJson(fetcher, 'POST', '/api/pairing/finish', { code, name, credential });
-    switch (finish.status) {
-      case 204: return 'paired';
+    const start = await sendJson(fetcher, 'POST', '/api/pairing/start', { code, name });
+    switch (start.status) {
+      case 200: break;
       case 400: return 'name-rejected';
       case 403: return 'code-rejected';
       case 409: return 'name-taken';
+      default: return 'failed';
+    }
+    const { publicKey } = await start.json();
+    const credential = await passkeys.create(publicKey);
+    const finish = await sendJson(fetcher, 'POST', '/api/pairing/finish', { code, credential });
+    switch (finish.status) {
+      case 204: return 'paired';
+      case 403: return 'code-rejected';
       default: return 'failed';
     }
   } catch (error) {

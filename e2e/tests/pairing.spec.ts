@@ -44,10 +44,20 @@ test('two phones cannot have the same name', async ({ pi, phone, browser }) => {
   await second.page.goto(await pi.pairingLink());
   await second.page.getByLabel('Phone name').fill('My iPhone');
   await second.page.getByRole('button', { name: 'Pair this phone' }).click();
-  await expect(second.page.getByRole('alert')).toHaveText('Another phone already has this name.');
+  await expect(second.page.getByRole('alert')).toHaveText(
+    'This name is taken. If this phone is already paired, reload to log in.',
+  );
 
   await second.page.getByLabel('Phone name').fill('Other iPhone');
   await second.page.getByRole('button', { name: 'Pair this phone' }).click();
   await seesMovingPicture(second.page, 5000);
   await seesMovingPicture(phone.page, 5000);
+});
+
+test('a pairing link opened in the same tab asks to pair', async ({ pi, newPhone: { page } }) => {
+  await page.goto('/');
+  await expect(page.getByRole('button', { name: 'Open with Face ID' })).toBeVisible();
+  const link = await pi.pairingLink();
+  await page.evaluate((url) => location.assign(url), link);
+  await expect(page.getByLabel('Phone name')).toBeVisible();
 });

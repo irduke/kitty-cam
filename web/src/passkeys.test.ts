@@ -35,22 +35,25 @@ test('pairs by creating a passkey', async () => {
   expect(await pairPhone('code', 'My iPhone', keys, pi.fetcher)).toBe('paired');
   expect(keys.create).toHaveBeenCalledExactlyOnceWith({ challenge: 'c' });
   expect(pi.received).toEqual([
-    ['/api/pairing/start', { code: 'code' }],
-    ['/api/pairing/finish', { code: 'code', name: 'My iPhone', credential }],
+    ['/api/pairing/start', { code: 'code', name: 'My iPhone' }],
+    ['/api/pairing/finish', { code: 'code', credential }],
   ]);
-});
-
-test('does not ask for Face ID when the code is rejected', async () => {
-  const keys = passkeys();
-  const pi = fakePi({ '/api/pairing/start': status(403) });
-  expect(await pairPhone('code', 'My iPhone', keys, pi.fetcher)).toBe('code-rejected');
-  expect(keys.create).not.toHaveBeenCalled();
 });
 
 test.each([
   [400, 'name-rejected'],
   [403, 'code-rejected'],
   [409, 'name-taken'],
+  [500, 'failed'],
+])('does not ask for Face ID when pairing starts with %i, which is %s', async (code, result) => {
+  const keys = passkeys();
+  const pi = fakePi({ '/api/pairing/start': status(code) });
+  expect(await pairPhone('code', 'My iPhone', keys, pi.fetcher)).toBe(result);
+  expect(keys.create).not.toHaveBeenCalled();
+});
+
+test.each([
+  [403, 'code-rejected'],
   [500, 'failed'],
 ])('pairing that ends with %i is %s', async (code, result) => {
   const pi = fakePi({ ...pairingStart, '/api/pairing/finish': status(code) });

@@ -20,12 +20,12 @@ use crate::access::{Access, LoginError, PairingError, Source};
 #[derive(Deserialize)]
 pub struct StartPairing {
     code: String,
+    name: String,
 }
 
 #[derive(Deserialize)]
 pub struct FinishPairing {
     code: String,
-    name: String,
     credential: RegisterPublicKeyCredential,
 }
 
@@ -43,22 +43,17 @@ pub struct FinishLogin {
 
 pub async fn start_pairing(
     State(access): State<Access>,
-    Json(StartPairing { code }): Json<StartPairing>,
+    Json(StartPairing { code, name }): Json<StartPairing>,
 ) -> Result<Json<CreationChallengeResponse>, StatusCode> {
-    let options = unblocked(move || access.start_pairing(&code)).await?;
+    let options = unblocked(move || access.start_pairing(&code, &name)).await?;
     Ok(Json(options?))
 }
 
 pub async fn finish_pairing(
     State(access): State<Access>,
-    Json(request): Json<FinishPairing>,
+    Json(FinishPairing { code, credential }): Json<FinishPairing>,
 ) -> Result<impl IntoResponse, StatusCode> {
-    let FinishPairing {
-        code,
-        name,
-        credential,
-    } = request;
-    let session = unblocked(move || access.finish_pairing(&code, &name, &credential)).await?;
+    let session = unblocked(move || access.finish_pairing(&code, &credential)).await?;
     Ok(logged_in(&session?))
 }
 

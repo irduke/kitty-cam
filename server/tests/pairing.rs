@@ -9,7 +9,7 @@ use support::{Phone, Pi, mode};
 const MINUTE: Duration = Duration::from_secs(60);
 
 async fn start_pairing(pi: &Pi, code: &str) -> StatusCode {
-    let body = json!({ "code": code });
+    let body = json!({ "code": code, "name": "My iPhone" });
     pi.post_json("/api/pairing/start", &body).await.code
 }
 
@@ -24,10 +24,14 @@ async fn pairing_logs_the_phone_in() {
 #[tokio::test]
 async fn pairing_asks_for_a_passkey_that_needs_face_id() {
     let pi = Pi::start().await;
-    let body = json!({ "code": pi.access.new_pairing_code() });
+    let body = json!({ "code": pi.access.new_pairing_code(), "name": "My iPhone" });
     let options = pi.post_json("/api/pairing/start", &body).await.json();
     let options = &options["publicKey"];
     assert_eq!(options["rp"]["id"], "localhost");
+    assert_eq!(
+        options["user"]["name"], "My iPhone",
+        "tells apart the passkeys that a phone keeps"
+    );
     assert_eq!(
         options["authenticatorSelection"]["userVerification"],
         "required"
@@ -92,7 +96,7 @@ async fn a_code_pairs_only_one_phone() {
 }
 
 #[tokio::test]
-async fn an_unusable_name_does_not_use_up_the_code() {
+async fn an_unusable_name_is_refused_before_a_passkey_is_made_and_leaves_the_code_usable() {
     let pi = Pi::start().await;
     Phone::paired(&pi, "Taken").await;
     let code = pi.access.new_pairing_code();
@@ -106,8 +110,11 @@ async fn an_unusable_name_does_not_use_up_the_code() {
         (&too_long, StatusCode::BAD_REQUEST),
         ("Free 🐈", StatusCode::NO_CONTENT),
     ] {
-        let response = Phone::new().pair(&pi, &code, name).await;
+        let mut phone = Phone::new();
+        let response = phone.pair(&pi, &code, name).await;
         assert_eq!(response.code, expected, "{name:?}");
+        let is_paired = expected == StatusCode::NO_CONTENT;
+        assert_eq!(phone.has_passkey(), is_paired, "{name:?}");
     }
     assert_eq!(pi.access.phones(), ["Taken", "Free 🐈"]);
 }

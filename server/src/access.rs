@@ -26,7 +26,7 @@ use webauthn_rs_proto::ResidentKeyRequirement;
 
 pub use self::{RevokeError::NoSuchPhone, phone::SESSION_LIFETIME, source::Source};
 use self::{
-    pairing_code::PairingCode,
+    pairing_code::{Attempt, PairingCode},
     pending_logins::PendingLogins,
     phone::{Phone, usable_name},
     phone_file::PhoneFile,
@@ -168,21 +168,27 @@ impl Access {
     }
 
     /// Returns the options for making a passkey. The code stays usable until pairing finishes.
-    pub fn start_pairing(&self, code: &str) -> Result<CreationChallengeResponse, PairingError> {
+    pub fn start_pairing(
+        &self,
+        code: &str,
+        name: &str,
+    ) -> Result<CreationChallengeResponse, PairingError> {
         let mut state = self.state();
+        let is_taken = state.phones.iter().any(|phone| phone.name == name.trim());
         let code = state.valid_code(code, self.now())?;
-        let (mut options, attempt) = self.webauthn.start_passkey_registration(
-            code.user_id,
-            SERVICE_NAME,
-            SERVICE_NAME,
-            None,
-        )?;
+        let name = usable_name(name).ok_or(PairingError::UnusableName)?;
+        if is_taken {
+            return Err(PairingError::NameTaken);
+        }
+        let (mut options, registration) =
+            self.webauthn
+                .start_passkey_registration(code.user_id, &name, &name, None)?;
         // Login finds the passkey without asking who it is for, which only these allow.
         if let Some(selection) = &mut options.public_key.authenticator_selection {
             selection.resident_key = Some(ResidentKeyRequirement::Required);
             selection.require_resident_key = true;
         }
-        code.attempt = Some(attempt);
+        code.attempt = Some(Attempt { name, registration });
         Ok(options)
     }
 
@@ -190,22 +196,17 @@ impl Access {
     pub fn finish_pairing(
         &self,
         code: &str,
-        name: &str,
         passkey: &RegisterPublicKeyCredential,
     ) -> Result<String, PairingError> {
         let mut state = self.state();
         let mut phones = state.phones.clone();
         let code = state.valid_code(code, self.now())?;
-        let name = usable_name(name).ok_or(PairingError::UnusableName)?;
-        if phones.iter().any(|phone| phone.name == name) {
-            return Err(PairingError::NameTaken);
-        }
         let attempt = code.attempt.take().ok_or(PairingError::Refused)?;
         let passkey = self
             .webauthn
-            .finish_passkey_registration(passkey, &attempt)?;
+            .finish_passkey_registration(passkey, &attempt.registration)?;
 
-        let mut phone = Phone::new(name, code.user_id, passkey);
+        let mut phone = Phone::new(attempt.name, code.user_id, passkey);
         let session = phone.log_in(self.now());
         phones.push(phone);
         state

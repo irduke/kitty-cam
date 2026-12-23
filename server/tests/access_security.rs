@@ -172,14 +172,14 @@ async fn only_one_of_two_phones_racing_with_the_same_code_gets_in() {
     for _ in 0..20 {
         let pi = Pi::start().await;
         let code = pi.access.new_pairing_code();
-        let start = json!({ "code": code });
+        let start = json!({ "code": code, "name": "Mine" });
         let options = pi.post_json("/api/pairing/start", &start).await.json();
-        let finish = async |name: &str| {
+        let finish = async || {
             let credential = Phone::new().create_passkey(options.clone()).await;
-            let body = json!({ "code": code, "name": name, "credential": credential });
+            let body = json!({ "code": code, "credential": credential });
             pi.post_json("/api/pairing/finish", &body).await.code
         };
-        let (one, two) = tokio::join!(finish("One"), finish("Two"));
+        let (one, two) = tokio::join!(finish(), finish());
         let mut results = [one, two];
         results.sort();
         assert_eq!(results, [StatusCode::NO_CONTENT, StatusCode::FORBIDDEN]);
@@ -191,7 +191,7 @@ async fn only_one_of_two_phones_racing_with_the_same_code_gets_in() {
 async fn trying_a_code_again_replaces_the_passkey_on_the_phone() {
     let pi = Pi::start().await;
     let user = async |code: &str| {
-        let body = json!({ "code": code });
+        let body = json!({ "code": code, "name": "Mine" });
         let options = pi.post_json("/api/pairing/start", &body).await.json();
         options["publicKey"]["user"]["id"].clone()
     };
@@ -295,10 +295,10 @@ async fn pairing_needs_face_id() {
         let mut phone = Phone::new();
         phone.has_face_id = has_face_id;
         let code = pi.access.new_pairing_code();
-        let start = json!({ "code": code });
+        let start = json!({ "code": code, "name": "Mine" });
         let options = pi.post_json("/api/pairing/start", &start).await.json();
         let credential = phone.create_passkey(without_verification(options)).await;
-        let finish = json!({ "code": code, "name": "Mine", "credential": credential });
+        let finish = json!({ "code": code, "credential": credential });
         let response = pi.post_json("/api/pairing/finish", &finish).await;
         assert_eq!(response.code, expected);
     }
