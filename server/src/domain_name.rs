@@ -13,6 +13,8 @@ use tokio::{net::lookup_host, time::sleep};
 use url::Url;
 
 use self::public_address::is_public;
+pub use self::update_link::parse as parse_update_link;
+use crate::problem_log::ProblemLog;
 
 const UPDATE_EVERY: Duration = Duration::from_secs(5 * 60);
 const RETRY_AFTER: Duration = Duration::from_secs(60);
@@ -21,13 +23,26 @@ const LOOK_UP_EVERY: Duration = Duration::from_secs(60);
 /// Calls the domain provider's update link now and every five minutes. The provider sees where
 /// the call comes from. Never returns.
 pub async fn keep_updated(update_link: Url) {
+    // The rest of the link is secret.
+    let host = update_link.host_str().unwrap_or_default();
+    keep_calling(host, || update_link::call(&update_link)).await;
+}
+
+async fn keep_calling<Answer>(host: &str, call: impl Fn() -> Answer)
+where
+    Answer: Future<Output = Result<(), String>>,
+{
+    let mut log = ProblemLog::default();
     loop {
-        let pause = match update_link::call(&update_link).await {
-            Ok(()) => UPDATE_EVERY,
+        let pause = match call().await {
+            Ok(()) => {
+                log.solved();
+                UPDATE_EVERY
+            }
             Err(problem) => {
-                // The rest of the link is secret.
-                let host = update_link.host_str().unwrap_or_default();
-                eprintln!("cannot update the domain name at {host}: {problem}, trying again");
+                log.log(format!(
+                    "cannot update the domain name at {host}: {problem}, trying again"
+                ));
                 RETRY_AFTER
             }
         };
@@ -50,11 +65,15 @@ async fn watch<Answer>(look_up: impl Fn() -> Answer, report: impl Fn(Ipv4Addr))
 where
     Answer: Future<Output = io::Result<Vec<IpAddr>>>,
 {
+    let mut log = ProblemLog::default();
     loop {
         match look_up().await.map(first_public) {
-            Ok(Some(ip)) => report(ip),
-            Ok(None) => eprintln!("the domain name has no public IPv4 address yet"),
-            Err(problem) => eprintln!("cannot look up the domain name: {problem}"),
+            Ok(Some(ip)) => {
+                log.solved();
+                report(ip);
+            }
+            Ok(None) => log.log("the domain name has no public IPv4 address yet".into()),
+            Err(problem) => log.log(format!("cannot look up the domain name: {problem}")),
         }
         sleep(LOOK_UP_EVERY).await;
     }
@@ -69,11 +88,31 @@ fn first_public(addresses: Vec<IpAddr>) -> Option<Ipv4Addr> {
 
 #[cfg(test)]
 mod tests {
-    use std::{cell::RefCell, collections::VecDeque, future::ready};
+    use std::{
+        cell::{Cell, RefCell},
+        collections::VecDeque,
+        future::ready,
+    };
 
     use tokio::time::timeout;
 
     use super::*;
+
+    const MINUTE: Duration = Duration::from_secs(60);
+
+    #[tokio::test(start_paused = true)]
+    async fn the_provider_is_called_every_five_minutes_and_sooner_after_a_failure() {
+        for (answer, minutes_between) in [(Ok(()), 5), (Err("no answer".to_owned()), 1)] {
+            let calls = Cell::new(0_i32);
+            let call = || {
+                calls.set(calls.get() + 1);
+                ready(answer.clone())
+            };
+            let calling = timeout(MINUTE * 60, keep_calling("example.com", call));
+            calling.await.expect_err("it never returns");
+            assert!((calls.get() - 60 / minutes_between).abs() <= 1, "{calls:?}");
+        }
+    }
 
     #[tokio::test(start_paused = true)]
     async fn only_public_addresses_are_reported() {

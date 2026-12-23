@@ -1,0 +1,38 @@
+//! Logs a problem when it starts or changes, and not every time that it comes back.
+
+#[derive(Default)]
+pub struct ProblemLog(Option<String>);
+
+impl ProblemLog {
+    pub fn log(&mut self, problem: String) {
+        if self.is_news(&problem) {
+            eprintln!("{problem}");
+        }
+    }
+
+    /// The next problem is news again, even if it is the same one.
+    pub fn solved(&mut self) {
+        self.0 = None;
+    }
+
+    fn is_news(&mut self, problem: &str) -> bool {
+        let is_news = self.0.as_deref() != Some(problem);
+        self.0 = Some(problem.to_owned());
+        is_news
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_problem_is_news_until_it_stays_the_same() {
+        let mut log = ProblemLog::default();
+        assert!(log.is_news("no answer"));
+        assert!(!log.is_news("no answer"));
+        assert!(log.is_news("refused"));
+        log.solved();
+        assert!(log.is_news("refused"));
+    }
+}

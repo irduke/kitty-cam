@@ -14,12 +14,11 @@ use tokio::{
     time::{sleep, timeout},
 };
 
-use super::cache::Cache;
-use crate::{private_files::PrivateFiles, wanted::until};
+use super::{allowance::Allowance, cache::Cache};
+use crate::{private_files::PrivateFiles, problem_log::ProblemLog, wanted::until};
 
 /// The router opens the port at about the same moment that a certificate is first wanted.
 const TIME_TO_OPEN_PORT: Duration = Duration::from_secs(5);
-/// Let's Encrypt allows five failures an hour, and one more every twelve minutes.
 const FIRST_RETRY_AFTER: Duration = Duration::from_secs(30);
 const LONGEST_RETRY_AFTER: Duration = Duration::from_secs(60 * 60);
 /// Requests to the authority have no time limit of their own.
@@ -41,20 +40,26 @@ pub async fn keep(
     certificate: Arc<Certificate>,
     wanted: impl Fn() -> bool,
 ) {
+    let mut allowance = Allowance::new();
     let mut failures = 0;
+    let mut log = ProblemLog::default();
     loop {
         if !wanted() {
             until(&wanted, true).await;
             sleep(TIME_TO_OPEN_PORT).await;
         }
+        allowance.take().await;
         let problem = tokio::select! {
             problem = get_and_renew(&request, &files, &certificate, &mut failures) => problem,
             () = until(&wanted, false) => continue,
         };
+        log.log(format!("cannot get a certificate: {problem}, trying again"));
         let pause = retry_after(failures);
         failures += 1;
-        eprintln!("cannot get a certificate: {problem}, trying again in {pause:?}");
-        sleep(pause).await;
+        // A new pairing code only works for a few minutes, so it ends the pause.
+        if timeout(pause, until(&wanted, false)).await.is_ok() {
+            failures = 0;
+        }
     }
 }
 
@@ -85,10 +90,12 @@ async fn get_and_renew(
                     }
                 }
                 Ok(EventOk::CertCacheStore | EventOk::AccountCacheStore) => {}
-                Err(problem @ (EventError::Order(_) | EventError::NewCertParse(_))) => {
-                    return problem.to_string();
-                }
-                Err(problem) => eprintln!("cannot keep the certificate: {problem}"),
+                Err(
+                    problem @ (EventError::CachedCertParse(_)
+                    | EventError::CertCacheLoad(_)
+                    | EventError::CertCacheStore(_)),
+                ) => eprintln!("cannot keep the certificate: {problem}"),
+                Err(problem) => return problem.to_string(),
             }
         }
         if !is_in_use {
@@ -121,6 +128,12 @@ pub struct Certificate {
     proof: watch::Sender<Option<Arc<ResolvesServerCertAcme>>>,
 }
 
+impl Certificate {
+    pub fn is_ready(&self) -> bool {
+        self.in_use.borrow().is_some()
+    }
+}
+
 impl ResolvesServerCert for Certificate {
     fn resolve(&self, hello: ClientHello) -> Option<Arc<CertifiedKey>> {
         let answer = match is_tls_alpn_challenge(&hello) {
@@ -134,15 +147,19 @@ impl ResolvesServerCert for Certificate {
 #[cfg(test)]
 mod tests {
     use std::{
+        fs,
         slice::from_ref,
-        sync::atomic::{AtomicUsize, Ordering::SeqCst},
+        sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst},
     };
 
     use rcgen::{CertificateParams, KeyPair, date_time_ymd};
     use rustls::{RootCertStore, crypto::aws_lc_rs};
-    use rustls_acme::CertCache;
+    use rustls_acme::{AccountCache, CertCache};
     use tempfile::TempDir;
-    use tokio::net::TcpListener;
+    use tokio::{
+        net::TcpListener,
+        time::{pause, resume},
+    };
 
     use super::*;
 
@@ -199,14 +216,23 @@ mod tests {
                 .unwrap();
         }
 
-        fn keep(&self, wanted: bool) {
-            let request = self.request.clone();
-            let certificate = Arc::clone(&self.certificate);
-            tokio::spawn(keep(request, self.files(), certificate, move || wanted));
+        async fn save_account(&self, account: &[u8]) {
+            Cache(self.files())
+                .store_account(&[], &self.request.authority, account)
+                .await
+                .unwrap();
         }
 
-        fn has_certificate(&self) -> bool {
-            self.certificate.in_use.borrow().is_some()
+        fn keep(&self, wanted: bool) {
+            self.keep_while(&Arc::new(AtomicBool::new(wanted)));
+        }
+
+        fn keep_while(&self, wanted: &Arc<AtomicBool>) {
+            let wanted = Arc::clone(wanted);
+            let request = self.request.clone();
+            let certificate = Arc::clone(&self.certificate);
+            let wanted = move || wanted.load(SeqCst);
+            tokio::spawn(keep(request, self.files(), certificate, wanted));
         }
     }
 
@@ -233,7 +259,7 @@ mod tests {
         test.keep(true);
         sleep(Duration::from_secs(3)).await;
         assert_eq!(test.calls.load(SeqCst), 1);
-        assert!(!test.has_certificate());
+        assert!(!test.certificate.is_ready());
     }
 
     #[tokio::test]
@@ -242,7 +268,7 @@ mod tests {
         test.save(&certificate_until(4000)).await;
         test.keep(true);
         sleep(Duration::from_millis(500)).await;
-        assert!(test.has_certificate());
+        assert!(test.certificate.is_ready());
         assert_eq!(test.calls.load(SeqCst), 0);
     }
 
@@ -252,7 +278,7 @@ mod tests {
         test.save(&certificate_until(2021)).await;
         test.keep(true);
         sleep(Duration::from_millis(500)).await;
-        assert!(test.has_certificate());
+        assert!(test.certificate.is_ready());
         assert_eq!(test.calls.load(SeqCst), 1);
     }
 
@@ -265,16 +291,47 @@ mod tests {
         assert_eq!(test.calls.load(SeqCst), 1);
     }
 
-    #[test]
-    fn failures_stay_within_the_limit_of_lets_encrypt() {
-        let one_more_every = 12.0 * 60.0;
-        let mut allowed = 5.0;
-        for failures in 0..100 {
-            allowed -= 1.0;
-            assert!(allowed >= 0.0, "failure {failures}");
-            let pause = retry_after(failures);
-            assert!(pause <= HOUR);
-            allowed = f64::min(5.0, allowed + pause.as_secs_f64() / one_more_every);
+    #[tokio::test]
+    async fn a_new_pairing_ends_the_wait_after_a_failure() {
+        let test = Test::new().await;
+        let wanted = Arc::new(AtomicBool::new(true));
+        test.keep_while(&wanted);
+        sleep(Duration::from_millis(500)).await;
+        assert_eq!(test.calls.load(SeqCst), 1);
+
+        pause();
+        for next in [false, true] {
+            wanted.store(next, SeqCst);
+            sleep(Duration::from_secs(2)).await;
+        }
+        sleep(TIME_TO_OPEN_PORT).await;
+        resume();
+        sleep(Duration::from_millis(500)).await;
+        assert_eq!(test.calls.load(SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn orders_nothing_that_it_could_not_save() {
+        let test = Test::new().await;
+        test.save_account(&KeyPair::generate().unwrap().serialize_der())
+            .await;
+        let account = test.home.path().read_dir().unwrap().next();
+        let account = account.unwrap().unwrap().path();
+        // A directory is in the way of the next version.
+        fs::create_dir_all(format!("{}.new/full", account.display())).unwrap();
+        test.keep(true);
+        sleep(Duration::from_millis(500)).await;
+        assert_eq!(test.calls.load(SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn replaces_a_damaged_account() {
+        let test = Test::new().await;
+        for damaged in ["", "damaged"] {
+            test.save_account(damaged.as_bytes()).await;
+            let authority = &test.request.authority;
+            let account = Cache(test.files()).load_account(&[], authority).await;
+            assert_eq!(account.unwrap(), None);
         }
     }
 }
