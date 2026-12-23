@@ -1,12 +1,12 @@
+import type { Fetcher } from './fetcher';
 import { sendJson } from './send-json';
-import type { Fetcher } from './status';
 
 export type Quality = 'high' | 'low';
 
 const PATH = '/api/quality';
 
-export async function fetchQuality(fetcher: Fetcher, timeoutMs = 5000): Promise<Quality> {
-  const response = await fetcher(PATH, { signal: AbortSignal.timeout(timeoutMs) });
+export async function fetchQuality(fetcher: Fetcher): Promise<Quality> {
+  const response = await fetcher(PATH);
   if (!response.ok) throw new Error(`The Pi did not say its quality: ${response.status}`);
   return (await response.json()).quality;
 }

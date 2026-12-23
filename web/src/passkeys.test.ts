@@ -12,11 +12,10 @@ const passkeys = (): Passkeys => ({
 /** A Pi that gives each path its own response, and records what it was sent. */
 function fakePi(responses: Record<string, () => Response>) {
   const received: [string, unknown][] = [];
-  const fetcher = async (path: string, init: RequestInit) => {
-    expect(init.method).toBe('POST');
-    expect(init.headers).toEqual({ 'Content-Type': 'application/json' });
-    expect(init.signal).toBeInstanceOf(AbortSignal);
-    received.push([path, JSON.parse(init.body as string)]);
+  const fetcher = async (path: string, init?: RequestInit) => {
+    expect(init?.method).toBe('POST');
+    expect(init?.headers).toEqual({ 'Content-Type': 'application/json' });
+    received.push([path, JSON.parse(init?.body as string)]);
     return responses[path]!();
   };
   return { fetcher, received };

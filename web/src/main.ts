@@ -5,6 +5,7 @@ import { completeForm } from './complete-form';
 import { connect } from './connect';
 import { createControls } from './controls';
 import { createDataSaver } from './data-saver';
+import { createFetcher } from './fetcher';
 import { keepWatching } from './keep-watching';
 import { outcomes } from './outcomes';
 import { takePairingCode } from './pairing-link';
@@ -15,12 +16,12 @@ import { changeQuality, fetchQuality } from './quality';
 import { saveFile } from './save-file';
 import { createScreen } from './screen';
 import { takeSnapshot } from './snapshot';
-import { type Fetcher, fetchPiState } from './status';
+import { fetchPiState } from './status';
 import { videoOpener } from './video-opener';
 import { onWake, pauseUntilWoken } from './wake';
 
 const find = <T extends HTMLElement>(selector: string) => document.querySelector<T>(selector)!;
-const fetcher: Fetcher = (url, init) => fetch(url, init);
+const fetcher = createFetcher(fetch);
 
 const notice = find('[role=alert]');
 const video = find<HTMLVideoElement>('video');

@@ -1,6 +1,4 @@
-import type { Fetcher } from './status';
-
-const TIMEOUT_MS = 5000;
+import type { Fetcher } from './fetcher';
 
 export function sendJson(
   fetcher: Fetcher,
@@ -12,6 +10,5 @@ export function sendJson(
     method,
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
-    signal: AbortSignal.timeout(TIMEOUT_MS),
   });
 }

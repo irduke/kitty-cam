@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, test, vi } from 'vitest';
+import type { Fetcher } from './fetcher';
 import { LoginNeeded, openStream } from './stream';
 
 const offer = readFileSync('../api/examples/offer.sdp', 'utf8');
@@ -18,11 +19,8 @@ class FakePeer extends EventTarget {
   localDescription: RTCSessionDescriptionInit | null = null;
 }
 
-const open = (
-  peer: FakePeer,
-  fetcher: (url: string, init: RequestInit) => Promise<Response>,
-  timeoutMs?: number,
-) => openStream(peer as unknown as RTCPeerConnection, fetcher, timeoutMs);
+const open = (peer: FakePeer, fetcher: Fetcher) =>
+  openStream(peer as unknown as RTCPeerConnection, fetcher);
 
 const answers = async () => new Response('the answer', { status: 201 });
 
@@ -70,19 +68,9 @@ test('says when the phone must log in first', async () => {
   expect(peer.close).toHaveBeenCalledOnce();
 });
 
-test('rejects and closes the connection when the Pi never answers', async () => {
-  const peer = new FakePeer();
-  const hangs = (_url: string, init: RequestInit) =>
-    new Promise<Response>((_resolve, reject) => {
-      init.signal!.addEventListener('abort', () => reject(init.signal!.reason));
-    });
-  await expect(open(peer, hangs, 10)).rejects.toThrow(/timeout/);
-  expect(peer.close).toHaveBeenCalledOnce();
-});
-
-test('rejects at once and closes the connection when the answer holds no video', async () => {
+test('rejects and closes the connection when the answer holds no video', async () => {
   const peer = new FakePeer();
   peer.setRemoteDescription.mockResolvedValue();
-  await expect(open(peer, answers, 60_000)).rejects.toThrow(/no video/);
+  await expect(open(peer, answers)).rejects.toThrow(/no video/);
   expect(peer.close).toHaveBeenCalledOnce();
 });

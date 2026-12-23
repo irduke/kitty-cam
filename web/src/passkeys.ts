@@ -1,5 +1,5 @@
+import type { Fetcher } from './fetcher';
 import { sendJson } from './send-json';
-import type { Fetcher } from './status';
 
 /** The parts of the browser's passkey support that are used, with everything in JSON form. */
 export interface Passkeys {
