@@ -7,12 +7,12 @@ between phone and Pi, and no cloud software handles it.
 - **One repo.** The web app and service share an API and ship together.
 - **Web app first.** There is no Mac to build a native app. One can reuse the same service later.
 - **One Rust program** on the Pi, with the compiled web app inside it.
-- **WebRTC video.** The Rust library (`str0m` or `webrtc-rs`) is chosen in slice 1.
+- **WebRTC video** through `str0m`, which does no networking itself, so it is easy to test.
 - **Camera agnostic.** Any camera works through one small `Camera` trait.
 - **Passkey login.** Needs a domain name and a trusted certificate, the one accepted outside dependency.
 - **Direct connection.** The home router has its own public IPv4 address, so no relay is needed.
 
-## How the later slices work
+## How the slices work
 - **Reconnect (2).** The web app reopens the stream when it fails, when the network returns, and
   when the app comes back to the foreground, waiting longer between attempts up to a limit.
 - **Admin commands (3, 5).** `kittycam pair`, `kittycam phones` and `kittycam revoke` talk to the
@@ -36,22 +36,29 @@ between phone and Pi, and no cloud software handles it.
   - *Name.* The Pi calls the domain provider's update link every few minutes, so the name follows
     the home address.
   - *Video.* The Pi looks up its own name to learn the public address it must offer to phones.
+- **Polish (8).** Snapshots are made on the phone. Data saver changes what the camera films, so it
+  applies to everyone watching.
+- **Remote work (9).** Merges to `main` install themselves on the Pi through GitHub's runner, and undo
+  themselves if they do not keep running. Raspberry Pi Connect gives a shell from anywhere. See
+  [Working on it from afar](remote-work.md). Neither carries video or logins, and both are optional.
 
 ## Slices
 | # | Slice | First failing test | State |
 |---|---|---|---|
 | 0 | Skeleton and automated checks | The page loads and shows "Pi online" | Done |
-| 1 | Live video | A moving picture appears within 2 seconds | Next |
-| 2 | Reconnect | Video returns after the connection drops | |
-| 3 | Pairing | An expired or reused code is rejected | |
-| 4 | Passkey login | No video without a valid login | |
-| 5 | Lost phone | Revoking a phone cuts its live stream | |
-| 6 | Real camera | The Pi's camera passes the same tests as the fake | |
-| 7 | Remote access | Ports stay closed until the owner starts pairing | |
-| 8 | Polish | Snapshot, quality and Home Screen install | |
+| 1 | Live video | A moving picture appears within 2 seconds | Done |
+| 2 | Reconnect | Video returns after the connection drops | Done |
+| 3 | Pairing | An expired or reused code is rejected | Done |
+| 4 | Passkey login | No video without a valid login | Done |
+| 5 | Lost phone | Revoking a phone cuts its live stream | Done |
+| 6 | Real camera | The Pi's camera passes the same tests as the fake | Done |
+| 7 | Remote access | Ports stay closed until the owner starts pairing | Done |
+| 8 | Polish | Snapshot, quality and Home Screen install | Done |
+| 9 | Remote work | An update that does not keep running is undone | Done |
 
 ## Checked by hand
-Real iPhone Safari, the physical camera, the router, and cellular viewing.
+Real iPhone Safari, the physical camera, the router, and cellular viewing. The list is in
+[Setting up](setup.md#check-by-hand).
 
 ## Open
 Pi model, camera, and domain name.
