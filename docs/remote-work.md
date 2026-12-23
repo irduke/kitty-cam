@@ -1,33 +1,15 @@
 # Working on it from afar
 
-Set these up once, while you are still next to the Pi. After that you can change, deploy and repair
-kitty-cam from your iPhone, because each covers for the other when something breaks.
-
 | To | Use |
 |---|---|
-| Change the code | Claude Code or GitHub. Merging to `main` puts it on the Pi within minutes |
+| Update the Pi | Merge to `main`, and it is on the Pi within minutes |
 | Try a branch on the Pi | GitHub, Actions, `test`, Run workflow, and pick the branch |
-| See logs and health | GitHub, Actions, `pi`, Run workflow. Claude can do this too |
-| Get a shell | [connect.raspberrypi.com](https://connect.raspberrypi.com) in Safari |
+| See logs and health | GitHub, Actions, `pi`, Run workflow |
 
-The shell and the deploys need no open port, and never carry video or logins. Both do depend on a
-company's servers, unlike kitty-cam itself, so leave out what you do not want.
+This needs no open port, and never carries video or logins. It depends on GitHub's servers, unlike
+kitty-cam itself, so leave it out if you do not want that.
 
-## 1. A shell from anywhere
-[Raspberry Pi Connect](https://www.raspberrypi.com/software/connect/) is free for personal use and
-encrypted from end to end. It works even while kitty-cam or the router's settings are broken.
-
-```
-sudo apt install rpi-connect-lite
-rpi-connect on
-loginctl enable-linger
-rpi-connect signin
-```
-
-`enable-linger` keeps it running after a restart. Turn on two-factor authentication for your
-Raspberry Pi ID, because whoever has that account has your Pi.
-
-## 2. Deploys from GitHub
+## Set it up
 GitHub's own runner waits on the Pi for work. It only makes outgoing connections, and keeps itself
 up to date. Install kitty-cam first, as in [Setting up](setup.md), then make a user for the runner:
 
@@ -58,15 +40,13 @@ Last, in Settings, Secrets and variables, Actions, Variables, add `DEPLOY_TO_PI`
 An update that does not start, or keeps crashing, is undone by itself. The workflow then fails, so
 GitHub emails you, and shows the log.
 
-**What this trusts:** anyone who can push to the repository can run programs on the Pi as root, on your home
-network. Keep the repository private, and use two-factor authentication on GitHub.
+**What this trusts:** anyone who can push to the repository can run programs on the Pi as root, on
+your home network. Keep the repository private, and use two-factor authentication on GitHub.
 
-## 3. When the Pi itself hangs
-- A smart plug that works from your phone can cut the power and give it back.
-- `sudo apt install unattended-upgrades` keeps the system's security updates coming.
+This updates only kitty-cam. `sudo apt install unattended-upgrades` keeps the system's security
+updates coming.
 
 ## Try it before you leave
-- [ ] With Wi-Fi off on the phone, open a shell with Connect
-- [ ] Restart the Pi from that shell, and open it again
 - [ ] Run the `pi` workflow and read the log
 - [ ] Run the `test` workflow on `main`, and see it deploy
+- [ ] Restart the Pi, and run the `pi` workflow again
