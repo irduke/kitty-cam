@@ -32,6 +32,11 @@ impl Access {
         unimplemented!()
     }
 
+    /// Whether anyone could be on their way in: a phone is paired, or a pairing code is live.
+    pub fn expects_visitors(&self) -> bool {
+        unimplemented!()
+    }
+
     /// Forgets a phone, ends its logins and cuts its live video.
     pub fn revoke(&self, _name: &str) -> Result<(), NoSuchPhone> {
         unimplemented!()

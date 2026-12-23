@@ -67,3 +67,24 @@ fn candidate_addresses(sdp: &str) -> Vec<(String, String)> {
         })
         .collect()
 }
+
+#[tokio::test]
+async fn the_answer_includes_the_public_address_once_known() {
+    let camera = Arc::new(TestPattern::start());
+    let viewers = Viewers::bind("127.0.0.1:0".parse().unwrap(), camera)
+        .await
+        .unwrap();
+    let home = candidate_addresses(&viewers.add(OFFER).await.unwrap());
+
+    viewers.set_public_ip(Some("203.0.113.7".parse().unwrap()));
+    let everywhere = candidate_addresses(&viewers.add(OFFER).await.unwrap());
+    let public = ("203.0.113.7".to_owned(), home[0].1.clone());
+    assert_eq!(everywhere.len(), 2);
+    assert!(everywhere.contains(&home[0]) && everywhere.contains(&public));
+
+    viewers.set_public_ip(None);
+    assert_eq!(
+        candidate_addresses(&viewers.add(OFFER).await.unwrap()),
+        home
+    );
+}

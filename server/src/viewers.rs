@@ -5,7 +5,13 @@ mod addresses;
 mod testing;
 mod viewer;
 
-use std::{future::pending, io, net::SocketAddr, sync::Arc, time::Instant};
+use std::{
+    future::pending,
+    io,
+    net::{IpAddr, SocketAddr},
+    sync::Arc,
+    time::Instant,
+};
 
 use str0m::net::Transmit;
 use tokio::{
@@ -40,6 +46,12 @@ impl Viewers {
         let (joining, joined) = mpsc::channel(MAX_WAITING_TO_JOIN);
         tokio::spawn(serve(socket, camera, joined));
         Ok(Self { address, joining })
+    }
+
+    /// Sets the address that phones away from home can reach, which the router passes on to this
+    /// port. Later answers offer it alongside the local ones.
+    pub fn set_public_ip(&self, _ip: Option<IpAddr>) {
+        unimplemented!()
     }
 
     /// Adds a viewer from its SDP offer, and returns the SDP answer.
