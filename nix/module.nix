@@ -76,7 +76,7 @@ in
     enable = lib.mkEnableOption "kitty-cam, to watch a camera live from an iPhone, on port 443";
 
     origin = lib.mkOption {
-      type = lib.types.strMatching "https?://.+";
+      type = lib.types.strMatching "https?://[A-Za-z0-9.:-]+";
       example = "https://name.duckdns.org";
       description = "Address that phones open the app at. Passkeys only work there.";
     };
