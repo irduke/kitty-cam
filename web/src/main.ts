@@ -1,67 +1,64 @@
 import './style.css';
 import { browserPasskeys } from './browser-passkeys';
 import { completeForm } from './complete-form';
-import { keepWatching, type Stream } from './keep-watching';
-import { messages } from './messages';
+import { connect } from './connect';
+import { keepWatching } from './keep-watching';
+import { outcomes } from './outcomes';
 import { takePairingCode } from './pairing-link';
 import { logIn, type LoginResult, pairPhone, type PairingResult } from './passkeys';
-import { untilStalled } from './stall';
+import { createPill } from './pill';
+import { createPlayer } from './player';
+import { createScreen } from './screen';
 import { type Fetcher, fetchPiState } from './status';
-import { openStream } from './stream';
-import { pauseUntilWoken } from './wake';
+import { onWake, pauseUntilWoken } from './wake';
 import { withLogin } from './with-login';
 
-const video = document.querySelector('video')!;
-const pill = document.querySelector<HTMLElement>('[role=status]')!;
-const notice = document.querySelector<HTMLElement>('[role=alert]')!;
-const pairingForm = document.querySelector<HTMLFormElement>('#pairing')!;
-const phoneName = document.querySelector<HTMLInputElement>('#phone-name')!;
-const loginForm = document.querySelector<HTMLFormElement>('#login')!;
+const find = <T extends HTMLElement>(selector: string) => document.querySelector<T>(selector)!;
 const fetcher: Fetcher = (url, init) => fetch(url, init);
 
-async function connect(): Promise<Stream> {
-  const peer = new RTCPeerConnection();
-  const stream = await openStream(peer, fetcher);
-  return { video: stream, ended: untilStalled(peer), close: () => peer.close() };
-}
+const notice = find('[role=alert]');
+const player = createPlayer(find<HTMLVideoElement>('video'), find('#play'));
+const refreshPill = createPill(find('[role=status]'), () => fetchPiState(fetcher));
+const screen = createScreen(player, notice, refreshPill);
 
-/** Shows only `form`, not even the last picture, until `attempt` succeeds. */
-function ask(form: HTMLFormElement, attempt: () => Promise<PairingResult | LoginResult>) {
-  video.srcObject = null;
+function ask(
+  form: HTMLFormElement,
+  attempt: () => Promise<PairingResult | LoginResult>,
+  earlierProblem?: string,
+) {
   const submit = async () => {
     const result = await attempt();
-    showPiState();
-    return messages[result];
+    refreshPill();
+    return outcomes[result];
   };
-  return completeForm(form, submit, notice);
+  return completeForm(form, submit, notice, earlierProblem);
 }
 
-const askToPair = (code: string) =>
-  ask(pairingForm, () => pairPhone(code, phoneName.value.trim(), browserPasskeys, fetcher));
-const askToLogIn = () => ask(loginForm, () => logIn(browserPasskeys, fetcher));
-
-async function showPiState() {
-  const state = await fetchPiState(fetcher);
-  pill.dataset.state = state;
-  pill.textContent = `Pi ${state}`;
+function askToPair(code: string) {
+  const name = find<HTMLInputElement>('#phone-name');
+  return ask(find('#pairing'), () => pairPhone(code, name.value.trim(), browserPasskeys, fetcher));
 }
 
-const screen = {
-  live(stream: MediaStream) {
-    video.srcObject = stream;
-    notice.textContent = '';
-    showPiState();
-  },
-  lost() {
-    notice.textContent = video.srcObject ? 'Reconnecting…' : 'Video unavailable';
-    showPiState();
-  },
-};
+async function askToLogIn(earlierProblem: string) {
+  await ask(find('#login'), () => logIn(browserPasskeys, fetcher), earlierProblem);
+}
 
 // A pairing link opened in this same tab changes only the hash, which does not load the page again.
 window.addEventListener('hashchange', () => location.reload());
+onWake(refreshPill);
+onWake(player.play);
+refreshPill();
 
-showPiState();
 const pairingCode = takePairingCode(location, history);
-if (pairingCode) await askToPair(pairingCode);
-keepWatching(() => withLogin(connect, askToLogIn), screen, pauseUntilWoken);
+let pairingProblem = pairingCode ? await askToPair(pairingCode) : '';
+
+function openVideo() {
+  const earlierProblem = pairingProblem;
+  pairingProblem = ''; // Only the first login screen explains it.
+  return withLogin(
+    () => connect(new RTCPeerConnection(), fetcher),
+    () => askToLogIn(earlierProblem),
+  );
+}
+
+keepWatching(openVideo, screen, pauseUntilWoken);

@@ -6,18 +6,19 @@
     <title>kitty-cam</title>
   </head>
   <body>
-    <video aria-label="Live camera" autoplay muted playsinline></video>
+    <video aria-label="Live camera" muted playsinline></video>
     <main>
       <form id="pairing" hidden>
-        <h1>kitty-cam</h1>
+        <h1 tabindex="-1">kitty-cam</h1>
         <label for="phone-name">Phone name</label>
         <input id="phone-name" value="My iPhone" maxlength="40" required autocomplete="off" spellcheck="false" enterkeyhint="go" />
         <button>Pair this phone</button>
       </form>
       <form id="login" hidden>
-        <h1>kitty-cam</h1>
+        <h1 tabindex="-1">kitty-cam</h1>
         <button>Open with Face ID</button>
       </form>
+      <button id="play" hidden>Tap to play</button>
       <div role="alert"></div>
     </main>
     <div role="status">Connecting…</div>

@@ -1,35 +1,41 @@
-/**
- * Shows `form` until a submission succeeds. `submit` resolves with what went wrong, or with
- * nothing on success.
- */
-export async function completeForm(
-  form: HTMLFormElement,
-  submit: () => Promise<string>,
-  notice: HTMLElement,
-): Promise<void> {
-  const button = form.querySelector('button')!;
-  notice.textContent = '';
-  form.hidden = false;
-  do {
-    await submitted(form);
-    // A disabled button also stops the return key from submitting.
-    button.disabled = true;
-    notice.textContent = '';
-    notice.textContent = await submit();
-    button.disabled = false;
-  } while (notice.textContent);
-  form.hidden = true;
+export interface Outcome {
+  /** What to tell the person. Success needs no words. */
+  message: string;
+  /** Whether the form has served its purpose, or can be tried again. */
+  done: boolean;
 }
 
-function submitted(form: HTMLFormElement): Promise<void> {
+/** Shows `form` until a submission is done, and resolves with the last message. */
+export function completeForm(
+  form: HTMLFormElement,
+  submit: () => Promise<Outcome>,
+  notice: HTMLElement,
+  earlierProblem = '',
+): Promise<string> {
+  const button = form.querySelector('button')!;
+  notice.textContent = earlierProblem;
+  form.hidden = false;
+  form.querySelector('h1')!.focus();
+
   return new Promise((resolve) => {
+    const listening = new AbortController();
     form.addEventListener(
       'submit',
-      (event) => {
+      async (event) => {
         event.preventDefault();
-        resolve();
+        if (button.ariaDisabled === 'true') return;
+        // The `disabled` property would also take the focus away.
+        button.ariaDisabled = 'true';
+        notice.textContent = '';
+        const { message, done } = await submit();
+        button.ariaDisabled = 'false';
+        notice.textContent = message;
+        if (!done) return;
+        listening.abort();
+        form.hidden = true;
+        resolve(message);
       },
-      { once: true },
+      listening,
     );
   });
 }

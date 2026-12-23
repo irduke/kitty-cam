@@ -6,14 +6,9 @@ export interface Passkeys {
   get(options: PublicKeyCredentialRequestOptionsJSON): Promise<unknown>;
 }
 
-export type PairingResult =
-  | 'paired'
-  | 'face-id-unfinished'
-  | 'code-rejected'
-  | 'name-rejected'
-  | 'name-taken'
-  | 'failed';
-export type LoginResult = 'logged-in' | 'face-id-unfinished' | 'not-paired' | 'failed';
+type Failure = 'face-id-unfinished' | 'unsupported' | 'failed';
+export type PairingResult = 'paired' | 'code-rejected' | 'name-rejected' | 'name-taken' | Failure;
+export type LoginResult = 'logged-in' | 'not-paired' | Failure;
 
 const TIMEOUT_MS = 5000;
 
@@ -68,9 +63,12 @@ function post(fetcher: Fetcher, path: string, body: unknown): Promise<Response> 
   });
 }
 
-/** Browsers report a cancelled, failed or timed out Face ID as `NotAllowedError`. */
-function reasonFor(error: unknown): 'face-id-unfinished' | 'failed' {
-  if (error instanceof DOMException && error.name === 'NotAllowedError') return 'face-id-unfinished';
+function reasonFor(error: unknown): Failure {
+  if (error instanceof DOMException) {
+    // Browsers do not say whether Face ID was cancelled, failed or timed out.
+    if (error.name === 'NotAllowedError') return 'face-id-unfinished';
+    if (error.name === 'NotSupportedError') return 'unsupported';
+  }
   console.error(error);
   return 'failed';
 }
