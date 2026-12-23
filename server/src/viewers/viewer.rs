@@ -1,0 +1,394 @@
+//! One phone watching the camera. It does no networking itself: packets go in and come out.
+
+use std::{
+    mem,
+    net::SocketAddr,
+    time::{Duration, Instant},
+};
+
+use str0m::{
+    Candidate, Event, IceConnectionState, Input, Output, Rtc,
+    change::SdpOffer,
+    media::{Direction, MediaKind, Mid, Pt},
+    net::{Protocol, Receive, Transmit},
+};
+
+use super::UnusableOffer;
+use crate::camera::Frame;
+
+/// How long a phone has to connect after making its offer.
+const TIME_TO_CONNECT: Duration = Duration::from_secs(30);
+
+pub struct Viewer {
+    rtc: Rtc,
+    video: Mid,
+    format: Pt,
+    /// The address the phone's packets are taken to have arrived at.
+    local_address: Option<SocketAddr>,
+    stage: Stage,
+    rtc_wake_at: Instant,
+    outbox: Vec<Transmit>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Stage {
+    Connecting { give_up_at: Instant },
+    WaitingForKeyframe,
+    Watching,
+}
+
+impl Viewer {
+    /// Returns the viewer and the SDP answer to its offer. Phones are told to send to `addresses`.
+    pub fn from_offer(
+        offer: &str,
+        addresses: &[SocketAddr],
+        now: Instant,
+    ) -> Result<(Self, String), UnusableOffer> {
+        let mut rtc = new_rtc(now);
+        for address in addresses {
+            if let Ok(candidate) = Candidate::host(*address, Protocol::Udp) {
+                rtc.add_local_candidate(candidate);
+            }
+        }
+        let answer = SdpOffer::from_sdp_string(offer)
+            .ok()
+            .and_then(|offer| rtc.sdp_api().accept_offer(offer).ok())
+            .ok_or(UnusableOffer)?;
+        let (video, format) = negotiated_video(&mut rtc, offer).ok_or(UnusableOffer)?;
+
+        let mut viewer = Self {
+            rtc,
+            video,
+            format,
+            // The socket does not say which address a packet was sent to, and any one of
+            // them will do because replies leave through the same socket.
+            local_address: addresses.first().copied(),
+            stage: Stage::Connecting {
+                give_up_at: now + TIME_TO_CONNECT,
+            },
+            rtc_wake_at: now,
+            outbox: vec![],
+        };
+        viewer.drain();
+        Ok((viewer, answer.to_sdp_string()))
+    }
+
+    /// Whether the viewer has connected, or still might, and has not left.
+    pub fn is_present(&self) -> bool {
+        self.rtc.is_alive()
+    }
+
+    /// When to call `advance`, if nothing else happens first.
+    pub fn wake_at(&self) -> Instant {
+        match self.stage {
+            Stage::Connecting { give_up_at } => self.rtc_wake_at.min(give_up_at),
+            Stage::WaitingForKeyframe | Stage::Watching => self.rtc_wake_at,
+        }
+    }
+
+    pub fn advance(&mut self, now: Instant) {
+        if matches!(self.stage, Stage::Connecting { give_up_at } if give_up_at <= now) {
+            self.rtc.disconnect();
+        }
+        self.handle(Input::Timeout(now));
+    }
+
+    /// Takes a packet if this viewer's phone sent it, and says whether it did.
+    pub fn receive(&mut self, from: SocketAddr, packet: &[u8], now: Instant) -> bool {
+        let (Some(destination), Ok(contents)) = (self.local_address, packet.try_into()) else {
+            return false;
+        };
+        let input = Input::Receive(
+            now,
+            Receive {
+                proto: Protocol::Udp,
+                source: from,
+                destination,
+                contents,
+            },
+        );
+        let is_ours = self.rtc.accepts(&input);
+        if is_ours {
+            self.handle(input);
+        }
+        is_ours
+    }
+
+    pub fn show(&mut self, frame: &Frame, now: Instant) {
+        if self.stage == Stage::WaitingForKeyframe && frame.is_keyframe {
+            self.stage = Stage::Watching;
+        }
+        if self.stage != Stage::Watching {
+            return;
+        }
+        let Some(writer) = self.rtc.writer(self.video) else {
+            return;
+        };
+        let picture = &*frame.data;
+        if writer
+            .write(self.format, now, frame.timestamp.into(), picture)
+            .is_err()
+        {
+            self.rtc.disconnect();
+        }
+        self.drain();
+    }
+
+    /// Shows nothing more until a keyframe, because pictures were missed.
+    pub fn skip_to_keyframe(&mut self) {
+        if self.stage == Stage::Watching {
+            self.stage = Stage::WaitingForKeyframe;
+        }
+    }
+
+    /// The packets to send, in order.
+    pub fn take_packets(&mut self) -> Vec<Transmit> {
+        mem::take(&mut self.outbox)
+    }
+
+    fn handle(&mut self, input: Input) {
+        // An error here means a malformed packet, which is as good as lost.
+        let _ = self.rtc.handle_input(input);
+        self.drain();
+    }
+
+    /// Collects everything `rtc` has to say, which it requires after every change to it.
+    fn drain(&mut self) {
+        loop {
+            match self.rtc.poll_output() {
+                Ok(Output::Transmit(packet)) => self.outbox.push(packet),
+                Ok(Output::Event(event)) => self.react_to(&event),
+                Ok(Output::Timeout(wake_at)) => {
+                    self.rtc_wake_at = wake_at;
+                    return;
+                }
+                Err(_) => self.rtc.disconnect(),
+            }
+        }
+    }
+
+    fn react_to(&mut self, event: &Event) {
+        match event {
+            Event::Connected => self.stage = Stage::WaitingForKeyframe,
+            Event::IceConnectionStateChange(IceConnectionState::Disconnected) => {
+                self.rtc.disconnect();
+            }
+            _ => {}
+        }
+    }
+}
+
+fn new_rtc(now: Instant) -> Rtc {
+    let mut config = Rtc::builder().set_ice_lite(true).clear_codecs();
+    // Constrained baseline, level 3.1, with pictures split across packets. Every browser accepts it.
+    let (format, resend_format, splits_pictures, profile) = (96, 97, true, 0x42e01f);
+    config.codec_config().add_h264(
+        format.into(),
+        Some(resend_format.into()),
+        splits_pictures,
+        profile,
+    );
+    config.build(now)
+}
+
+/// The video that the phone agreed to receive, and the format to send it in.
+fn negotiated_video(rtc: &mut Rtc, offer: &str) -> Option<(Mid, Pt)> {
+    let video = offer
+        .lines()
+        .filter_map(|line| line.strip_prefix("a=mid:"))
+        .map(Mid::from)
+        .find(|mid| {
+            rtc.media(*mid).is_some_and(|media| {
+                media.kind() == MediaKind::Video && media.direction() == Direction::SendOnly
+            })
+        })?;
+    let format = rtc.writer(video)?.payload_params().next()?.pt();
+    Some((video, format))
+}
+
+#[cfg(test)]
+mod tests {
+    use str0m::media::Direction;
+
+    use super::*;
+    use crate::viewers::testing::{Phone, change, keyframe};
+
+    const SERVER: &str = "192.0.2.1:8080";
+    const SERVER_ON_ANOTHER_NETWORK: &str = "198.51.100.1:8080";
+    const PHONE: &str = "192.0.2.2:5000";
+
+    /// A viewer and its phone, joined by a perfect network with its own clock.
+    struct Call {
+        viewer: Viewer,
+        phone: Phone,
+        now: Instant,
+    }
+
+    impl Call {
+        fn start() -> Self {
+            let now = Instant::now();
+            let (mut phone, offer) = Phone::new(PHONE.parse().unwrap(), now);
+            let addresses = [SERVER_ON_ANOTHER_NETWORK, SERVER].map(|a| a.parse().unwrap());
+            let (viewer, answer) = Viewer::from_offer(&offer, &addresses, now).unwrap();
+            phone.accept(&answer);
+            Self { viewer, phone, now }
+        }
+
+        fn connected() -> Self {
+            let mut call = Self::start();
+            call.run_for(Duration::from_secs(1));
+            call
+        }
+
+        fn run_for(&mut self, time: Duration) {
+            let end = self.now + time;
+            while self.now < end {
+                self.now += Duration::from_millis(5);
+                self.phone.advance(self.now);
+                self.viewer.advance(self.now);
+                self.exchange_packets();
+            }
+        }
+
+        fn exchange_packets(&mut self) {
+            for packet in self.phone.outbox.split_off(0) {
+                self.viewer
+                    .receive(self.phone.address, &packet.contents, self.now);
+            }
+            for packet in self.viewer.take_packets() {
+                self.phone
+                    .receive(SERVER.parse().unwrap(), &packet.contents, self.now);
+            }
+        }
+
+        fn show(&mut self, frame: Frame) {
+            self.viewer.show(&frame, self.now);
+            self.run_for(Duration::from_millis(33));
+        }
+
+        /// Time passes for the viewer, and nothing arrives from the phone.
+        fn lose_the_phone_for(&mut self, time: Duration) {
+            self.now += time;
+            self.viewer.advance(self.now);
+        }
+    }
+
+    #[test]
+    fn begins_at_a_keyframe() {
+        let mut call = Call::connected();
+        for frame in [change(0), keyframe(1), change(2)] {
+            call.show(frame);
+        }
+        assert_eq!(call.phone.keyframes_seen(), [true, false]);
+    }
+
+    #[test]
+    fn a_keyframe_from_before_the_phone_connected_does_not_count() {
+        let mut call = Call::start();
+        call.show(keyframe(0));
+        call.run_for(Duration::from_secs(1));
+        for frame in [change(1), keyframe(2)] {
+            call.show(frame);
+        }
+        assert_eq!(call.phone.keyframes_seen(), [true]);
+    }
+
+    #[test]
+    fn resumes_at_a_keyframe_after_missing_pictures() {
+        let mut call = Call::connected();
+        call.show(keyframe(0));
+        call.viewer.skip_to_keyframe();
+        for frame in [change(5), keyframe(6), change(7)] {
+            call.show(frame);
+        }
+        assert_eq!(call.phone.keyframes_seen(), [true, true, false]);
+    }
+
+    #[test]
+    fn missing_pictures_does_not_start_video_before_the_phone_connects() {
+        let mut call = Call::start();
+        call.viewer.skip_to_keyframe();
+        call.show(keyframe(0));
+        call.run_for(Duration::from_secs(1));
+        call.show(change(1));
+        assert!(call.phone.keyframes_seen().is_empty());
+    }
+
+    #[test]
+    fn stays_while_the_phone_is_connected() {
+        let mut call = Call::connected();
+        call.run_for(TIME_TO_CONNECT * 2);
+        assert!(call.viewer.is_present());
+    }
+
+    #[test]
+    fn leaves_when_the_phone_hangs_up() {
+        let mut call = Call::connected();
+        call.phone.hang_up();
+        call.run_for(Duration::from_secs(1));
+        assert!(!call.viewer.is_present());
+    }
+
+    #[test]
+    fn leaves_when_the_phone_goes_quiet() {
+        let mut call = Call::connected();
+        call.lose_the_phone_for(Duration::from_secs(5));
+        assert!(call.viewer.is_present(), "a short gap is fine");
+        call.lose_the_phone_for(Duration::from_secs(30));
+        assert!(!call.viewer.is_present());
+    }
+
+    #[test]
+    fn leaves_when_the_phone_never_connects() {
+        let mut call = Call::start();
+        assert!(call.viewer.wake_at() <= call.now + TIME_TO_CONNECT);
+        call.lose_the_phone_for(TIME_TO_CONNECT);
+        assert!(!call.viewer.is_present());
+    }
+
+    #[test]
+    fn ignores_packets_from_strangers() {
+        let mut call = Call::connected();
+        let stranger = "192.0.2.3:5000".parse().unwrap();
+        for packet in garbage() {
+            assert!(!call.viewer.receive(stranger, &packet, call.now));
+        }
+    }
+
+    #[test]
+    fn survives_garbage_from_its_phone() {
+        let mut call = Call::connected();
+        for packet in garbage() {
+            call.viewer.receive(call.phone.address, &packet, call.now);
+        }
+        call.show(keyframe(0));
+        assert_eq!(call.phone.keyframes_seen(), [true]);
+    }
+
+    /// Junk that starts like each kind of packet WebRTC uses, and an empty packet.
+    fn garbage() -> Vec<Vec<u8>> {
+        let (stun, dtls, rtp) = (0, 22, 128);
+        let mut packets: Vec<_> = [stun, dtls, rtp].map(|first| vec![first; 100]).into();
+        packets.push(vec![]);
+        packets
+    }
+
+    #[test]
+    fn the_answer_names_a_stream_for_the_page_to_play() {
+        let (_, offer) = Phone::new(PHONE.parse().unwrap(), Instant::now());
+        let (_, answer) =
+            Viewer::from_offer(&offer, &[SERVER.parse().unwrap()], Instant::now()).unwrap();
+        let stream = answer.lines().find_map(|line| line.strip_prefix("a=msid:"));
+        let stream = stream.expect(&answer).split(' ').next().unwrap();
+        assert!(!["", "-"].contains(&stream), "{answer}");
+    }
+
+    #[test]
+    fn a_phone_that_will_not_receive_video_is_refused() {
+        for direction in [Direction::SendOnly, Direction::Inactive] {
+            let (_, offer) = Phone::offering(direction, PHONE.parse().unwrap(), Instant::now());
+            let viewer = Viewer::from_offer(&offer, &[SERVER.parse().unwrap()], Instant::now());
+            assert_eq!(viewer.err(), Some(UnusableOffer), "{direction}");
+        }
+    }
+}
