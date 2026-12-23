@@ -11,9 +11,13 @@ unsafe_code = "forbid"
 axum = "0.8.9"
 bytes = "1.12.2"
 clap = { version = "4.6.10", features = ["derive"] }
+http-body-util = "0.1.5"
+hyper-rustls = { version = "0.27.11", default-features = false, features = ["aws-lc-rs", "http1", "tls12", "webpki-tokio"] }
+hyper-util = { version = "0.1.22", default-features = false, features = ["client-legacy", "http1", "tokio"] }
 if-addrs = "0.16.0"
 igd-next = { version = "0.18.0", default-features = false, features = ["aio_tokio"] }
 rust-embed = { version = "8.14.0", features = ["mime-guess"] }
+rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 serde_json = "1.0.157"
 str0m = { version = "0.26.0", default-features = false, features = ["aws-lc-rs"] }
 tokio = { version = "1.55.0", features = ["macros", "rt-multi-thread", "net", "sync", "time"] }
