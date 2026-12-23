@@ -8,7 +8,7 @@ The plan and the current slice are in `docs/design.md`.
 2. Write a failing unit test for the smallest missing piece, and run it.
 3. Write only enough code to pass, then refactor with tests passing.
 4. Repeat until the end-to-end test passes.
-5. Push to `main` only when `make test` passes.
+5. Merge through the gate below.
 
 Bug fixes start with a test that reproduces the bug. Show the user the failing result before the passing one.
 Do not weaken, skip or delete a test to get to green.
@@ -17,7 +17,12 @@ Do not weaken, skip or delete a test to get to green.
 Once a slice has failing end-to-end, server and web tests, two subagents make them pass in
 parallel: one owns `server/`, the other `web/`. Each works in its own git worktree and branch.
 The tests, `api/` and `e2e/` are the shared contract, so neither subagent edits them.
-The lead reviews both branches, merges them, and runs `make test` before pushing `main`.
+The lead reviews both branches and merges them into the slice branch, `slice-N-name`.
+
+## Merge gate
+Never commit directly to `main`. Push the slice branch, wait for the GitHub `test` workflow to
+pass on that exact commit, then fast-forward `main` to it. GitHub cannot enforce this on a
+private repo without a paid plan, so check it every time with `gh run list --branch <branch>`.
 
 ## Rules
 - Keep code clean: small modules with one job, clear names, no dead code, no `unsafe`, and

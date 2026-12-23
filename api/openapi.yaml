@@ -16,3 +16,25 @@ paths:
                 required: [status]
                 properties:
                   status: { const: online }
+  /api/stream:
+    post:
+      summary: Start watching the camera
+      description: >
+        WebRTC setup in one request. The offer asks to receive one H.264 video. The answer holds
+        every address the phone needs, so neither side sends candidates later. Video uses UDP on
+        the same port number as this API.
+      requestBody:
+        required: true
+        content:
+          application/sdp:
+            schema: { type: string }
+      responses:
+        '201':
+          description: The SDP answer.
+          content:
+            application/sdp:
+              schema: { type: string }
+        '400':
+          description: The offer is not valid SDP, or does not accept H.264 video.
+        '415':
+          description: The body is not application/sdp.

@@ -1,5 +1,9 @@
 //! The kitty-cam API and web app, served over HTTP.
 
+pub mod camera;
+pub mod test_pattern;
+pub mod viewers;
+
 use axum::{
     Json, Router,
     extract::Path,
@@ -8,6 +12,8 @@ use axum::{
     routing::get,
 };
 use serde_json::json;
+
+use crate::viewers::Viewers;
 
 /// A web app file, ready to send.
 pub struct Asset {
@@ -22,7 +28,7 @@ impl IntoResponse for Asset {
 }
 
 /// Builds the service. `find_asset` looks up a web app file by path, such as `index.html`.
-pub fn router(find_asset: fn(&str) -> Option<Asset>) -> Router {
+pub fn router(find_asset: fn(&str) -> Option<Asset>, _viewers: Viewers) -> Router {
     let serve = move |path: &str| find_asset(path).ok_or(StatusCode::NOT_FOUND);
 
     Router::new()

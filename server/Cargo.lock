@@ -356,6 +356,7 @@ name = "kittycam"
 version = "0.0.0"
 dependencies = [
  "axum",
+ "bytes",
  "clap",
  "rust-embed",
  "serde_json",
