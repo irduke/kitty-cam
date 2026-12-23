@@ -5,6 +5,7 @@ pub mod camera;
 pub mod domain_name;
 pub mod router_ports;
 pub mod test_pattern;
+pub mod upnp;
 pub mod viewers;
 
 use axum::{

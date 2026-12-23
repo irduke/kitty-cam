@@ -2,6 +2,8 @@
 
 mod addresses;
 #[cfg(test)]
+mod away_from_home;
+#[cfg(test)]
 mod testing;
 mod viewer;
 
