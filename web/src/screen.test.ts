@@ -42,3 +42,15 @@ test('asks how the Pi is doing whenever the video comes or goes', () => {
   screen.lost();
   expect(refreshPill).toHaveBeenCalledTimes(2);
 });
+
+test('says that it is connecting until there is something better to say', () => {
+  const { notice, screen } = start();
+  screen.connecting();
+  expect(notice.textContent).toBe('Connecting…');
+  screen.live(live);
+  expect(notice.textContent).toBe('');
+
+  notice.textContent = 'This pairing code has expired.';
+  screen.connecting();
+  expect(notice.textContent).toBe('This pairing code has expired.');
+});

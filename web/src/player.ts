@@ -7,6 +7,8 @@ export interface Player {
   play(): void;
 }
 
+const RETRY_AFTER_MS = 1000;
+
 /**
  * Keeps the video playing. Phones pause it for calls and may refuse to start it, as in Low Power
  * Mode. `button` then lets the person play it with a tap. `controls` need a moving picture.
@@ -29,7 +31,14 @@ export function createPlayer(
     }
   }
 
-  video.addEventListener('pause', play);
+  // Waiting keeps this from fighting a browser that pauses the video each time it plays.
+  let retry: ReturnType<typeof setTimeout>;
+  video.addEventListener('pause', () => {
+    clearTimeout(retry);
+    retry = setTimeout(() => {
+      if (document.visibilityState === 'visible') play();
+    }, RETRY_AFTER_MS);
+  });
   button.addEventListener('click', play);
 
   return {

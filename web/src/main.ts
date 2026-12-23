@@ -16,8 +16,8 @@ import { saveFile } from './save-file';
 import { createScreen } from './screen';
 import { takeSnapshot } from './snapshot';
 import { type Fetcher, fetchPiState } from './status';
+import { videoOpener } from './video-opener';
 import { onWake, pauseUntilWoken } from './wake';
-import { withLogin } from './with-login';
 
 const find = <T extends HTMLElement>(selector: string) => document.querySelector<T>(selector)!;
 const fetcher: Fetcher = (url, init) => fetch(url, init);
@@ -68,15 +68,11 @@ find('#snapshot').addEventListener('click', async () => {
 refreshPill();
 
 const pairingCode = takePairingCode(location, history);
-let pairingProblem = pairingCode ? await askToPair(pairingCode) : '';
+const pairingProblem = pairingCode ? await askToPair(pairingCode) : '';
 
-function openVideo() {
-  const earlierProblem = pairingProblem;
-  pairingProblem = ''; // Only the first login screen explains it.
-  return withLogin(
-    () => connect(new RTCPeerConnection(), fetcher),
-    () => askToLogIn(earlierProblem),
-  );
+function connectToPi() {
+  screen.connecting();
+  return connect(new RTCPeerConnection(), fetcher);
 }
 
-keepWatching(openVideo, screen, pauseUntilWoken);
+keepWatching(videoOpener(connectToPi, askToLogIn, pairingProblem), screen, pauseUntilWoken);

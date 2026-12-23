@@ -1,5 +1,17 @@
-import { expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { createPlayer } from './player';
+
+let page: { visibilityState: string };
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  page = { visibilityState: 'visible' };
+  vi.stubGlobal('document', page);
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
 
 const live = { id: 'live' } as MediaStream;
 const refusal = new DOMException('needs a tap', 'NotAllowedError');
@@ -25,7 +37,7 @@ function start() {
   return { video, button, controls, player };
 }
 
-const settle = () => new Promise((resolve) => setTimeout(resolve));
+const settle = () => vi.advanceTimersByTimeAsync(0);
 
 test('plays the video it is given', async () => {
   const { video, button, player } = start();
@@ -40,7 +52,25 @@ test('plays again by itself when something pauses the video', async () => {
   const { video, player } = start();
   player.show(live);
   video.dispatchEvent(new Event('pause'));
+  await vi.advanceTimersByTimeAsync(1000);
   expect(video.play).toHaveBeenCalledTimes(2);
+});
+
+test('tries only about once a second when the video is paused again and again', async () => {
+  const { video, player } = start();
+  video.play.mockImplementation(async () => { video.dispatchEvent(new Event('pause')); });
+  player.show(live);
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(video.play).toHaveBeenCalledTimes(6);
+});
+
+test('leaves the video paused while the app is in the background', async () => {
+  const { video, player } = start();
+  player.show(live);
+  page.visibilityState = 'hidden';
+  video.dispatchEvent(new Event('pause'));
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(video.play).toHaveBeenCalledOnce();
 });
 
 test('offers a button when the browser refuses to play, until a tap works', async () => {
@@ -90,7 +120,7 @@ test('has controls only while a live picture is moving', async () => {
 
   video.refuse();
   video.dispatchEvent(new Event('pause'));
-  await settle();
+  await vi.advanceTimersByTimeAsync(1000);
   expect(controls.hide).toHaveBeenCalledTimes(1);
 
   player.clear();
