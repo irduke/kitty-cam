@@ -56,6 +56,13 @@ between phone and Pi, and no cloud software handles it.
 | 8 | Polish | Snapshot, quality and Home Screen install | Done |
 | 9 | Remote work | An update that does not keep running is undone | Done |
 
+## Known limits
+- A paired phone, or someone on the network path who repeats a packet they saw, can make the Pi send
+  the encrypted video to another address for a moment. They still cannot watch it.
+- About seven addresses working together can use up all 100 connections, which keeps others out while
+  it lasts. Video that is already playing goes on.
+- After a long power cut, a login that has expired works until the Pi hears the right time.
+
 ## Checked by hand
 Real iPhone Safari, the physical camera, the router, and cellular viewing. The list is in
 [Setting up](setup.md#check-by-hand).

@@ -30,7 +30,8 @@ brings it along.
 With UPnP on, the Pi opens the router itself, and only while a pairing code is live or a phone is
 paired. Without UPnP, set `KITTYCAM_ROUTER=manual` in `/etc/kittycam.conf`, give the Pi a fixed
 address in the router's settings, and forward port 443, both TCP and UDP, to it. A forwarding rule
-made by hand stays open all the time.
+made by hand stays open all the time. Some routers only open ports for good. The log says so, and the
+port then stays open if the Pi loses power while a phone is paired.
 
 ## 4. Pair your iPhone
 ```
