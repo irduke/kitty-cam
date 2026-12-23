@@ -46,13 +46,19 @@ and ARM64. Stop before `./run.sh`, and add `--labels kitty-cam` to the `./config
 sudo sh -c 'cd /home/deploy/actions-runner && ./svc.sh install deploy && ./svc.sh start'
 ```
 
+Install the package you have once more, in the way that updates do. That keeps a copy to go back to:
+
+```
+sudo /usr/lib/kittycam/update ./kittycam_*_arm64.deb
+```
+
 Last, in Settings, Secrets and variables, Actions, Variables, add `DEPLOY_TO_PI` with the value
 `true`.
 
 An update that does not start, or keeps crashing, is undone by itself. The workflow then fails, so
 GitHub emails you, and shows the log.
 
-**What this trusts:** anyone who can push to the repository can run programs on the Pi, on your home
+**What this trusts:** anyone who can push to the repository can run programs on the Pi as root, on your home
 network. Keep the repository private, and use two-factor authentication on GitHub.
 
 ## 3. When the Pi itself hangs

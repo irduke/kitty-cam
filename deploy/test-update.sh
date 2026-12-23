@@ -13,11 +13,19 @@ fake() {
   printf '#!/bin/bash\n%s\n' "$2" >"$pi/bin/$1"
   chmod +x "$pi/bin/$1"
 }
-# "Installing" a package copies it, and its contents say how the service then behaves.
-fake apt-get 'grep -q unusable "${@: -1}" && exit 100; cp "${@: -1}" "$pi/installed"'
+# "Installing" a package copies it, and its contents say how the service then behaves. Like the real
+# one, it needs flags to go back a version, install the same one again, not ask about
+# settings, and wait for other installs.
+fake apt-get 'for flag in --yes --allow-downgrades --reinstall --force-confold Lock::Timeout; do
+  [[ "$*" == *$flag* ]] || { echo "apt-get needs $flag"; exit 100; }
+done
+grep -q unusable "${@: -1}" && exit 100
+rm -f "$pi/restarted"
+cp "${@: -1}" "$pi/installed"'
 fake systemctl 'case "$*" in
   *is-enabled*) [ -f "$pi/enabled" ] ;;
-  *is-active*) ! grep -q crashes "$pi/installed" ;;
+  *is-active*) [ -f "$pi/restarted" ] && ! grep -q crashes "$pi/installed" ;;
+  *restart*) touch "$pi/restarted" ;;
   *NRestarts*) grep -q restarts "$pi/installed" && echo x >>"$pi/count"; wc -l <"$pi/count" ;;
 esac'
 fake kittycam '! grep -q silent "$pi/installed"'
@@ -62,6 +70,12 @@ grep -q "the log of crashes" "$pi/output" || {
   echo "FAIL: the log explains what went wrong" >&2
   exit 1
 }
+
+fake install 'echo half a pack >"${@: -1}"; exit 1' # As on a full disk.
+refused "version 3"
+rm "$pi/bin/install"
+refused crashes
+expect "version 2" "a version that could not be kept does not spoil the one that was"
 
 start_with nothing
 refused crashes

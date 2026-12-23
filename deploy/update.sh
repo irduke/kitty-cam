@@ -6,9 +6,14 @@ package=$1
 last_good=${KITTYCAM_KEPT:-/var/cache/kittycam}/last-good.deb
 settling=${KITTYCAM_SETTLING:-15}
 
+# One update at a time.
+mkdir -p "$(dirname "$last_good")"
+exec 9>"$(dirname "$last_good")/lock"
+flock 9
+
 install_package() {
   apt-get install --yes --reinstall --allow-downgrades \
-    --option Dpkg::Options::=--force-confold "$1"
+    --option Dpkg::Options::=--force-confold --option DPkg::Lock::Timeout=300 "$1"
 }
 
 restarts() {
@@ -26,7 +31,9 @@ keeps_running() {
 }
 
 if install_package "$package" && keeps_running; then
-  install -D --mode=644 "$package" "$last_good"
+  # A copy that fails halfway, as on a full disk, must not replace the last one.
+  install --mode=644 "$package" "$last_good.new"
+  mv "$last_good.new" "$last_good"
   exit
 fi
 
