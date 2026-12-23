@@ -180,12 +180,12 @@ impl Viewer {
 
 fn new_rtc(now: Instant) -> Rtc {
     let mut config = Rtc::builder().set_ice_lite(true).clear_codecs();
-    // Constrained baseline, level 3.1, in packets of any size. Every browser has to accept it.
-    let (format, resend_format, any_packet_size, profile) = (96, 97, true, 0x42e01f);
+    // Constrained baseline, level 3.1, with pictures split across packets. Every browser accepts it.
+    let (format, resend_format, splits_pictures, profile) = (96, 97, true, 0x42e01f);
     config.codec_config().add_h264(
         format.into(),
         Some(resend_format.into()),
-        any_packet_size,
+        splits_pictures,
         profile,
     );
     config.build(now)
