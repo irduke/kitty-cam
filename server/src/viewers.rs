@@ -18,7 +18,7 @@ use std::{
 use str0m::net::Transmit;
 use tokio::{
     net::UdpSocket,
-    sync::{broadcast::error::RecvError, mpsc},
+    sync::{broadcast::error::RecvError, mpsc, watch},
     time::sleep_until,
 };
 
@@ -37,6 +37,7 @@ pub struct UnusableOffer;
 #[derive(Clone)]
 pub struct Viewers {
     address: SocketAddr,
+    public_ip: watch::Sender<Option<IpAddr>>,
     joining: mpsc::Sender<Viewer>,
 }
 
@@ -47,18 +48,24 @@ impl Viewers {
         let address = socket.local_addr()?;
         let (joining, joined) = mpsc::channel(MAX_WAITING_TO_JOIN);
         tokio::spawn(serve(socket, camera, joined));
-        Ok(Self { address, joining })
+        Ok(Self {
+            address,
+            public_ip: watch::Sender::default(),
+            joining,
+        })
     }
 
     /// Sets the address that phones away from home can reach, which the router passes on to this
     /// port. Later answers offer it alongside the local ones.
-    pub fn set_public_ip(&self, _ip: Option<IpAddr>) {
-        unimplemented!()
+    pub fn set_public_ip(&self, ip: Option<IpAddr>) {
+        self.public_ip.send_replace(ip);
     }
 
     /// Adds a viewer from its SDP offer, and returns the SDP answer.
     pub async fn add(&self, offer: &str) -> Result<String, UnusableOffer> {
-        let addresses = addresses::reachable(self.address);
+        let mut addresses = addresses::reachable(self.address);
+        let public_ip = *self.public_ip.borrow();
+        addresses.extend(public_ip.map(|ip| SocketAddr::new(ip, self.address.port())));
         let (viewer, answer) = Viewer::from_offer(offer, &addresses, Instant::now())?;
         // This only fails once the camera has stopped, and then the phone finds nobody to
         // connect to.
