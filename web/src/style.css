@@ -2,8 +2,9 @@
   color-scheme: dark;
   background: #0a0a0b;
   color: #f4f4f5;
-  font: 500 0.8125rem/1.5 system-ui, sans-serif;
 }
+
+body { font: 500 0.8125rem/1.5 system-ui, sans-serif; }
 
 video {
   position: fixed;
@@ -13,15 +14,81 @@ video {
   object-fit: contain;
 }
 
+main {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  grid-template-columns: min(20rem, 100vw - 3rem);
+  place-content: center;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom)
+    env(safe-area-inset-left);
+  pointer-events: none;
+}
+
+main > * { pointer-events: auto; }
+
+/* Covers the video, in case the browser still paints its last picture. */
+main:has(form:not([hidden])) { background: #0a0a0b; }
+
+form:not([hidden]) { display: grid; }
+
+h1 {
+  margin: 0 0 1.5rem;
+  font-size: 1.375rem;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  text-align: center;
+}
+
+h1:focus { outline: none; }
+
+label {
+  margin: 0 0 0.5rem 1rem;
+  color: #a1a1aa;
+}
+
+input,
+button {
+  box-sizing: border-box;
+  height: 3.25rem;
+  margin: 0;
+  padding: 0 1rem;
+  border: 0;
+  border-radius: 1rem;
+  font: 500 1.0625rem system-ui, sans-serif;
+}
+
+input {
+  min-width: 0;
+  margin-bottom: 0.75rem;
+  background: #1c1c1f;
+  color: inherit;
+}
+
+button {
+  background: #f4f4f5;
+  color: #0a0a0b;
+  font-weight: 600;
+  touch-action: manipulation;
+}
+
+button:active { background: #d4d4d8; }
+button[aria-disabled='true'] { opacity: 0.4; }
+
+:focus-visible {
+  outline: 2px solid #60a5fa;
+  outline-offset: 2px;
+}
+
 [role='status'],
 [role='alert']:not(:empty) {
-  position: fixed;
-  border-radius: 999px;
+  border-radius: 1.25rem;
   background: rgb(24 24 27 / 0.65);
   backdrop-filter: blur(12px);
 }
 
 [role='status'] {
+  position: fixed;
   top: calc(env(safe-area-inset-top) + 0.75rem);
   left: calc(env(safe-area-inset-left) + 0.75rem);
   display: flex;
@@ -42,10 +109,19 @@ video {
 [data-state='offline']::before { background: #f87171; }
 
 [role='alert']:not(:empty) {
-  top: 50%;
-  left: 50%;
-  translate: -50% -50%;
+  justify-self: center;
   padding: 0.5em 1.25em;
   font-size: 1rem;
-  white-space: nowrap;
+  text-align: center;
+  text-wrap: balance;
+}
+
+form:not([hidden]) ~ [role='alert'] {
+  min-height: 2.5rem;
+  padding: 1rem 0 0;
+  background: none;
+  backdrop-filter: none;
+  color: #fca5a5;
+  font-size: 0.9375rem;
+  line-height: 1.25rem;
 }

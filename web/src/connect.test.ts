@@ -1,0 +1,54 @@
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { connect } from './connect';
+
+const live = { id: 'live' } as MediaStream;
+
+beforeEach(() => { vi.useFakeTimers(); });
+afterEach(() => { vi.useRealTimers(); });
+
+/** A connection that is accepted at once, and whose video starts to arrive after `arrivesMs`. */
+class FakePeer extends EventTarget {
+  private readonly opened = Date.now();
+  localDescription = { type: 'offer', sdp: 'the offer' };
+  addTransceiver = vi.fn();
+  close = vi.fn();
+  setLocalDescription = vi.fn();
+
+  constructor(private readonly arrivesMs: number) { super(); }
+
+  async setRemoteDescription() {
+    this.dispatchEvent(Object.assign(new Event('track'), { streams: [live] }));
+  }
+
+  async getStats() {
+    const bytesReceived = Math.max(0, Date.now() - this.opened - this.arrivesMs);
+    return new Map([['a', { type: 'inbound-rtp', bytesReceived }]]);
+  }
+}
+
+function connectTo(peer: FakePeer) {
+  const [connected, failed] = [vi.fn(), vi.fn()];
+  const accepts = async () => new Response('the answer', { status: 201 });
+  void connect(peer as unknown as RTCPeerConnection, accepts).then(connected, failed);
+  return { connected, failed };
+}
+
+test('is connected once video arrives, not before', async () => {
+  const peer = new FakePeer(6000);
+  const { connected } = connectTo(peer);
+  await vi.advanceTimersByTimeAsync(6000);
+  expect(connected).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(200);
+  expect(connected).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ video: live }));
+  expect(peer.close).not.toHaveBeenCalled();
+});
+
+test('gives up and closes the connection when no video arrives within eight seconds', async () => {
+  const peer = new FakePeer(Infinity);
+  const { failed } = connectTo(peer);
+  await vi.advanceTimersByTimeAsync(7900);
+  expect(failed).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(200);
+  expect(failed).toHaveBeenCalledOnce();
+  expect(peer.close).toHaveBeenCalledOnce();
+});
