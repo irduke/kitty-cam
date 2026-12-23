@@ -7,6 +7,8 @@ let
     ln -s ${pkgs.playwright-test}/lib/node_modules $out/node_modules
   '';
 
+  secret = "KITTYCAM_UPDATE_LINK=https://example.com/secret";
+
   # Browsers refuse video from port 443 of a private address, like the ones that machines have here.
   publicAddress = address: {
     networking.interfaces.eth1.ipv4.addresses = [
@@ -31,6 +33,11 @@ pkgs.testers.runNixOSTest {
       origin = "http://localhost:443";
     };
     users.users.visitor.isNormalUser = true;
+    # The secret link may be put in place before the service has ever run, by root.
+    systemd.tmpfiles.rules = [
+      "d /var/lib/kittycam 0755 root root"
+      "f /var/lib/kittycam/environment 0644 root root - ${secret}"
+    ];
   };
 
   nodes.phone = {
@@ -70,6 +77,7 @@ pkgs.testers.runNixOSTest {
     with subtest("a phone pairs and sees the camera"):
         # Browsers only allow passkeys on https or localhost. The video still goes straight to the Pi.
         phone.succeed("socat TCP-LISTEN:443,fork,reuseaddr TCP4:pi:443 >/dev/null 2>&1 &")
+        phone.wait_for_open_port(443)
         link = re.search(r"http\S+#pair=\S+", pi.succeed("kittycam pair"))
         assert link
         phone.succeed(f"PAIRING_LINK='{link[0]}' playwright test -c ${e2e}/nixos --timeout 60000 --output /tmp/results >&2")
@@ -80,10 +88,9 @@ pkgs.testers.runNixOSTest {
         assert sorted(opened) == [("tcp", "443"), ("udp", "443")], rules
 
     with subtest("paired phones and the secret link outlive a restart"):
-        secret = "KITTYCAM_UPDATE_LINK=https://example.com/secret"
-        pi.succeed(f"echo {secret} >/var/lib/kittycam/environment", "systemctl restart kittycam")
+        pi.succeed("systemctl restart kittycam")
         pi.wait_until_succeeds("kittycam phones | grep 'My iPhone'")
-        pi.succeed(f"grep -zx {secret} /proc/{main_pid}/environ")
+        pi.succeed(f"grep -zx ${secret} /proc/{main_pid}/environ")
 
     with subtest("another user can neither look inside nor pair a phone"):
         state = pi.succeed("stat -c '%U %a' /var/lib/kittycam").strip()

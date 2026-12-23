@@ -26,8 +26,11 @@ let
       } >$out
     '';
 
-  # Two seconds of colour bars, brightest at the top left. Camera links often have a & in them too.
-  bars = "videotestsrc name=cat&kitty num-buffers=60 ! video/x-raw,width=1280,height=720,framerate=30/1";
+  # Two seconds of colour bars, brightest at the top left. Camera links often have a & or a $ in them too.
+  bars = "videotestsrc name=cat&kitty$cat num-buffers=60 ! video/x-raw,width=1280,height=720,framerate=30/1";
+
+  # A camera that is not as wide as the film.
+  narrow = "videotestsrc pattern=white num-buffers=60 ! video/x-raw,width=640,height=480,framerate=30/1";
 
   sourceCheck =
     source:
@@ -64,6 +67,10 @@ assert
     "rotation"
     "source"
   ];
+assert options.origin.type.check "https://cam.example.com:8443";
+assert !options.origin.type.check "https://cam.example.com https://cat.example.com";
+# systemd reads a % itself.
+assert !options.origin.type.check "https://cam.example.com/%h";
 assert evaluates {
   rotation = 180;
   frameRate = 30;
@@ -96,6 +103,12 @@ pkgs.runCommand "camera-test"
       ffmpeg -v error -i "$1" -frames:v 1 -vf scale=2:2:flags=area -pix_fmt gray -f rawvideo - |
         od -An -v -tu1 -w1 | nl | sort -n -k2 | tail -1 | awk '{ print $1 }'
     }
+    # The shape of a pixel, and which eighths of the first picture are bright, from left to right.
+    pixel() { ffprobe -v error -show_entries stream=sample_aspect_ratio -of csv=p=0 "$1"; }
+    bright_eighths() {
+      ffmpeg -v error -i "$1" -frames:v 1 -vf scale=8:1:flags=area -pix_fmt gray -f rawvideo - |
+        od -An -v -tu1 -w1 | awk '{ printf "%d", ($1 > 200) }'
+    }
     normal=${film { source = bars; }}
     turned=${
       film {
@@ -108,5 +121,9 @@ pkgs.runCommand "camera-test"
     expect "slow shape" "$(shape $turned)" "640 360 15 1"
     expect "normal brightest quarter" "$(brightest_quarter $normal)" 1
     expect "turned brightest quarter" "$(brightest_quarter $turned)" 4
+    narrow=${film { source = narrow; }}
+    expect "narrow shape" "$(shape $narrow)" "640 360 30 1"
+    expect "narrow pixel" "$(pixel $narrow)" "1:1"
+    expect "narrow bright eighths" "$(bright_eighths $narrow)" 01111110
     touch $out
   ''
