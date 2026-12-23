@@ -1,5 +1,8 @@
 import type { Fetcher } from './status';
 
+/** The Pi will not send video until this phone logs in. */
+export class LoginNeeded extends Error {}
+
 /** Connects to the Pi and resolves with its live video. */
 export async function openStream(
   peer: RTCPeerConnection,
@@ -29,9 +32,7 @@ async function exchangeOffer(offer: string, fetcher: Fetcher, timeoutMs: number)
     body: offer,
     signal: AbortSignal.timeout(timeoutMs),
   });
+  if (response.status === 401) throw new LoginNeeded();
   if (!response.ok) throw new Error(`The Pi refused the stream: ${response.status}`);
   return response.text();
 }
-
-/** The Pi will not send video until this phone logs in. */
-export class LoginNeeded extends Error {}
