@@ -31,6 +31,10 @@ impl PairingCode {
     }
 
     pub fn accepts(&self, typed: &str, now: SystemTime) -> bool {
-        now < self.expires_at && self.secret.matches(typed)
+        self.is_live(now) && self.secret.matches(typed)
+    }
+
+    pub fn is_live(&self, now: SystemTime) -> bool {
+        now < self.expires_at
     }
 }

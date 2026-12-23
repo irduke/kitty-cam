@@ -131,7 +131,12 @@ impl Access {
 
     /// Whether anyone could be on their way in: a phone is paired, or a pairing code is live.
     pub fn expects_visitors(&self) -> bool {
-        unimplemented!()
+        let state = self.state();
+        let is_pairing = state
+            .code
+            .as_ref()
+            .is_some_and(|code| code.is_live(self.now()));
+        is_pairing || !state.phones.is_empty()
     }
 
     /// Forgets a phone, ends its logins and cuts its live video.
