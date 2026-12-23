@@ -6,7 +6,8 @@
 }:
 let
   cfg = config.services.kitty-cam;
-  kittycam = pkgs.callPackage ./package.nix { };
+  # The flake's check runs the tests, and a Pi that builds the program itself would take twice as long.
+  kittycam = (pkgs.callPackage ./package.nix { }).overrideAttrs { doCheck = false; };
   gst = pkgs.gst_all_1;
 
   plugins = lib.makeSearchPathOutput "lib" "lib/gstreamer-1.0" [
