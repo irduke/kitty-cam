@@ -42,6 +42,36 @@ Scan the code with the camera app within 10 minutes. The very first time, wait a
 before scanning, while the Pi gets its certificate. Then choose Share, Add to Home Screen.
 The app on the Home Screen asks for Face ID once more.
 
+## On NixOS
+NixOS takes the place of step 2. Add the flake to your inputs:
+
+```nix
+inputs.kitty-cam.url = "github:irduke/kitty-cam";
+```
+
+Then switch it on, with your name and your camera:
+
+```nix
+imports = [ inputs.kitty-cam.nixosModules.default ];
+
+services.kitty-cam = {
+  enable = true;
+  origin = "https://NAME.duckdns.org";
+  # A USB camera. Without this line there is a test picture.
+  camera.source = "v4l2src device=/dev/video0 ! image/jpeg,width=1280,height=720,framerate=30/1 ! jpegdec";
+};
+```
+
+After rebuilding, put the secret link that keeps your name up to date in
+`/var/lib/kittycam/environment`, which stays out of the Nix store:
+
+```
+KITTYCAM_UPDATE_LINK="https://www.duckdns.org/update?domains=NAME&token=TOKEN"
+```
+
+Run `sudo systemctl restart kittycam`, then go on with step 3, where `KITTYCAM_ROUTER=manual`
+goes in that same file. Pair with `sudo kittycam pair`.
+
 ## Every day
 | To | Run on the Pi |
 |---|---|
