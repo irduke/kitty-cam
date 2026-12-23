@@ -1,6 +1,7 @@
 //! The kitty-cam API and web app, served over HTTP.
 
 pub mod camera;
+pub mod command_camera;
 pub mod test_pattern;
 pub mod viewers;
 

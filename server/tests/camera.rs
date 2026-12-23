@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use kittycam::{
     camera::{Camera, Frame},
+    command_camera::CommandCamera,
     test_pattern::TestPattern,
 };
 use tokio::{
@@ -19,6 +20,87 @@ const KEYFRAME_SLICE: u8 = 5;
 async fn test_pattern_behaves_like_a_camera() {
     // Longer than one loop of the clip, so that the join is covered too.
     behaves_like_a_camera(&TestPattern::start(), Duration::from_secs(3)).await;
+}
+
+#[tokio::test]
+async fn a_command_behaves_like_a_camera() {
+    let camera = CommandCamera::start(ffmpeg("-t 60", "-x264-params keyint=15:repeat-headers=1"));
+    behaves_like_a_camera(&camera, Duration::from_secs(3)).await;
+}
+
+#[tokio::test]
+async fn pictures_made_of_several_slices_stay_whole() {
+    let several = "-x264-params keyint=15:repeat-headers=1:slices=4:aud=0";
+    let camera = CommandCamera::start(ffmpeg("-t 60", several));
+    behaves_like_a_camera(&camera, Duration::from_secs(3)).await;
+}
+
+#[tokio::test]
+async fn a_command_that_stops_is_started_again() {
+    let short = CommandCamera::start(ffmpeg("-t 0.5", "-x264-params keyint=15:repeat-headers=1"));
+    let mut frames = short.watch();
+    let mut last = next(&mut frames).await;
+    for _ in 0..40 {
+        let frame = next(&mut frames).await;
+        assert!(
+            last.timestamp < frame.timestamp,
+            "timestamps always increase"
+        );
+        last = frame;
+    }
+}
+
+#[tokio::test]
+async fn a_command_that_cannot_run_is_not_the_end() {
+    let camera = CommandCamera::start(vec!["/no/such/camera".into()]);
+    let silence = timeout(Duration::from_secs(2), camera.watch().recv()).await;
+    assert!(
+        silence.is_err(),
+        "viewers wait for the camera to be plugged in"
+    );
+}
+
+#[tokio::test]
+async fn the_command_ends_with_the_camera() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let pid_file = dir.path().join("pid");
+    let script = format!("echo $$ > {}; exec sleep 60", pid_file.display());
+    let camera = CommandCamera::start(vec!["sh".into(), "-c".into(), script]);
+    let pid = wait_for(|| {
+        std::fs::read_to_string(&pid_file)
+            .ok()
+            .filter(|pid| pid.ends_with('\n'))
+    })
+    .await;
+    let process = std::path::PathBuf::from("/proc").join(pid.trim());
+    assert!(process.exists());
+    drop(camera);
+    wait_for(|| (!process.exists()).then_some(())).await;
+}
+
+/// A command that films a moving picture in real time.
+fn ffmpeg(length: &str, encoding: &str) -> Vec<String> {
+    format!(
+        "ffmpeg -loglevel error -re -f lavfi {length} -i testsrc2=size=320x180:rate=30 \
+         -pix_fmt yuv420p -c:v libx264 -profile:v baseline -tune zerolatency {encoding} \
+         -flush_packets 1 -f h264 -"
+    )
+    .split_whitespace()
+    .map(str::to_owned)
+    .collect()
+}
+
+async fn wait_for<T>(mut check: impl FnMut() -> Option<T>) -> T {
+    timeout(Duration::from_secs(5), async {
+        loop {
+            if let Some(found) = check() {
+                return found;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("it happens in time")
 }
 
 async fn behaves_like_a_camera(camera: &dyn Camera, watch_for: Duration) {
