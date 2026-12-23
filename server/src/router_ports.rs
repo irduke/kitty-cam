@@ -1,12 +1,12 @@
 //! Opens the home router's ports to the Pi, only while someone may be on their way in.
 
-use std::{io, time::Duration};
+use std::{convert::Infallible, io, time::Duration};
 
 use tokio::time::timeout;
 
-use crate::wanted::until;
+use crate::{problem_log::ProblemLog, wanted::until};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Protocol {
     Tcp,
     Udp,
@@ -27,11 +27,14 @@ pub trait Router: Send + Sync + 'static {
 
 /// How long the ports stay open if this machine dies.
 const LEASE: Duration = Duration::from_secs(60 * 60);
-const REPEAT_AFTER: Duration = Duration::from_secs(30 * 60);
+/// Renewing this often also opens the ports again after the router has restarted, or this machine
+/// has a new address.
+const RENEW_AFTER: Duration = Duration::from_secs(5 * 60);
 const RETRY_AFTER: Duration = Duration::from_secs(60);
 
-/// Keeps `port` open for both protocols while `wanted`, and closed otherwise. Never returns.
-pub async fn guard(router: impl Router, port: u16, wanted: impl Fn() -> bool + Send) {
+/// Keeps `port` open for both protocols while `wanted`, and closed otherwise.
+pub async fn guard(router: impl Router, port: u16, wanted: impl Fn() -> bool + Send) -> Infallible {
+    let mut log = ProblemLog::default();
     loop {
         let is_wanted = wanted();
         let result = match is_wanted {
@@ -39,10 +42,19 @@ pub async fn guard(router: impl Router, port: u16, wanted: impl Fn() -> bool + S
             false => close(&router, port).await,
         };
         let pause = match result {
-            Ok(()) => REPEAT_AFTER,
+            Ok(()) => {
+                log.solved();
+                if is_wanted {
+                    RENEW_AFTER
+                } else {
+                    Duration::MAX
+                }
+            }
             Err(problem) => {
                 let action = if is_wanted { "open" } else { "close" };
-                eprintln!("cannot {action} port {port} on the router: {problem}, trying again");
+                log.log(format!(
+                    "cannot {action} port {port} on the router: {problem}, trying again"
+                ));
                 RETRY_AFTER
             }
         };
@@ -57,9 +69,7 @@ async fn open(router: &impl Router, port: u16) -> io::Result<()> {
     tcp.and(udp)
 }
 
-/// Closes `port` for both protocols. Call this before the service ends, once `guard` has been
-/// dropped.
-pub async fn close(router: &impl Router, port: u16) -> io::Result<()> {
+async fn close(router: &impl Router, port: u16) -> io::Result<()> {
     let tcp = router.close(Protocol::Tcp, port).await;
     let udp = router.close(Protocol::Udp, port).await;
     tcp.and(udp)

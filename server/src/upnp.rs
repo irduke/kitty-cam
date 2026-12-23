@@ -1,25 +1,30 @@
 //! Asks the home router to open ports over UPnP, which most routers understand.
 
+mod default_route;
 #[cfg(test)]
-mod fake_gateway;
+pub mod fake_gateway;
+mod search;
 
 use std::{
-    io,
+    collections::HashSet,
+    io::{self, ErrorKind},
     net::{IpAddr, SocketAddr},
     sync::Arc,
     time::Duration,
 };
 
 use igd_next::{
-    AddPortError, PortMappingEntry, PortMappingProtocol, RemovePortError, SearchOptions,
-    aio::{
-        Gateway,
-        tokio::{Tokio, search_gateway},
-    },
+    AddPortError, GetGenericPortMappingEntryError, PortMappingEntry, PortMappingProtocol,
+    RemovePortError,
+    aio::{Gateway, tokio::Tokio},
 };
 use tokio::{net::UdpSocket, sync::Mutex};
 
-use crate::router_ports::{Protocol, Router};
+use self::search::Search;
+use crate::{
+    problem_log::ProblemLog,
+    router_ports::{Protocol, Router},
+};
 
 /// How the open ports are listed on the router's own settings page.
 const DESCRIPTION: &str = "kitty-cam";
@@ -31,48 +36,28 @@ const MOST_MAPPINGS: u32 = 200;
 const LONGEST_PROBLEM: usize = 200;
 
 /// The home router, wherever it is. Clones share what is known about it.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct UpnpRouter {
-    search_address: SocketAddr,
-    trusted: Vec<IpAddr>,
-    /// The router, unless it has not been found yet or has stopped answering.
-    found: Arc<Mutex<Option<Gateway<Tokio>>>>,
+    search: Search,
+    memory: Arc<Mutex<Memory>>,
 }
 
-impl Default for UpnpRouter {
-    fn default() -> Self {
-        let usual = SearchOptions::default();
-        Self::searching(usual.broadcast_address, usual.allowed_gateway_ips)
-    }
+#[derive(Default)]
+struct Memory {
+    /// The router, unless it has not been found yet or has stopped answering.
+    gateway: Option<Gateway<Tokio>>,
+    /// What this program opened and has not closed.
+    opened: HashSet<(Protocol, u16)>,
+    warnings: ProblemLog,
 }
 
 impl UpnpRouter {
-    /// Searches at `search_address`, and believes a router that says it is at one of the
-    /// `trusted` addresses even if the answer came from elsewhere.
-    fn searching(search_address: SocketAddr, trusted: Vec<IpAddr>) -> Self {
-        Self {
-            search_address,
-            trusted,
-            found: Arc::default(),
-        }
-    }
-
-    async fn gateway(&self) -> io::Result<Gateway<Tokio>> {
-        let mut found = self.found.lock().await;
-        if let Some(gateway) = &*found {
-            return Ok(gateway.clone());
-        }
-        let mut options = SearchOptions::default();
-        options.broadcast_address = self.search_address;
-        options.allowed_gateway_ips = self.trusted.clone();
-        let gateway = search_gateway(options).await.map_err(problem)?;
-        Ok(found.insert(gateway).clone())
-    }
-
-    /// Forgets the router if something went wrong, because it may have moved.
-    async fn check<T>(&self, result: io::Result<T>) -> io::Result<T> {
-        if result.is_err() {
-            *self.found.lock().await = None;
+    /// Closes what is still open. Call this before the program ends.
+    pub async fn close_opened(&self) -> io::Result<()> {
+        let opened = self.memory.lock().await.opened.clone();
+        let mut result = Ok(());
+        for (protocol, port) in opened {
+            result = result.and(self.close(protocol, port).await);
         }
         result
     }
@@ -80,24 +65,67 @@ impl UpnpRouter {
 
 impl Router for UpnpRouter {
     async fn open(&self, protocol: Protocol, port: u16, lease: Duration) -> io::Result<()> {
-        let gateway = self.gateway().await?;
-        self.check(open(&gateway, protocol.into(), port, lease).await)
-            .await
+        let mut memory = self.memory.lock().await;
+        let gateway = memory.gateway(&self.search).await?;
+        let result = open(&gateway, protocol.into(), port, lease).await;
+        match &result {
+            Ok(granted) => {
+                memory.opened.insert((protocol, port));
+                if *granted == FOR_GOOD {
+                    memory.warnings.log(format!(
+                        "the router only opens ports for good, so port {port} stays open if this \
+                         machine loses power"
+                    ));
+                }
+            }
+            Err(problem) if problem.kind() == ErrorKind::AddrInUse => {
+                memory.opened.remove(&(protocol, port));
+            }
+            Err(_) => {}
+        }
+        memory.check(result.map(drop))
     }
 
+    /// Leaves the port alone if another machine has it, or if the router cannot say whose it is
+    /// and this program did not open it. In that case a crash has left it open at worst until
+    /// its lease ends.
     async fn close(&self, protocol: Protocol, port: u16) -> io::Result<()> {
-        let gateway = self.gateway().await?;
-        self.check(close(&gateway, protocol.into(), port).await)
-            .await
+        let mut memory = self.memory.lock().await;
+        let gateway = memory.gateway(&self.search).await?;
+        let was_opened = memory.opened.contains(&(protocol, port));
+        let result = close(&gateway, protocol.into(), port, was_opened).await;
+        if result.is_ok() {
+            memory.opened.remove(&(protocol, port));
+        }
+        memory.check(result)
     }
 }
 
+impl Memory {
+    async fn gateway(&mut self, search: &Search) -> io::Result<Gateway<Tokio>> {
+        if let Some(gateway) = &self.gateway {
+            return Ok(gateway.clone());
+        }
+        let gateway = search.run().await?;
+        Ok(self.gateway.insert(gateway).clone())
+    }
+
+    /// Forgets the router if something went wrong, because it may have moved.
+    fn check(&mut self, result: io::Result<()>) -> io::Result<()> {
+        if result.is_err() {
+            self.gateway = None;
+        }
+        result
+    }
+}
+
+/// Returns the lease that the router agreed to, in seconds.
 async fn open(
     gateway: &Gateway<Tokio>,
     protocol: PortMappingProtocol,
     port: u16,
     lease: Duration,
-) -> io::Result<()> {
+) -> io::Result<u32> {
     let here = SocketAddr::new(address_facing(gateway).await?, port);
     let mut lease = u32::try_from(lease.as_secs()).unwrap_or(u32::MAX);
     let add = |lease| gateway.add_port(protocol, port, here, lease, DESCRIPTION);
@@ -105,10 +133,10 @@ async fn open(
         match add(lease).await {
             Err(AddPortError::OnlyPermanentLeasesSupported) => lease = FOR_GOOD,
             Err(AddPortError::PortInUse) => make_room(gateway, protocol, port, here.ip()).await?,
-            result => return result.map_err(problem),
+            result => return result.map(|()| lease).map_err(problem),
         }
     }
-    add(lease).await.map_err(problem)
+    add(lease).await.map(|()| lease).map_err(problem)
 }
 
 /// Removes a mapping from before this machine changed address, but not another machine's.
@@ -118,26 +146,34 @@ async fn make_room(
     port: u16,
     here: IpAddr,
 ) -> io::Result<()> {
-    match find_mapping(gateway, protocol, port).await {
-        Some(mapping) if !is_ours(&mapping, here) => Err(problem(format!(
+    let user = match find_mapping(gateway, protocol, port).await {
+        Listed::Mapping(mapping) if is_ours(&mapping, here) => {
+            return remove(gateway, protocol, port).await;
+        }
+        Listed::Mapping(mapping) => format!(
             "{} uses the port for {:?}",
             mapping.internal_client, mapping.port_mapping_description
-        ))),
-        Some(_) => remove(gateway, protocol, port).await,
-        None => Err(problem("another machine uses the port")),
-    }
+        ),
+        Listed::Nothing | Listed::Unknown => "another machine uses the port".to_owned(),
+    };
+    Err(io::Error::new(ErrorKind::AddrInUse, problem(user)))
 }
 
 async fn close(
     gateway: &Gateway<Tokio>,
     protocol: PortMappingProtocol,
     port: u16,
+    was_opened: bool,
 ) -> io::Result<()> {
     let here = address_facing(gateway).await?;
-    match find_mapping(gateway, protocol, port).await {
-        Some(mapping) if !is_ours(&mapping, here) => Ok(()),
-        // Some routers do not list their mappings, so try even if there seems to be none.
-        _ => remove(gateway, protocol, port).await,
+    let is_ours = match find_mapping(gateway, protocol, port).await {
+        Listed::Mapping(mapping) => is_ours(&mapping, here),
+        // Some routers leave out mappings.
+        Listed::Nothing | Listed::Unknown => was_opened,
+    };
+    match is_ours {
+        true => remove(gateway, protocol, port).await,
+        false => Ok(()),
     }
 }
 
@@ -152,19 +188,32 @@ async fn remove(
     }
 }
 
+/// What the router's list says about a port.
+enum Listed {
+    Mapping(PortMappingEntry),
+    Nothing,
+    /// The router did not show its whole list.
+    Unknown,
+}
+
 async fn find_mapping(
     gateway: &Gateway<Tokio>,
     protocol: PortMappingProtocol,
     port: u16,
-) -> Option<PortMappingEntry> {
+) -> Listed {
     for index in 0..MOST_MAPPINGS {
-        // The first error means the end of the list.
-        let mapping = gateway.get_generic_port_mapping_entry(index).await.ok()?;
-        if mapping.protocol == protocol && mapping.external_port == port {
-            return Some(mapping);
+        match gateway.get_generic_port_mapping_entry(index).await {
+            Ok(mapping) if mapping.protocol == protocol && mapping.external_port == port => {
+                return Listed::Mapping(mapping);
+            }
+            Ok(_) => {}
+            Err(GetGenericPortMappingEntryError::SpecifiedArrayIndexInvalid) => {
+                return Listed::Nothing;
+            }
+            Err(_) => return Listed::Unknown,
         }
     }
-    None
+    Listed::Unknown
 }
 
 fn is_ours(mapping: &PortMappingEntry, here: IpAddr) -> bool {
@@ -196,18 +245,14 @@ impl From<Protocol> for PortMappingProtocol {
 
 #[cfg(test)]
 mod tests {
+    use tokio::time::timeout;
+
     use super::{
-        fake_gateway::{FakeGateway, Mapping},
+        fake_gateway::{FakeGateway, Mapping, start},
         *,
     };
 
     const HOUR: Duration = Duration::from_secs(60 * 60);
-
-    async fn start() -> (FakeGateway, UpnpRouter) {
-        let (gateway, address) = FakeGateway::start().await;
-        let this_machine = "127.0.0.1".parse().unwrap();
-        (gateway, UpnpRouter::searching(address, vec![this_machine]))
-    }
 
     fn mapping(protocol: &str, client: &str, description: &str, lease: &str) -> Mapping {
         Mapping {
@@ -283,5 +328,66 @@ mod tests {
         assert!(problem.to_string().contains("Photo server"), "{problem}");
         router.close(Protocol::Tcp, 443).await.unwrap();
         assert_eq!(gateway.settings().mappings, [theirs]);
+    }
+
+    #[tokio::test]
+    async fn never_closes_a_port_that_may_belong_to_another_machine() {
+        let theirs = mapping("TCP", "192.168.1.30", "Photo server", "0");
+        let mut game = mapping("UDP", "192.168.1.40", "Game", "0");
+        game.port = "3074".into();
+        for (others, list_breaks_at) in [(0, Some(0)), (1, Some(1)), (300, None)] {
+            let (gateway, router) = start().await;
+            let mappings = [vec![game.clone(); others], vec![theirs.clone()]].concat();
+            gateway.settings().mappings = mappings.clone();
+            gateway.settings().list_breaks_at = list_breaks_at;
+            router.close(Protocol::Tcp, 443).await.unwrap();
+            assert_eq!(gateway.settings().mappings, mappings);
+        }
+    }
+
+    #[tokio::test]
+    async fn closes_what_it_opened_even_if_the_router_lists_nothing() {
+        let (gateway, router) = start().await;
+        gateway.settings().list_breaks_at = Some(0);
+        router.open(Protocol::Tcp, 443, HOUR).await.unwrap();
+        router.close(Protocol::Tcp, 443).await.unwrap();
+        assert!(gateway.settings().mappings.is_empty());
+    }
+
+    #[tokio::test]
+    async fn no_longer_closes_a_port_that_another_machine_has_taken() {
+        let (gateway, router) = start().await;
+        gateway.settings().list_breaks_at = Some(0);
+        router.open(Protocol::Tcp, 443, HOUR).await.unwrap();
+        let theirs = mapping("TCP", "192.168.1.30", "Photo server", "0");
+        gateway.settings().mappings = vec![theirs.clone()];
+        router.open(Protocol::Tcp, 443, HOUR).await.unwrap_err();
+        router.close(Protocol::Tcp, 443).await.unwrap();
+        assert_eq!(gateway.settings().mappings, [theirs]);
+    }
+
+    #[tokio::test]
+    async fn finds_a_router_that_only_answers_searches_for_everyone() {
+        let (gateway, mut router) = start().await;
+        router.search.port = 1;
+        router.open(Protocol::Tcp, 443, HOUR).await.unwrap();
+        assert_eq!(gateway.settings().mappings.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn is_not_fooled_or_held_up_by_a_machine_that_poses_as_the_router() {
+        let (gateway, mut router) = start().await;
+        let (impostor, address) = FakeGateway::start_at([127, 0, 0, 2].into()).await;
+        router.search.everyone = address;
+        router.open(Protocol::Tcp, 443, HOUR).await.unwrap();
+        assert_eq!(gateway.settings().mappings.len(), 1);
+
+        let (_, mut router) = start().await;
+        router.search.port = 1;
+        router.search.everyone = address;
+        let open = router.open(Protocol::Tcp, 443, HOUR);
+        let opened = timeout(Duration::from_secs(1), open).await;
+        assert!(opened.is_err(), "the real router did not answer");
+        assert_eq!(impostor.settings().mappings, []);
     }
 }

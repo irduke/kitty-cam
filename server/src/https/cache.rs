@@ -4,6 +4,7 @@
 use std::io;
 
 use async_trait::async_trait;
+use rustls::{crypto::aws_lc_rs::sign::any_ecdsa_type, pki_types::PrivatePkcs8KeyDer};
 use rustls_acme::{AccountCache, CertCache};
 
 use crate::private_files::PrivateFiles;
@@ -38,7 +39,14 @@ impl AccountCache for Cache {
         _contact: &[String],
         authority: &str,
     ) -> io::Result<Option<Vec<u8>>> {
-        self.0.read(&account_name(authority))
+        let name = account_name(authority);
+        let account = self.0.read(&name)?.filter(|account| is_key(account));
+        if let Some(account) = &account {
+            // If this fails, so would saving a certificate, and then every restart of the service
+            // would order another one.
+            self.0.write(&name, account)?;
+        }
+        Ok(account)
     }
 
     async fn store_account(
@@ -49,6 +57,10 @@ impl AccountCache for Cache {
     ) -> io::Result<()> {
         self.0.write(&account_name(authority), account)
     }
+}
+
+fn is_key(account: &[u8]) -> bool {
+    any_ecdsa_type(&PrivatePkcs8KeyDer::from(account).into()).is_ok()
 }
 
 fn certificate_name(domains: &[String], authority: &str) -> String {

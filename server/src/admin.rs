@@ -9,6 +9,7 @@ use std::{
         net::{UnixListener, UnixStream},
     },
     path::Path,
+    sync::Arc,
     thread,
     time::Duration,
 };
@@ -19,12 +20,18 @@ use url::Url;
 
 use crate::{
     access::{Access, RevokeError},
+    https::Certificate,
     private_files::unless_missing,
 };
 
 const SOCKET: &str = "admin.sock";
 const MAX_COMMAND_SIZE: u64 = 4096;
 const PATIENCE: Duration = Duration::from_secs(5);
+
+const NO_CERTIFICATE: &str = "
+
+There is no certificate yet, so the link does not open. Getting one takes about a minute.
+If it takes longer, the log of the service says why.";
 
 #[derive(Serialize, Deserialize)]
 pub enum Command {
@@ -52,12 +59,17 @@ pub fn send(data_dir: &Path, command: &Command) -> io::Result<String> {
     serde_json::from_slice::<Reply>(&reply)?.map_err(io::Error::other)
 }
 
-/// Starts obeying commands. Only the user that runs the service can give them.
-pub fn listen(data_dir: &Path, access: Access) -> io::Result<()> {
+/// Starts obeying commands. Only the user that runs the service can give them. `certificate` is
+/// what phones need to see first, if anything.
+pub fn listen(
+    data_dir: &Path,
+    access: Access,
+    certificate: Option<Arc<Certificate>>,
+) -> io::Result<()> {
     let listener = private_socket(data_dir)?;
     thread::spawn(move || {
         for owner in listener.incoming() {
-            let answered = owner.and_then(|owner| answer(&owner, &access));
+            let answered = owner.and_then(|owner| answer(&owner, &access, certificate.as_deref()));
             if let Err(error) = answered {
                 eprintln!("A command failed: {error}");
                 // Some errors, such as too many open files, would only repeat at once.
@@ -87,17 +99,27 @@ fn private_socket(data_dir: &Path) -> io::Result<UnixListener> {
     Ok(listener)
 }
 
-fn answer(owner: &UnixStream, access: &Access) -> io::Result<()> {
+fn answer(
+    owner: &UnixStream,
+    access: &Access,
+    certificate: Option<&Certificate>,
+) -> io::Result<()> {
     owner.set_read_timeout(Some(PATIENCE))?;
     owner.set_write_timeout(Some(PATIENCE))?;
     let command = serde_json::from_reader(owner.take(MAX_COMMAND_SIZE))?;
-    serde_json::to_writer(owner, &obey(command, access))?;
+    serde_json::to_writer(owner, &obey(command, access, certificate))?;
     Ok(())
 }
 
-fn obey(command: Command, access: &Access) -> Reply {
+fn obey(command: Command, access: &Access, certificate: Option<&Certificate>) -> Reply {
     match command {
-        Command::Pair => invitation(access.origin(), &access.new_pairing_code()),
+        Command::Pair => {
+            let mut reply = invitation(access.origin(), &access.new_pairing_code())?;
+            if certificate.is_some_and(|certificate| !certificate.is_ready()) {
+                reply.push_str(NO_CERTIFICATE);
+            }
+            Ok(reply)
+        }
         Command::Phones => Ok(access.phones().join("\n")),
         Command::Revoke { name } => match access.revoke(&name) {
             Ok(()) => Ok(format!("{name:?} can no longer watch.")),
