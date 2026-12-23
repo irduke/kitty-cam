@@ -30,6 +30,10 @@ pass on that exact commit, then fast-forward `main` to it. GitHub cannot enforce
 private repo without a paid plan, so check it every time with `gh run list --branch <branch>`.
 
 ## Rules
+- The owner is the author of every commit, Claude is the co-author. Set this once in a new clone:
+  `git config author.name "Isaac Duke"` and
+  `git config author.email "89865565+irduke@users.noreply.github.com"`. Keep the `Co-Authored-By`
+  line.
 - Keep code clean: small modules with one job, clear names, no dead code, no `unsafe`, and
   comments only for what the code cannot say. Refactoring is part of every TDD loop.
 - Build one slice at a time, in order. Do not add code for later slices.
