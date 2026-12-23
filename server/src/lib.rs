@@ -11,6 +11,7 @@ pub mod https;
 pub mod pass;
 mod private_files;
 pub mod quality;
+pub mod remote;
 pub mod router_ports;
 pub mod serving;
 pub mod test_pattern;

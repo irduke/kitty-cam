@@ -14,7 +14,8 @@ use rustls::{
 use rustls_acme::acme::ACME_TLS_ALPN_NAME;
 use tokio::net::TcpListener;
 
-use self::certificate::{Certificate, Request};
+pub use self::certificate::Certificate;
+use self::certificate::Request;
 use crate::private_files::PrivateFiles;
 
 /// The directory of the authority whose certificates every phone trusts.
@@ -29,6 +30,8 @@ pub struct Settings {
     pub trusted_roots: RootCertStore,
     /// Where to keep the certificate and its key. Only this program's user can open it.
     pub directory: PathBuf,
+    /// Tells whether there is a certificate yet.
+    pub certificate: Arc<Certificate>,
 }
 
 impl Settings {
@@ -39,6 +42,7 @@ impl Settings {
             authority: LETS_ENCRYPT.into(),
             trusted_roots: webpki_roots::TLS_SERVER_ROOTS.iter().cloned().collect(),
             directory,
+            certificate: Arc::default(),
         }
     }
 }
@@ -54,8 +58,7 @@ pub async fn serve(
 ) -> io::Result<()> {
     let files = PrivateFiles::in_directory(&settings.directory)?;
     let provider = Arc::new(aws_lc_rs::default_provider());
-    let certificate = Arc::new(Certificate::default());
-    let server = server_tls(&provider, &certificate).map_err(io::Error::other)?;
+    let server = server_tls(&provider, &settings.certificate).map_err(io::Error::other)?;
     let client = client_tls(&provider, settings.trusted_roots).map_err(io::Error::other)?;
     let request = Request {
         domain: settings.domain,
@@ -64,7 +67,7 @@ pub async fn serve(
     };
     tokio::join!(
         connections::serve(listener, Arc::new(server), app),
-        certificate::keep(request, files, certificate, wanted),
+        certificate::keep(request, files, settings.certificate, wanted),
     );
     Ok(())
 }

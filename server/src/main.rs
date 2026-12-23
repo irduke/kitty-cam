@@ -14,12 +14,19 @@ use kittycam::{
     Asset,
     access::Access,
     admin::{self, Command},
+    remote::{self, Remote},
     router,
     test_pattern::TestPattern,
     viewers::Viewers,
 };
 use rust_embed::RustEmbed;
-use tokio::net::TcpListener;
+use tokio::{
+    net::TcpListener,
+    signal::{
+        ctrl_c,
+        unix::{SignalKind, signal},
+    },
+};
 use url::Url;
 
 #[derive(Parser)]
@@ -41,6 +48,8 @@ enum Task {
         /// Address that phones open the app at. Passkeys only work there.
         #[arg(long, default_value = "http://localhost:8080")]
         origin: Url,
+        #[command(flatten)]
+        remote: remote::Options,
     },
     /// Show a QR code that pairs a new phone.
     Pair,
@@ -66,7 +75,11 @@ fn find_asset(path: &str) -> Option<Asset> {
 fn main() -> ExitCode {
     let Args { data_dir, task } = Args::parse();
     let result = match task {
-        Task::Serve { addr, origin } => serve(&data_dir, addr, origin),
+        Task::Serve {
+            addr,
+            origin,
+            remote,
+        } => serve(&data_dir, addr, origin, remote),
         Task::Pair => command(&data_dir, &Command::Pair),
         Task::Phones => command(&data_dir, &Command::Phones),
         Task::Revoke { name } => command(&data_dir, &Command::Revoke { name }),
@@ -88,13 +101,35 @@ fn command(data_dir: &Path, command: &Command) -> io::Result<()> {
     Ok(())
 }
 
+/// Runs until the service is told to stop.
 #[tokio::main]
-async fn serve(data_dir: &Path, addr: SocketAddr, origin: Url) -> io::Result<()> {
+async fn serve(
+    data_dir: &Path,
+    addr: SocketAddr,
+    origin: Url,
+    options: remote::Options,
+) -> io::Result<()> {
+    let mut terminated = signal(SignalKind::terminate())?;
+    let stopped = async {
+        tokio::select! {
+            _ = terminated.recv() => Ok(()),
+            result = ctrl_c() => result,
+        }
+    };
+    let remote = Remote::for_origin(&origin, data_dir, options).map_err(io::Error::other)?;
     let listener = TcpListener::bind(addr).await?;
     let addr = listener.local_addr()?;
     let access = Access::open(data_dir, &origin, Arc::new(SystemTime::now))?;
     let viewers = Viewers::bind(addr, Arc::new(TestPattern::start())).await?;
-    admin::listen(data_dir, access.clone(), origin)?;
-    println!("kitty-cam listening on http://{addr}");
-    axum::serve(listener, router(find_asset, viewers, access)).await
+    let certificate = remote.as_ref().map(Remote::certificate);
+    admin::listen(data_dir, access.clone(), origin, certificate)?;
+    println!("kitty-cam listening on {addr}");
+    let app = router(find_asset, viewers.clone(), access.clone());
+    match remote {
+        Some(remote) => remote.serve(listener, app, access, viewers, stopped).await,
+        None => tokio::select! {
+            result = axum::serve(listener, app) => result,
+            result = stopped => result,
+        },
+    }
 }

@@ -1,6 +1,6 @@
 //! Opens the home router's ports to the Pi, only while someone may be on their way in.
 
-use std::{io, time::Duration};
+use std::{convert::Infallible, io, time::Duration};
 
 use tokio::time::timeout;
 
@@ -30,8 +30,8 @@ const LEASE: Duration = Duration::from_secs(60 * 60);
 const REPEAT_AFTER: Duration = Duration::from_secs(30 * 60);
 const RETRY_AFTER: Duration = Duration::from_secs(60);
 
-/// Keeps `port` open for both protocols while `wanted`, and closed otherwise. Never returns.
-pub async fn guard(router: impl Router, port: u16, wanted: impl Fn() -> bool + Send) {
+/// Keeps `port` open for both protocols while `wanted`, and closed otherwise.
+pub async fn guard(router: impl Router, port: u16, wanted: impl Fn() -> bool + Send) -> Infallible {
     loop {
         let is_wanted = wanted();
         let result = match is_wanted {

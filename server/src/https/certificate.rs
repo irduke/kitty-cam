@@ -121,6 +121,12 @@ pub struct Certificate {
     proof: watch::Sender<Option<Arc<ResolvesServerCertAcme>>>,
 }
 
+impl Certificate {
+    pub fn is_ready(&self) -> bool {
+        self.in_use.borrow().is_some()
+    }
+}
+
 impl ResolvesServerCert for Certificate {
     fn resolve(&self, hello: ClientHello) -> Option<Arc<CertifiedKey>> {
         let answer = match is_tls_alpn_challenge(&hello) {
@@ -204,10 +210,6 @@ mod tests {
             let certificate = Arc::clone(&self.certificate);
             tokio::spawn(keep(request, self.files(), certificate, move || wanted));
         }
-
-        fn has_certificate(&self) -> bool {
-            self.certificate.in_use.borrow().is_some()
-        }
     }
 
     fn certificate_until(year: i32) -> String {
@@ -233,7 +235,7 @@ mod tests {
         test.keep(true);
         sleep(Duration::from_secs(3)).await;
         assert_eq!(test.calls.load(SeqCst), 1);
-        assert!(!test.has_certificate());
+        assert!(!test.certificate.is_ready());
     }
 
     #[tokio::test]
@@ -242,7 +244,7 @@ mod tests {
         test.save(&certificate_until(4000)).await;
         test.keep(true);
         sleep(Duration::from_millis(500)).await;
-        assert!(test.has_certificate());
+        assert!(test.certificate.is_ready());
         assert_eq!(test.calls.load(SeqCst), 0);
     }
 
@@ -252,7 +254,7 @@ mod tests {
         test.save(&certificate_until(2021)).await;
         test.keep(true);
         sleep(Duration::from_millis(500)).await;
-        assert!(test.has_certificate());
+        assert!(test.certificate.is_ready());
         assert_eq!(test.calls.load(SeqCst), 1);
     }
 
