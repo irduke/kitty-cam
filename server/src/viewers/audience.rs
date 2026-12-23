@@ -10,8 +10,8 @@ use crate::{camera::Frame, pass::Pass};
 /// Enough for a household, and few enough for a Raspberry Pi to serve them all smoothly.
 const MAX_VIEWERS: usize = 8;
 
-/// A phone may watch in both Safari and the Home Screen app.
-const MAX_VIEWERS_PER_PASS: usize = 2;
+/// A passkey may be shared by a phone and a tablet, each with both Safari and the Home Screen app.
+const MAX_VIEWERS_PER_PASS: usize = 4;
 
 #[derive(Default)]
 pub struct Audience {
@@ -299,19 +299,24 @@ mod tests {
         let same_phone = party.watch(&flooding);
         for _ in 0..50 {
             party.invite(&flooding).unwrap();
-            assert_eq!(party.audience.members.len(), 1 + MAX_VIEWERS_PER_PASS);
+            assert!(party.audience.members.len() <= 1 + MAX_VIEWERS_PER_PASS);
         }
         let seen_by = party.who_sees(keyframe(0));
         assert!(seen_by.contains(&other) && seen_by.contains(&same_phone));
     }
 
     #[test]
-    fn a_phone_watches_twice_at_most_and_the_oldest_makes_way() {
+    fn devices_that_share_a_passkey_watch_together_until_the_oldest_makes_way() {
         let mut party = Party::new();
         let pass = Pass::new();
         let oldest = party.watch(&pass);
-        let (two, three) = (party.watch(&pass), party.watch(&pass));
-        assert_eq!(party.who_sees(keyframe(0)), [two, three]);
+        let others = [(); 3].map(|()| party.watch(&pass));
+        assert_eq!(party.who_sees(keyframe(0)).len(), 4);
+        let newest = party.watch(&pass);
+        assert_eq!(
+            party.who_sees(keyframe(30)),
+            [others.as_slice(), &[newest]].concat()
+        );
         assert!(party.phones[oldest].has_been_hung_up_on);
     }
 
