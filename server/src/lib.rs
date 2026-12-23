@@ -6,14 +6,16 @@ pub mod viewers;
 
 use axum::{
     Json, Router,
-    extract::Path,
-    http::{StatusCode, header},
+    extract::{Path, State},
+    http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
-    routing::get,
+    routing::{get, post},
 };
 use serde_json::json;
 
-use crate::viewers::Viewers;
+use crate::viewers::{UnusableOffer, Viewers};
+
+const SDP: &str = "application/sdp";
 
 /// A web app file, ready to send.
 pub struct Asset {
@@ -28,16 +30,18 @@ impl IntoResponse for Asset {
 }
 
 /// Builds the service. `find_asset` looks up a web app file by path, such as `index.html`.
-pub fn router(find_asset: fn(&str) -> Option<Asset>, _viewers: Viewers) -> Router {
+pub fn router(find_asset: fn(&str) -> Option<Asset>, viewers: Viewers) -> Router {
     let serve = move |path: &str| find_asset(path).ok_or(StatusCode::NOT_FOUND);
 
     Router::new()
         .route("/api/status", get(status))
+        .route("/api/stream", post(stream))
         .route("/", get(move || async move { serve("index.html") }))
         .route(
             "/{*path}",
             get(move |Path(path): Path<String>| async move { serve(&path) }),
         )
+        .with_state(viewers)
 }
 
 async fn status() -> impl IntoResponse {
@@ -45,4 +49,21 @@ async fn status() -> impl IntoResponse {
         [(header::CACHE_CONTROL, "no-store")],
         Json(json!({ "status": "online" })),
     )
+}
+
+async fn stream(
+    State(viewers): State<Viewers>,
+    headers: HeaderMap,
+    offer: String,
+) -> Result<impl IntoResponse, StatusCode> {
+    if headers
+        .get(header::CONTENT_TYPE)
+        .is_none_or(|kind| kind != SDP)
+    {
+        return Err(StatusCode::UNSUPPORTED_MEDIA_TYPE);
+    }
+    match viewers.add(&offer).await {
+        Ok(answer) => Ok((StatusCode::CREATED, [(header::CONTENT_TYPE, SDP)], answer)),
+        Err(UnusableOffer) => Err(StatusCode::BAD_REQUEST),
+    }
 }
