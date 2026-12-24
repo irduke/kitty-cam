@@ -33,6 +33,9 @@ pub trait Camera: Send + Sync + 'static {
 
     /// Changes the quality for every viewer. The first picture in it is a keyframe.
     fn set_quality(&self, quality: Quality);
+
+    /// Says whether anybody watches. A camera may rest while nobody does, and keeps its quality.
+    fn set_watched(&self, watched: bool);
 }
 
 /// About a second of video.
@@ -78,6 +81,8 @@ impl Camera for LiveCamera {
     fn set_quality(&self, quality: Quality) {
         self.quality.send_replace(quality);
     }
+
+    fn set_watched(&self, _watched: bool) {}
 }
 
 impl Drop for LiveCamera {

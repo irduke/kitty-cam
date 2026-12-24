@@ -176,11 +176,23 @@ mod tests {
     };
 
     /// A camera that films only what the test sends, and stops when the test drops its sender.
-    struct FakeCamera(broadcast::WeakSender<Frame>);
+    struct FakeCamera {
+        film: broadcast::WeakSender<Frame>,
+        watched: watch::Sender<bool>,
+    }
+
+    impl FakeCamera {
+        fn new(film: &broadcast::Sender<Frame>) -> Self {
+            Self {
+                film: film.downgrade(),
+                watched: watch::Sender::new(true),
+            }
+        }
+    }
 
     impl Camera for FakeCamera {
         fn watch(&self) -> broadcast::Receiver<Frame> {
-            let film = self.0.upgrade().expect("the test is still filming");
+            let film = self.film.upgrade().expect("the test is still filming");
             film.subscribe()
         }
 
@@ -189,6 +201,10 @@ mod tests {
         }
 
         fn set_quality(&self, _: Quality) {}
+
+        fn set_watched(&self, watched: bool) {
+            self.watched.send_replace(watched);
+        }
     }
 
     /// A phone watching over a real network connection.
@@ -292,7 +308,7 @@ mod tests {
     #[tokio::test]
     async fn resumes_at_a_keyframe_after_falling_behind_the_camera() {
         let camera = broadcast::Sender::new(2);
-        let viewers = serve(FakeCamera(camera.downgrade())).await;
+        let viewers = serve(FakeCamera::new(&camera)).await;
         let mut watching = Watching::start(&viewers).await;
         film_until(&camera, watching.until(has_a_picture)).await;
 
@@ -316,7 +332,7 @@ mod tests {
     #[tokio::test]
     async fn trouble_with_one_viewer_leaves_the_others_watching() {
         let camera = broadcast::Sender::new(2);
-        let viewers = serve(FakeCamera(camera.downgrade())).await;
+        let viewers = serve(FakeCamera::new(&camera)).await;
         let _never_connects = Watching::start(&viewers).await;
         let mut leaving = Watching::start(&viewers).await;
         let mut staying = Watching::start(&viewers).await;
@@ -345,7 +361,7 @@ mod tests {
     #[tokio::test]
     async fn revoking_a_pass_cuts_the_live_video() {
         let camera = broadcast::Sender::new(2);
-        let viewers = serve(FakeCamera(camera.downgrade())).await;
+        let viewers = serve(FakeCamera::new(&camera)).await;
         let pass = Pass::new();
         let mut watching = Watching::start_with(&viewers, pass.clone()).await;
         film_until(&camera, watching.until(has_a_picture)).await;
@@ -359,9 +375,54 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_camera_hears_whether_anybody_watches() {
+        let camera = broadcast::Sender::new(2);
+        let fake = FakeCamera::new(&camera);
+        let mut watched = fake.watched.subscribe();
+        let viewers = serve(fake).await;
+        hears(&mut watched, false, 1).await;
+
+        let lost = Pass::new();
+        let mut one = Watching::start_with(&viewers, lost.clone()).await;
+        hears(&mut watched, true, 1).await; // It has not connected yet.
+        let mut other = Watching::start(&viewers).await;
+        film_until(&camera, async {
+            tokio::join!(one.until(has_a_picture), other.until(has_a_picture));
+        })
+        .await;
+
+        lost.revoke();
+        film_until(&camera, one.until(|phone| phone.has_been_hung_up_on)).await;
+        assert!(*watched.borrow(), "the other phone still watches");
+
+        other.phone.hang_up();
+        other.until(|phone| phone.outbox.is_empty()).await;
+        hears(&mut watched, false, 1).await;
+    }
+
+    #[tokio::test]
+    async fn a_phone_that_never_connects_does_not_count_as_watching_for_long() {
+        let camera = broadcast::Sender::new(2);
+        let fake = FakeCamera::new(&camera);
+        let mut watched = fake.watched.subscribe();
+        let viewers = serve(fake).await;
+        let _never_connects = Watching::start(&viewers).await;
+        hears(&mut watched, true, 1).await;
+        hears(&mut watched, false, 15).await;
+    }
+
+    async fn hears(watched: &mut watch::Receiver<bool>, expected: bool, seconds: u64) {
+        let heard = watched.wait_for(|watched| *watched == expected);
+        timeout(Duration::from_secs(seconds), heard)
+            .await
+            .unwrap_or_else(|_| panic!("the camera is not told: watched = {expected}"))
+            .unwrap();
+    }
+
+    #[tokio::test]
     async fn nobody_can_watch_a_camera_that_has_stopped() {
         let camera = broadcast::Sender::new(2);
-        let viewers = serve(FakeCamera(camera.downgrade())).await;
+        let viewers = serve(FakeCamera::new(&camera)).await;
         let offer = Phone::new(viewers.address, Instant::now()).1;
         assert!(viewers.watch(&offer, Pass::new()).await.is_ok());
         let stopped = timeout(Duration::from_millis(100), viewers.stopped());

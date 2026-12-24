@@ -15,8 +15,8 @@ use kittycam::{
 };
 use tempfile::TempDir;
 use tokio::{
-    sync::broadcast::Receiver,
-    time::{Instant, sleep, timeout},
+    sync::broadcast::{Receiver, error::RecvError},
+    time::{Instant, advance, pause, resume, sleep, timeout},
 };
 
 #[tokio::test]
@@ -26,10 +26,24 @@ async fn test_pattern_changes_quality() {
 
 #[tokio::test]
 async fn a_command_changes_quality() {
+    changes_quality(&command_camera::start(in_any_quality())).await;
+}
+
+#[tokio::test]
+async fn test_pattern_can_change_quality_while_nobody_watches() {
+    can_change_quality_while_nobody_watches(&test_pattern::start()).await;
+}
+
+#[tokio::test]
+async fn a_command_can_change_quality_while_nobody_watches() {
+    can_change_quality_while_nobody_watches(&command_camera::start(in_any_quality())).await;
+}
+
+fn in_any_quality() -> Vec<String> {
     let command = "ffmpeg -loglevel error -re -f lavfi -i testsrc2=size={width}x{height}:rate=30 \
                    -pix_fmt yuv420p -c:v libx264 -profile:v baseline -tune zerolatency \
                    -b:v {bitrate} -g 15 -flush_packets 1 -f h264 -";
-    changes_quality(&command_camera::start(words(command))).await;
+    command.split_whitespace().map(str::to_owned).collect()
 }
 
 async fn changes_quality(camera: &dyn Camera) {
@@ -53,6 +67,36 @@ async fn changes_quality(camera: &dyn Camera) {
             assert!(changed.elapsed() < Duration::from_secs(3), "too slow");
         }
     }
+}
+
+/// Also when the camera rests meanwhile.
+async fn can_change_quality_while_nobody_watches(camera: &dyn Camera) {
+    let mut last = next(&mut camera.watch()).await;
+    camera.set_watched(false);
+    pause();
+    advance(Duration::from_secs(60)).await;
+    resume();
+    camera.set_quality(Quality::Low);
+    sleep(Duration::from_millis(100)).await;
+
+    let mut frames = camera.watch();
+    camera.set_watched(true);
+    let picture_to_start_with = async {
+        loop {
+            let frame = match frames.recv().await {
+                Err(RecvError::Lagged(_)) => continue, // It caught up with the clock.
+                frame => frame.expect("the camera keeps running"),
+            };
+            assert!(last.timestamp < frame.timestamp, "time never goes back");
+            last = frame;
+            if last.is_keyframe && size(&last) == "640x360" {
+                return;
+            }
+        }
+    };
+    timeout(Duration::from_secs(5), picture_to_start_with)
+        .await
+        .expect("a picture to start with, in the new quality");
 }
 
 /// A command that films only while no other one does, as cameras demand. It notes when it has filmed.
@@ -157,10 +201,6 @@ async fn a_failing_command_is_tried_at_once_in_a_new_quality() {
     camera.set_quality(Quality::Low);
     sleep(Duration::from_millis(200)).await;
     assert_eq!(fs::read_to_string(notes).unwrap(), "1280\n1280\n640\n");
-}
-
-fn words(command: &str) -> Vec<String> {
-    command.split_whitespace().map(str::to_owned).collect()
 }
 
 async fn next(frames: &mut Receiver<Frame>) -> Frame {

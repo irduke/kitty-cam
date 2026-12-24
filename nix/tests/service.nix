@@ -94,15 +94,10 @@ pkgs.testers.runNixOSTest {
     from pathlib import Path
 
     main_pid = "$(systemctl show --property MainPID --value kittycam)"
+    camera = f"pgrep --parent {main_pid}"
 
     start_all()
     pi.wait_for_unit("kittycam")
-
-    with subtest("a camera that dies is started again"):
-        camera = f"pgrep --parent {main_pid}"
-        first = pi.wait_until_succeeds(camera).strip()
-        pi.succeed(f"kill -KILL {first}")
-        pi.wait_until_succeeds(f"{camera} | grep -vx {first}")
 
     with subtest("a phone pairs and sees the camera"):
         # Browsers only allow passkeys on https or localhost. The video still goes straight to the Pi.
@@ -110,7 +105,24 @@ pkgs.testers.runNixOSTest {
         phone.wait_for_open_port(443)
         link = re.search(r"http\S+#pair=\S+", pi.succeed("kittycam pair"))
         assert link
-        phone.succeed(f"PAIRING_LINK='{link[0]}' playwright test -c ${e2e}/nixos --timeout 60000 --output /tmp/results >&2")
+        watch = f"PAIRING_LINK='{link[0]}' playwright test -c ${e2e}/nixos --timeout 240000 --output /tmp/results"
+        phone.succeed(f"({watch} && touch /tmp/finished) >/dev/console 2>&1 &")
+        phone.wait_for_file("/tmp/watching", timeout=90)
+
+    with subtest("a camera that dies is started again for whoever watches"):
+        first = pi.succeed(camera).strip()
+        pi.succeed(f"kill -KILL {first}")
+        pi.wait_until_succeeds(f"{camera} | grep -vx {first}", timeout=30)
+        phone.succeed("touch /tmp/after-watching")
+
+    with subtest("the camera rests while nobody watches, and films again for the next look"):
+        phone.wait_for_file("/tmp/gone", timeout=60)
+        problems = pi.succeed("journalctl -u kittycam").count("camera command")
+        pi.wait_until_fails(camera, timeout=90)
+        # A camera that fails is also gone for a moment, but the log says so.
+        assert pi.succeed("journalctl -u kittycam").count("camera command") == problems, "it failed instead"
+        phone.succeed("touch /tmp/after-gone")
+        phone.wait_for_file("/tmp/finished", timeout=60)
 
     with subtest("the firewall opens port 443 and nothing else"):
         rules = pi.succeed("iptables -S nixos-fw")

@@ -8,7 +8,7 @@ use kittycam::{
 };
 use tokio::{
     sync::broadcast::Receiver,
-    time::{Instant, timeout},
+    time::{Instant, advance, pause, resume, sleep, timeout},
 };
 
 const SPS: u8 = 7;
@@ -85,6 +85,91 @@ async fn everything_the_command_started_ends_with_the_camera() {
     assert_eq!(running(), 2);
     drop(camera);
     wait_for(|| (running() == 0).then_some(())).await;
+}
+
+#[tokio::test]
+async fn a_command_rests_once_nobody_has_watched_for_half_a_minute() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let pid_file = dir.path().join("pids");
+    let film = ffmpeg("-t 60", "-x264-params keyint=15:repeat-headers=1").join(" ");
+    let script = format!("sleep 60 & echo $$ $! >>{}; {film}", pid_file.display());
+    let camera = command_camera::start(vec!["sh".into(), "-c".into(), script]);
+    let runs = || std::fs::read_to_string(&pid_file).unwrap_or_default();
+    let running = || {
+        runs()
+            .split_whitespace()
+            .filter(|pid| is_running(pid))
+            .count()
+    };
+    next(&mut camera.watch()).await;
+
+    for _ in 0..2 {
+        camera.set_watched(false);
+        film_for(&camera, 25).await;
+        camera.set_watched(true);
+        film_for(&camera, 5).await;
+    }
+    assert_eq!(
+        (runs().lines().count(), running()),
+        (1, 2),
+        "short absences do not add up"
+    );
+
+    camera.set_watched(false);
+    for _ in 0..8 {
+        skip(5).await;
+        sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(
+        (runs().lines().count(), running()),
+        (1, 0),
+        "nobody watches it film"
+    );
+
+    let mut frames = camera.watch();
+    camera.set_watched(true);
+    assert!(next(&mut frames).await.is_keyframe);
+}
+
+#[tokio::test]
+async fn a_failing_command_is_not_tried_again_until_somebody_watches() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let notes = dir.path().join("notes");
+    let script = format!("echo run >>{}", notes.display());
+    let runs = || std::fs::read_to_string(&notes).map_or(0, |notes| notes.lines().count());
+    let camera = command_camera::start(vec!["sh".into(), "-c".into(), script]);
+    wait_for(|| (runs() > 0).then_some(())).await;
+
+    camera.set_watched(false);
+    sleep(Duration::from_millis(100)).await;
+    let before = runs();
+    for _ in 0..3 {
+        skip(20).await;
+        sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(runs(), before, "nobody needs it");
+
+    camera.set_watched(true);
+    let shorter_than_after_a_failure = Duration::from_millis(400);
+    let again = wait_for(|| (runs() > before).then_some(()));
+    timeout(shorter_than_after_a_failure, again)
+        .await
+        .expect("it runs at once for a viewer");
+}
+
+/// Lets the camera film for this long, in steps too short for it to be taken for a silent one.
+async fn film_for(camera: &dyn Camera, seconds: u64) {
+    for _ in 0..seconds / 5 {
+        skip(5).await;
+        next(&mut camera.watch()).await;
+    }
+}
+
+/// Moves the clock on without waiting. What the command does still takes real time.
+async fn skip(seconds: u64) {
+    pause();
+    advance(Duration::from_secs(seconds)).await;
+    resume();
 }
 
 /// Whether a process still runs, rather than only waiting for its parent to notice its end.
