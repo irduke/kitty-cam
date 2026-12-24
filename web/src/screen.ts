@@ -12,6 +12,7 @@ export function createScreen(
   player: Player,
   notice: HTMLElement,
   refreshPill: () => void,
+  hint: HTMLElement,
 ): ConnectingScreen {
   let hasWorked = false;
   return {
@@ -30,7 +31,10 @@ export function createScreen(
     lost() {
       player.clear();
       stage.dataset.state = 'lost';
-      notice.textContent = hasWorked ? 'Reconnecting…' : 'Video unavailable';
+      notice.textContent = hasWorked ? 'Reconnecting…' : 'Can’t reach the camera';
+      hint.textContent = hasWorked
+        ? 'Hang tight, no need to refresh.'
+        : 'Still trying. No need to refresh.';
       refreshPill();
     },
   };
