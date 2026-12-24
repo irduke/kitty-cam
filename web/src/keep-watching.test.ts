@@ -154,3 +154,36 @@ test('tries again with the new choice when its video does not arrive', async () 
   third.arrives();
   await vi.waitFor(() => expect(phone.log.at(-1)).toBe('live low'));
 });
+
+test('says at once when the shown video ends before the new one arrives', async () => {
+  const phone = choosing('high');
+  const first = await phone.call(0);
+  first.arrives();
+  await settle();
+  phone.choose('low');
+  const second = await phone.call(1);
+
+  first.ends();
+  await vi.waitFor(() => expect(phone.log).toContain('lost'));
+  second.arrives();
+  await vi.waitFor(() => expect(phone.log.at(-1)).toBe('live low'));
+  expect(phone.log).toContain('close high');
+});
+
+test('keeps the shown video when a connection fails that is no longer wanted', async () => {
+  const phone = choosing('high');
+  (await phone.call(0)).arrives();
+  await settle();
+  phone.choose('low');
+  const unwanted = await phone.call(1);
+  phone.choose('high');
+  unwanted.fails();
+  await settle();
+  expect(phone.log).toEqual(['live high']);
+
+  // It may connect again, although the shown video is already what is wanted.
+  for (const call of phone.calls.slice(2)) call.arrives();
+  await settle();
+  expect(phone.log.filter((line) => line.startsWith('live')).at(-1)).toBe('live high');
+  expect(phone.log).not.toContain('lost');
+});

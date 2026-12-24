@@ -58,6 +58,20 @@ test('data saver changes only the phone that asked for it, which remembers it', 
   await seesMovingPicture(phone.page, 5000);
 });
 
+test('data saver asks for Face ID when the login has ended meanwhile', async ({ phone: { page } }) => {
+  await seesMovingPicture(page, 5000);
+  await page.context().clearCookies(); // The video goes on, but another call needs a login.
+  await page.getByRole('switch', { name: 'Data saver' }).click();
+
+  const logIn = page.getByRole('button', { name: 'Open with Face ID' });
+  await expect(logIn).toBeVisible();
+  await expect(page.getByRole('main')).toHaveCSS('opacity', '1');
+  await logIn.click({ timeout: 5000 });
+  await expect(logIn).toBeHidden();
+  await expect.poll(() => videoWidth(page), { timeout: 8000 }).toBe(640);
+  await seesMovingPicture(page, 5000);
+});
+
 test('controls appear only with the video', async ({ newPhone: { page } }) => {
   await page.goto('/');
   await expect(page.getByRole('button', { name: 'Open with Face ID' })).toBeVisible();
