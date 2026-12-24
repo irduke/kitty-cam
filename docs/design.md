@@ -42,7 +42,8 @@ between phone and Pi, and no cloud software handles it.
     the home address.
   - *Video.* The Pi looks up its own name to learn the public address it must offer to phones.
 - **Polish (8).** Snapshots are made on the phone. Data saver asks for the small video, only for the
-  phone that taps it, which remembers the choice.
+  phone that taps it, which remembers the choice. The pictures carry the Pi's time of day, so the
+  phone can show when each was taken.
 
 ## Slices
 | # | Slice | First failing test | State |

@@ -3,7 +3,7 @@
 use std::{
     mem,
     net::SocketAddr,
-    time::{Duration, Instant, SystemTime},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use str0m::{
@@ -30,6 +30,9 @@ pub struct Viewer {
     addresses: Vec<SocketAddr>,
     phone_addresses: Vec<SocketAddr>,
     stage: Stage,
+    /// The time of day, since 1970, that the camera's timestamps count from. It is kept for the
+    /// whole call, so that setting the clock does not disturb how the pictures are spaced.
+    camera_start: Option<Duration>,
     rtc_wake_at: Instant,
     outbox: Vec<Transmit>,
 }
@@ -72,6 +75,7 @@ impl Viewer {
             stage: Stage::Connecting {
                 give_up_at: now + TIME_TO_CONNECT,
             },
+            camera_start: None,
             rtc_wake_at: now,
             outbox: vec![],
         };
@@ -146,7 +150,7 @@ impl Viewer {
         is_known || has_room
     }
 
-    pub fn show(&mut self, frame: &Frame, now: Instant, _wall_clock: SystemTime) {
+    pub fn show(&mut self, frame: &Frame, now: Instant, wall_clock: SystemTime) {
         if self.stage == Stage::WaitingForKeyframe && frame.is_keyframe {
             self.stage = Stage::Watching;
         }
@@ -156,9 +160,14 @@ impl Viewer {
         let Some(writer) = self.rtc.writer(self.video) else {
             return;
         };
+        let camera_start = *self.camera_start.get_or_insert_with(|| {
+            let since_1970 = wall_clock.duration_since(UNIX_EPOCH).unwrap_or_default();
+            since_1970.saturating_sub(frame.timestamp)
+        });
+        let taken = camera_start + frame.timestamp;
         let picture = &*frame.data;
         if writer
-            .write(self.format, now, frame.timestamp.into(), picture)
+            .write(self.format, now, taken.into(), picture)
             .is_err()
         {
             self.rtc.disconnect();
