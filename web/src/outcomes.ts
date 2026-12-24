@@ -15,7 +15,7 @@ export const outcomes: Record<PairingResult | LoginResult, Outcome> = {
   'name-taken': retry(
     'This name is taken. If this phone is already paired, reload to log in.',
   ),
-  'not-paired': retry('This phone is not paired. Scan a new pairing code on the Pi.'),
+  'not-paired': retry('This phone is not paired. Scan a new pairing code.'),
   'face-id-unfinished': retry('Face ID did not finish. Try again.'),
   unsupported: retry('Update this iPhone to use kitty-cam.'),
   failed: retry('That did not work. Try again.'),

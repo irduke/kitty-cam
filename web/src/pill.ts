@@ -15,7 +15,7 @@ export function createPill(element: HTMLElement, fetchState: () => Promise<PiSta
     const state = await fetchState();
     if (request !== latest) return; // A slow answer must not replace a newer one.
     element.dataset.state = state;
-    element.textContent = `Pi ${state}`;
+    element.textContent = state === 'online' ? 'Online' : 'Offline';
     if (state === 'offline') askAgain = setTimeout(refresh, ASK_AGAIN_AFTER_MS);
   };
 }

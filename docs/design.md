@@ -44,7 +44,7 @@ between phone and Pi, and no cloud software handles it.
 ## Slices
 | # | Slice | First failing test | State |
 |---|---|---|---|
-| 0 | Skeleton and automated checks | The page loads and shows "Pi online" | Done |
+| 0 | Skeleton and automated checks | The page loads and shows "Online" | Done |
 | 1 | Live video | A moving picture appears within 2 seconds | Done |
 | 2 | Reconnect | Video returns after the connection drops | Done |
 | 3 | Pairing | An expired or reused code is rejected | Done |
