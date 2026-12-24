@@ -21,19 +21,37 @@ export async function keepWatching(
   connect: () => Promise<Stream>,
   screen: Screen,
   pause: (ms: number) => Promise<void>,
-  _changed: () => Promise<void>,
+  changed: () => Promise<void>,
 ): Promise<never> {
+  const nextChange = follow(changed);
   let pauseMs = FIRST_PAUSE_MS;
+
+  /** Shows one video after another, as `changed` asks, until one is lost. */
+  async function watch() {
+    let shown: Stream | undefined;
+    try {
+      for (;;) {
+        const change = nextChange();
+        const stream = await connect();
+        if (change !== nextChange()) {
+          stream.close(); // It is no longer what is wanted.
+          continue;
+        }
+        screen.live(stream.video);
+        shown?.close();
+        shown = stream;
+        pauseMs = FIRST_PAUSE_MS;
+        await Promise.race([stream.ended, change]);
+        if (change === nextChange()) return;
+      }
+    } finally {
+      shown?.close();
+    }
+  }
+
   for (;;) {
     try {
-      const stream = await connect();
-      try {
-        screen.live(stream.video);
-        pauseMs = FIRST_PAUSE_MS;
-        await stream.ended;
-      } finally {
-        stream.close();
-      }
+      await watch();
     } catch (error) {
       console.error(error);
     }
@@ -41,4 +59,14 @@ export async function keepWatching(
     await pause(pauseMs);
     pauseMs = Math.min(pauseMs * 2, LONGEST_PAUSE_MS);
   }
+}
+
+/**
+ * Returns a function that gives the promise of the next change, the same one until that change.
+ * So `changed` is never asked again while an earlier answer is still to come.
+ */
+function follow(changed: () => Promise<void>): () => Promise<void> {
+  const listen = (): Promise<void> => changed().then(() => { next = listen(); });
+  let next = listen();
+  return () => next;
 }

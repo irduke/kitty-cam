@@ -17,7 +17,7 @@ export function createScreen(
   let hasWorked = false;
   return {
     connecting() {
-      if (notice.textContent) return;
+      if (notice.textContent || stage.dataset.state === 'live') return;
       stage.dataset.state = 'connecting';
       notice.textContent = 'Connecting…';
     },

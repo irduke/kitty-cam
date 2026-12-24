@@ -27,7 +27,11 @@ const notice = find('[role=alert]');
 const video = find<HTMLVideoElement>('video');
 const player = createPlayer(video, find('#play'), createControls(find('#controls')));
 const refreshPill = createPill(find('[role=status]'), () => fetchPiState(fetcher));
-const quality = createQualityChoice(localStorage);
+// Reached through functions, because a browser that blocks storage throws at the mere mention of it.
+const quality = createQualityChoice({
+  getItem: (key) => localStorage.getItem(key),
+  setItem: (key, value) => localStorage.setItem(key, value),
+});
 createDataSaver(find('#data-saver'), quality);
 const screen = createScreen(find('main'), player, notice, refreshPill, find('#hint'));
 

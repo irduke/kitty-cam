@@ -8,14 +8,14 @@ export class LoginNeeded extends Error {}
 export async function openStream(
   peer: RTCPeerConnection,
   fetcher: Fetcher,
-  _quality: Quality,
+  quality: Quality,
 ): Promise<MediaStream> {
   const received: MediaStream[] = [];
   peer.addEventListener('track', ({ streams }) => received.push(...streams));
   try {
     peer.addTransceiver('video', { direction: 'recvonly' });
     await peer.setLocalDescription();
-    const sdp = await exchangeOffer(peer.localDescription!.sdp, fetcher);
+    const sdp = await exchangeOffer(peer.localDescription!.sdp, quality, fetcher);
     await peer.setRemoteDescription({ type: 'answer', sdp });
     // Tracks are announced before the description counts as set, so none can follow.
     if (!received.length) throw new Error('The answer holds no video');
@@ -27,8 +27,8 @@ export async function openStream(
 }
 
 /** Sends the offer to the Pi and returns its answer. */
-async function exchangeOffer(offer: string, fetcher: Fetcher): Promise<string> {
-  const response = await fetcher('/api/stream', {
+async function exchangeOffer(offer: string, quality: Quality, fetcher: Fetcher): Promise<string> {
+  const response = await fetcher(`/api/stream?quality=${quality}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/sdp' },
     body: offer,
