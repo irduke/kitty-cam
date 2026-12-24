@@ -39,6 +39,13 @@ source then starts with `libcamerasrc`, for example:
 camera.source = "libcamerasrc ! video/x-raw,format=NV12,width=1280,height=720,framerate=30/1";
 ```
 
+A network camera that sends H.264 over RTSP needs a source like this, with its own address. Every
+user of the Pi can read it, so put no password in it.
+
+```nix
+camera.source = "rtspsrc location=rtsp://CAMERA/stream protocols=tcp latency=200 ! rtph264depay ! avdec_h264";
+```
+
 After rebuilding, put the secret link that keeps your name up to date in
 `/var/lib/kittycam/environment`, which stays out of the Nix store. Create it as root, for example
 with `sudo nano /var/lib/kittycam/environment`:

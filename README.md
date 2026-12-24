@@ -22,8 +22,13 @@ start of a GStreamer pipeline that gives raw video. For a USB camera:
 ./server/target/release/kittycam serve --camera 'v4l2src device=/dev/video0 ! image/jpeg,width=1280,height=720 ! jpegdec'
 ```
 
+A camera without MJPEG has `video/x-raw` in place of `image/jpeg`, and no `! jpegdec`.
+`--camera-rotation 180` turns the picture, and `--camera-frame-rate` sets fewer than 30 pictures a
+second.
+
 GStreamer is what the tests and a real camera need. Ubuntu packages it as `gstreamer1.0-tools` and
-`gstreamer1.0-plugins-base`, `-good` and `-ugly`.
+`gstreamer1.0-plugins-base`, `-good` and `-ugly`. A [network camera](docs/setup.md#2-switch-it-on)
+also needs `gstreamer1.0-libav`.
 
 Then, in another terminal, pair a browser with the link that `kittycam pair` prints:
 

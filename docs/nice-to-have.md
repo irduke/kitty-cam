@@ -11,5 +11,5 @@ Ideas for later. They are not part of a slice until they move into [the design](
 - [ ] **Retry logic, reviewed as a whole.** Video, camera, router and domain name each retry on their
       own. Check that they behave when several fail at once, such as after a power cut.
 - [ ] **Quality that fits by itself.** Each phone gets the sharp or the small video depending on its
-      connection, without anybody tapping the leaf. This builds on the leaf working for each phone on
-      its own, and comes after the owner has tried that.
+      connection, without anybody tapping the leaf. Today the leaf is each phone's own choice, which
+      it remembers. This comes after the owner has tried that.
