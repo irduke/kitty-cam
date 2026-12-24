@@ -18,7 +18,7 @@ test('says whether the Pi is online', async () => {
   const refreshed = refresh();
   answers[0]!('online');
   await refreshed;
-  expect(element.textContent).toBe('Pi online');
+  expect(element.textContent).toBe('Online');
   expect(element.dataset.state).toBe('online');
 });
 
@@ -28,7 +28,7 @@ test('ignores an old answer that arrives after a newer one', async () => {
   answers[1]!('online');
   answers[0]!('offline');
   await both;
-  expect(element.textContent).toBe('Pi online');
+  expect(element.textContent).toBe('Online');
 });
 
 test('asks again every three seconds while the Pi is offline', async () => {
@@ -43,7 +43,7 @@ test('asks again every three seconds while the Pi is offline', async () => {
   }
   answers[2]!('online');
   await vi.advanceTimersByTimeAsync(60_000);
-  expect(element.textContent).toBe('Pi online');
+  expect(element.textContent).toBe('Online');
   expect(answers).toHaveLength(3);
 });
 

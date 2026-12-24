@@ -7,10 +7,10 @@ test('the video returns by itself after the Pi restarts', async ({ pi, phone: { 
 
   await pi.switchOff();
   await readsNotice(page, 'Reconnecting…', 'Hang tight, no need to refresh.', 8000);
-  await expect(page.getByRole('status')).toHaveText('Pi offline');
+  await expect(page.getByRole('status')).toHaveText('Offline');
 
   await pi.switchOn();
   await expect(page.getByRole('alert')).toBeEmpty({ timeout: 8000 });
-  await expect(page.getByRole('status')).toHaveText('Pi online');
+  await expect(page.getByRole('status')).toHaveText('Online');
   await seesMovingPicture(page, 2000);
 });

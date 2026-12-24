@@ -12,7 +12,7 @@ test('revoking a lost phone cuts its video and nobody else’s', async ({ pi, ph
   await expect(open).toBeVisible({ timeout: 8000 });
   await open.click();
   await expect(lost.page.getByRole('alert')).toHaveText(
-    'This phone is not paired. Scan a new pairing code on the Pi.',
+    'This phone is not paired. Scan a new pairing code.',
   );
   await expect(lost.page.locator('#hint')).toBeHidden(); // It is no use while this phone cannot log in.
   expect(await pi.command('phones')).not.toContain('Lost iPhone');
