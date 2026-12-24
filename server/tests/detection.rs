@@ -1,0 +1,302 @@
+//! How a command's pictures reach the detector, and that the video never suffers from it.
+
+mod video;
+mod watcher;
+
+use std::{
+    error::Error,
+    path::Path,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+        mpsc,
+    },
+    thread,
+    time::Duration,
+};
+
+use kittycam::{
+    camera::Camera,
+    cats::{Cat, PICTURE_BYTES, Sighting},
+    command_camera,
+    quality::Quality,
+};
+use tempfile::TempDir;
+use tokio::{
+    sync::watch::{self, Receiver},
+    time::{sleep, timeout},
+};
+use video::{film, next, rest, skip, wait_for};
+use watcher::Watcher;
+
+const CAT: Cat = Cat {
+    x: 0.25,
+    y: 0.25,
+    width: 0.5,
+    height: 0.5,
+};
+
+type Seen = Result<Vec<Sighting>, Box<dyn Error>>;
+
+fn a_cat() -> Seen {
+    Ok(vec![Sighting {
+        cat: CAT,
+        score: 0.9,
+    }])
+}
+
+fn sh(script: &str) -> Vec<String> {
+    ["sh", "-c", script].map(str::to_owned).to_vec()
+}
+
+/// Shell that writes a picture of nothing but this character.
+fn picture(character: &str) -> String {
+    format!("head -c {PICTURE_BYTES} /dev/zero | tr '\\0' {character} >&3")
+}
+
+/// Films in the high quality, and takes about ten pictures a second.
+fn film_and_take_pictures() -> Vec<String> {
+    let (film, picture) = (film(), picture("a"));
+    sh(&format!(
+        "while {picture}; do sleep 0.1; done & exec {film}"
+    ))
+}
+
+fn lines(file: &Path) -> usize {
+    std::fs::read_to_string(file).map_or(0, |text| text.lines().count())
+}
+
+async fn shows(found: &mut Receiver<Vec<Cat>>, expected: &[Cat]) {
+    let limit = Duration::from_secs(8);
+    let shown = timeout(limit, found.wait_for(|cats| cats == expected)).await;
+    assert!(matches!(shown, Ok(Ok(_))), "{expected:?} in time");
+}
+
+#[tokio::test]
+async fn cats_are_looked_for_until_the_camera_rests() {
+    let looks = Arc::new(AtomicUsize::new(0));
+    let detector = {
+        let looks = Arc::clone(&looks);
+        Watcher(move |_: &[u8]| {
+            looks.fetch_add(1, Ordering::Relaxed);
+            a_cat()
+        })
+    };
+    let (send, mut found) = watch::channel(vec![]);
+    let camera = command_camera::start_with_cats(film_and_take_pictures(), detector, send);
+    shows(&mut found, &[CAT]).await;
+
+    rest(&camera).await;
+    shows(&mut found, &[]).await;
+    let before = looks.load(Ordering::Relaxed);
+    sleep(Duration::from_millis(500)).await;
+    assert_eq!(looks.load(Ordering::Relaxed), before, "it rests too");
+
+    camera.set_watched(Quality::High, true);
+    shows(&mut found, &[CAT]).await;
+}
+
+#[tokio::test]
+async fn a_cat_found_after_the_camera_went_to_rest_is_not_shown() {
+    let (looking, mut started) = tokio::sync::mpsc::unbounded_channel();
+    let (go_on, wait) = mpsc::channel::<()>();
+    let detector = Watcher(move |_: &[u8]| {
+        looking.send(()).unwrap();
+        let _ = wait.recv();
+        a_cat()
+    });
+    let (send, found) = watch::channel(vec![]);
+    let camera = command_camera::start_with_cats(film_and_take_pictures(), detector, send);
+    let look = timeout(Duration::from_secs(8), started.recv()).await;
+    look.expect("it looks").unwrap();
+    rest(&camera).await;
+    go_on.send(()).unwrap();
+    sleep(Duration::from_millis(500)).await;
+    assert_eq!(*found.borrow(), []);
+}
+
+#[tokio::test]
+async fn a_detector_in_trouble_does_not_disturb_the_video() {
+    tokio::join!(
+        trouble_does_not_disturb_the_video(|| Err("on purpose".into()), true),
+        trouble_does_not_disturb_the_video(|| panic!("on purpose"), true),
+        trouble_does_not_disturb_the_video(
+            || loop {
+                thread::park();
+            },
+            false
+        ),
+    );
+}
+
+/// The detector sees a cat, and then there is trouble. GStreamer ends when it cannot write its
+/// pictures, as the command does here.
+async fn trouble_does_not_disturb_the_video(trouble: fn() -> Seen, returns: bool) {
+    let dir = TempDir::new().unwrap();
+    let (runs, pictures) = (dir.path().join("runs"), dir.path().join("pictures"));
+    let script = format!(
+        "echo run >>{runs}
+         (while {picture}; do echo picture >>{pictures}; sleep 0.1; done; kill -KILL 0) &
+         {film} &
+         exec {film} >&0 </dev/null",
+        picture = picture("a"),
+        film = film(),
+        runs = runs.display(),
+        pictures = pictures.display(),
+    );
+    let mut looks = 0;
+    let detector = Watcher(move |_: &[u8]| {
+        looks += 1;
+        if looks == 1 { a_cat() } else { trouble() }
+    });
+    let (send, mut found) = watch::channel(vec![]);
+    let camera = command_camera::start_with_cats(sh(&script), detector, send);
+    camera.set_watched(Quality::Low, true);
+    shows(&mut found, &[CAT]).await;
+    if returns {
+        shows(&mut found, &[]).await;
+    }
+
+    let before = lines(&pictures);
+    let (mut high, mut low) = (camera.watch(Quality::High), camera.watch(Quality::Low));
+    for _ in 0..45 {
+        tokio::join!(next(&mut high), next(&mut low));
+    }
+    wait_for(|| (lines(&pictures) > before + 5).then_some(())).await;
+    assert_eq!(lines(&runs), 1, "it never started again");
+}
+
+#[tokio::test]
+async fn a_slow_detector_looks_at_the_newest_picture_next() {
+    let dir = TempDir::new().unwrap();
+    let taken = dir.path().join("taken");
+    let script = format!(
+        "(for name in a b c d e f; do {picture}; echo $name >>{taken}; done; sleep 60) &
+         exec {film}",
+        picture = picture("$name"),
+        taken = taken.display(),
+        film = film(),
+    );
+    let (send, mut looks) = tokio::sync::mpsc::unbounded_channel();
+    let (go_on, wait) = mpsc::channel::<()>();
+    let detector = Watcher(move |picture: &[u8]| {
+        send.send(picture[0]).unwrap();
+        let _ = wait.recv();
+        a_cat()
+    });
+    let found = watch::Sender::new(vec![]);
+    let _camera = command_camera::start_with_cats(sh(&script), detector, found);
+    wait_for(|| (lines(&taken) == 6).then_some(())).await;
+    sleep(Duration::from_millis(500)).await; // The end of the last one may still be in the pipe.
+    drop(go_on);
+    let first = looks.recv().await.unwrap();
+    let second = timeout(Duration::from_secs(8), looks.recv()).await;
+    if first != b'f' {
+        assert_eq!(second.expect("another look"), Some(b'f'));
+    }
+}
+
+/// The command stops in the middle of a picture.
+#[tokio::test]
+async fn the_detector_gets_only_whole_pictures_also_after_a_restart() {
+    let dir = TempDir::new().unwrap();
+    let runs = dir.path().join("runs");
+    let film = film().replace("-t 60", "-t 1");
+    let script = format!(
+        "echo run >>{runs}
+         run=$(wc -l <{runs})
+         ({picture}; head -c 1000 /dev/zero >&3) &
+         exec {film}",
+        picture = picture("$run"),
+        runs = runs.display(),
+    );
+    let (send, mut looks) = tokio::sync::mpsc::unbounded_channel();
+    let detector = Watcher(move |picture: &[u8]| {
+        let _ = send.send(picture.to_vec());
+        a_cat()
+    });
+    let found = watch::Sender::new(vec![]);
+    let _camera = command_camera::start_with_cats(sh(&script), detector, found);
+    for run in *b"12" {
+        let picture = timeout(Duration::from_secs(8), looks.recv()).await;
+        let picture = picture.expect("a picture in time").unwrap();
+        assert!(picture == [run; PICTURE_BYTES], "run {}", run as char);
+    }
+}
+
+#[tokio::test]
+async fn a_command_without_pictures_films_on() {
+    let dir = TempDir::new().unwrap();
+    let start = |name: &str, pictures: &str| {
+        let runs = dir.path().join(name);
+        // It ends at once if there is nowhere to write pictures to.
+        let script = format!(
+            ": >&3 && echo run >>{} && exec {} {pictures}",
+            runs.display(),
+            film()
+        );
+        let detector = Watcher(|_: &[u8]| panic!("there are no pictures"));
+        let found = watch::Sender::new(vec![]);
+        let camera = command_camera::start_with_cats(sh(&script), detector, found);
+        (runs, camera)
+    };
+    let (silent, closed) = (start("silent", ""), start("closed", "3>&-"));
+    for (_, camera) in [&silent, &closed] {
+        next(&mut camera.watch(Quality::High)).await;
+    }
+    for _ in 0..9 {
+        skip(5).await;
+        for (runs, camera) in [&silent, &closed] {
+            next(&mut camera.watch(Quality::High)).await;
+            assert_eq!(lines(runs), 1, "{runs:?}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_command_has_a_place_for_pictures_only_when_cats_are_looked_for() {
+    let dir = TempDir::new().unwrap();
+    let [plain, with_cats] = ["plain", "with-cats"].map(|name| dir.path().join(name));
+    let script = |notes: &Path| {
+        let notes = notes.display();
+        sh(&format!(
+            "test -e /proc/$$/fd/3 && echo yes >{notes} || echo no >{notes}; exec sleep 60"
+        ))
+    };
+    let detector = Watcher(|_: &[u8]| a_cat());
+    let found = watch::Sender::new(vec![]);
+    let _cameras = (
+        command_camera::start(script(&plain)),
+        command_camera::start_with_cats(script(&with_cats), detector, found),
+    );
+    for (notes, expected) in [(plain, "no\n"), (with_cats, "yes\n")] {
+        let answer = || {
+            std::fs::read_to_string(&notes)
+                .ok()
+                .filter(|answer| !answer.is_empty())
+        };
+        assert_eq!(wait_for(answer).await, expected, "{notes:?}");
+    }
+}
+
+#[tokio::test]
+async fn the_detector_gives_way_to_everything_else() {
+    let (send, mut priorities) = tokio::sync::mpsc::unbounded_channel();
+    let detector = Watcher(move |_: &[u8]| {
+        let _ = send.send(std::fs::read_to_string("/proc/thread-self/stat").unwrap());
+        a_cat()
+    });
+    let found = watch::Sender::new(vec![]);
+    let _camera = command_camera::start_with_cats(film_and_take_pictures(), detector, found);
+    let stat = timeout(Duration::from_secs(8), priorities.recv()).await;
+    let stat = stat.expect("a look in time").unwrap();
+    // After the name in brackets, which can be anything, it is the 17th.
+    let nice = stat
+        .rsplit(") ")
+        .next()
+        .unwrap()
+        .split(' ')
+        .nth(16)
+        .unwrap();
+    assert!(nice.parse::<i32>().unwrap() > 0, "{stat}");
+}

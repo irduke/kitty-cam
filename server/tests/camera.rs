@@ -1,6 +1,7 @@
 //! The behaviour every camera adapter must have.
 
 mod video;
+mod watcher;
 
 use std::time::Duration;
 
@@ -11,8 +12,12 @@ use kittycam::{
     quality::Quality,
     test_pattern,
 };
-use tokio::time::{Instant, advance, pause, resume, sleep, timeout};
-use video::{next, next_within};
+use tokio::{
+    sync::watch,
+    time::{Instant, sleep, timeout},
+};
+use video::{ffmpeg, film, film_for, next, next_within, rest, skip, wait_for};
+use watcher::Watcher;
 
 const SPS: u8 = 7;
 const PPS: u8 = 8;
@@ -33,6 +38,21 @@ async fn gstreamer_behaves_like_a_camera() {
     let source = "videotestsrc is-live=true ! video/x-raw,width=1280,height=720";
     let camera = gstreamer_camera::start(source.parse().unwrap(), Rotation::None, 30);
     behaves_like_a_camera(&camera, Duration::from_secs(3)).await;
+}
+
+#[tokio::test]
+async fn gstreamer_behaves_like_a_camera_while_it_looks_for_cats() {
+    let source = "videotestsrc is-live=true ! video/x-raw,width=1280,height=720";
+    let (found, looks) = watch::channel(vec![]);
+    let camera = gstreamer_camera::start_with_cats(
+        source.parse().unwrap(),
+        Rotation::None,
+        30,
+        Watcher(|_: &[u8]| Ok(vec![])),
+        found,
+    );
+    behaves_like_a_camera(&camera, Duration::from_secs(3)).await;
+    assert!(looks.has_changed().unwrap(), "it looks for them");
 }
 
 #[tokio::test]
@@ -288,66 +308,9 @@ impl UnreliableCamera {
     }
 }
 
-/// Leaves the camera alone until it rests.
-async fn rest(camera: &dyn Camera) {
-    camera.set_watched(Quality::High, false);
-    sleep(Duration::from_millis(50)).await; // It hears so before the clock moves.
-    film_for(camera, Quality::High, 25).await;
-    for _ in 0..3 {
-        skip(5).await;
-        sleep(Duration::from_millis(100)).await;
-    }
-}
-
-/// Lets the camera film for this long, in steps too short for it to be taken for a silent one.
-async fn film_for(camera: &dyn Camera, quality: Quality, seconds: u64) {
-    for _ in 0..seconds / 5 {
-        skip(5).await;
-        next(&mut camera.watch(quality)).await;
-    }
-}
-
-/// Moves the clock on without waiting. What the command does still takes real time.
-async fn skip(seconds: u64) {
-    pause();
-    advance(Duration::from_secs(seconds)).await;
-    resume();
-}
-
 /// Whether a process still runs, rather than only waiting for its parent to notice its end.
 fn is_running(pid: &str) -> bool {
     std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| !stat.contains(") Z "))
-}
-
-/// What a shell runs to film.
-fn film() -> String {
-    ffmpeg("-t 60", "-x264-params keyint=15:repeat-headers=1").join(" ")
-}
-
-/// A command that films a moving picture in real time.
-fn ffmpeg(length: &str, encoding: &str) -> Vec<String> {
-    format!(
-        "ffmpeg -loglevel error -re -f lavfi {length} -i testsrc2=size=320x180:rate=30 \
-         -pix_fmt yuv420p -c:v libx264 -profile:v baseline -tune zerolatency {encoding} \
-         -flush_packets 1 -f h264 -"
-    )
-    .split_whitespace()
-    .map(str::to_owned)
-    .collect()
-}
-
-/// Less than the 10 seconds after which a camera is taken for silent.
-async fn wait_for<T>(mut check: impl FnMut() -> Option<T>) -> T {
-    timeout(Duration::from_secs(8), async {
-        loop {
-            if let Some(found) = check() {
-                return found;
-            }
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    })
-    .await
-    .expect("it happens in time")
 }
 
 async fn behaves_like_a_camera(camera: &dyn Camera, watch_for: Duration) {

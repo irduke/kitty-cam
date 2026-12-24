@@ -21,6 +21,7 @@ use tokio::{
 
 use crate::{
     camera::{Feeds, Frame, LiveCamera},
+    cats::{Cat, Detector},
     h264::{Picture, Pictures},
 };
 
@@ -43,6 +44,18 @@ const LONGEST_FAREWELL: Duration = Duration::from_secs(1);
 /// Must be called within a Tokio runtime.
 pub fn start(command: Vec<String>) -> LiveCamera {
     LiveCamera::start(|frames, watched| keep_running(command, frames, watched))
+}
+
+/// Like `start`, for a command that also writes pictures to file descriptor 3, for `detector` to
+/// look at. They are raw, and `PICTURE_BYTES` long. `found` hears after every look which cats to
+/// show, and that there are none when the command ends. The video goes on whatever the detector
+/// does, and whether or not there are pictures.
+pub fn start_with_cats(
+    command: Vec<String>,
+    _detector: impl Detector,
+    _found: watch::Sender<Vec<Cat>>,
+) -> LiveCamera {
+    start(command)
 }
 
 async fn keep_running(
