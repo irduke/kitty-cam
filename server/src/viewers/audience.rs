@@ -1,6 +1,10 @@
 //! Everyone watching right now, and who may join them. Like `Viewer`, it does no networking.
 
-use std::{mem, net::SocketAddr, time::Instant};
+use std::{
+    mem,
+    net::SocketAddr,
+    time::{Instant, SystemTime},
+};
 
 use str0m::net::Transmit;
 
@@ -69,9 +73,10 @@ impl Audience {
         self.members.iter().any(|member| member.quality == quality)
     }
 
-    pub fn show(&mut self, quality: Quality, frame: &Frame, now: Instant) {
+    /// `wall_clock` is the time of day at `now`.
+    pub fn show(&mut self, quality: Quality, frame: &Frame, now: Instant, wall_clock: SystemTime) {
         for viewer in self.viewers_of(quality) {
-            viewer.show(frame, now);
+            viewer.show(frame, now, wall_clock);
         }
     }
 
@@ -130,7 +135,7 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
-    use crate::viewers::testing::{Phone, change, keyframe};
+    use crate::viewers::testing::{Phone, change, christmas, keyframe, rtp_time};
 
     const SERVER: &str = "192.0.2.1:8080";
 
@@ -139,6 +144,7 @@ mod tests {
         audience: Audience,
         phones: Vec<Phone>,
         now: Instant,
+        wall_clock: SystemTime,
     }
 
     impl Party {
@@ -147,6 +153,7 @@ mod tests {
                 audience: Audience::default(),
                 phones: vec![],
                 now: Instant::now(),
+                wall_clock: christmas(),
             }
         }
 
@@ -193,6 +200,7 @@ mod tests {
             let end = self.now + time;
             while self.now < end {
                 self.now += Duration::from_millis(5);
+                self.wall_clock += Duration::from_millis(5);
                 for phone in &mut self.phones {
                     phone.advance(self.now);
                     for packet in mem::take(&mut phone.outbox) {
@@ -220,7 +228,8 @@ mod tests {
 
         fn who_sees_in(&mut self, quality: Quality, frame: Frame) -> Vec<usize> {
             let before: Vec<_> = self.phones.iter().map(|p| p.pictures.len()).collect();
-            self.audience.show(quality, &frame, self.now);
+            self.audience
+                .show(quality, &frame, self.now, self.wall_clock);
             self.run_for(Duration::from_millis(33));
             (0..self.phones.len())
                 .filter(|index| self.phones[*index].pictures.len() > before[*index])
@@ -261,6 +270,25 @@ mod tests {
         assert_eq!(party.who_sees_in(Quality::High, change(2)), [high]);
         assert!(party.who_sees_in(Quality::Low, change(3)).is_empty());
         assert_eq!(party.who_sees_in(Quality::Low, keyframe(4)), [low]);
+    }
+
+    #[test]
+    fn a_phone_that_joins_later_gets_the_same_time_for_the_same_picture() {
+        let mut party = Party::new();
+        let early = party.watch(&Pass::new());
+        let began = party.wall_clock;
+        party.who_sees(keyframe(0));
+        let late = party.watch(&Pass::new());
+
+        let picture = keyframe(20);
+        let taken = began + picture.timestamp;
+        party.run_for(taken.duration_since(party.wall_clock).unwrap());
+        assert_eq!(party.who_sees(picture), [early, late]);
+
+        for phone in [early, late] {
+            let latest = party.phones[phone].rtp_times().pop();
+            assert_eq!(latest, Some(rtp_time(taken)));
+        }
     }
 
     #[test]

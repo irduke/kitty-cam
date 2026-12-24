@@ -3,7 +3,7 @@
 use std::{
     mem,
     net::SocketAddr,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
 use str0m::{
@@ -146,7 +146,7 @@ impl Viewer {
         is_known || has_room
     }
 
-    pub fn show(&mut self, frame: &Frame, now: Instant) {
+    pub fn show(&mut self, frame: &Frame, now: Instant, _wall_clock: SystemTime) {
         if self.stage == Stage::WaitingForKeyframe && frame.is_keyframe {
             self.stage = Stage::Watching;
         }
@@ -245,17 +245,18 @@ mod tests {
     use str0m::media::Direction;
 
     use super::*;
-    use crate::viewers::testing::{Phone, change, keyframe};
+    use crate::viewers::testing::{Phone, change, christmas, keyframe, rtp_time};
 
     const SERVER: &str = "192.0.2.1:8080";
     const SERVER_ON_ANOTHER_NETWORK: &str = "198.51.100.1:8080";
     const PHONE: &str = "192.0.2.2:5000";
 
-    /// A viewer and its phone, joined by a perfect network with its own clock.
+    /// A viewer and its phone, joined by a perfect network with its own clocks.
     struct Call {
         viewer: Viewer,
         phone: Phone,
         now: Instant,
+        wall_clock: SystemTime,
     }
 
     impl Call {
@@ -265,7 +266,12 @@ mod tests {
             let addresses = [SERVER_ON_ANOTHER_NETWORK, SERVER].map(|a| a.parse().unwrap());
             let (viewer, answer) = Viewer::from_offer(&offer, &addresses, now).unwrap();
             phone.accept(&answer);
-            Self { viewer, phone, now }
+            Self {
+                viewer,
+                phone,
+                now,
+                wall_clock: christmas(),
+            }
         }
 
         fn connected() -> Self {
@@ -278,6 +284,7 @@ mod tests {
             let end = self.now + time;
             while self.now < end {
                 self.now += Duration::from_millis(5);
+                self.wall_clock += Duration::from_millis(5);
                 self.phone.advance(self.now);
                 self.viewer.advance(self.now);
                 self.exchange_packets();
@@ -296,7 +303,7 @@ mod tests {
         }
 
         fn show(&mut self, frame: Frame) {
-            self.viewer.show(&frame, self.now);
+            self.viewer.show(&frame, self.now, self.wall_clock);
             self.run_for(Duration::from_millis(33));
         }
 
@@ -346,6 +353,28 @@ mod tests {
         call.run_for(Duration::from_secs(1));
         call.show(change(1));
         assert!(call.phone.keyframes_seen().is_empty());
+    }
+
+    #[test]
+    fn a_picture_carries_the_time_of_day_that_it_was_taken() {
+        let mut call = Call::connected();
+        let taken = call.wall_clock;
+        call.show(keyframe(100));
+        assert_eq!(call.phone.rtp_times(), [rtp_time(taken)]);
+    }
+
+    #[test]
+    fn pictures_keep_their_spacing_when_they_are_late_or_the_wall_clock_is_set() {
+        let mut call = Call::connected();
+        let first = call.wall_clock;
+        call.show(keyframe(100));
+        call.run_for(Duration::from_millis(20));
+        call.show(change(101));
+        call.wall_clock += Duration::from_secs(3600);
+        call.show(change(105));
+
+        let expected = [0, 33, 5 * 33].map(|ms| rtp_time(first + Duration::from_millis(ms)));
+        assert_eq!(call.phone.rtp_times(), expected);
     }
 
     #[test]

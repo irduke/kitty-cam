@@ -15,7 +15,7 @@ use std::{
     net::{IpAddr, SocketAddr},
     ops::ControlFlow,
     sync::Arc,
-    time::Instant,
+    time::{Instant, SystemTime},
 };
 
 use tokio::{
@@ -168,7 +168,7 @@ fn show(
     frame: Result<Frame, RecvError>,
 ) -> ControlFlow<()> {
     match frame {
-        Ok(frame) => audience.show(quality, &frame, Instant::now()),
+        Ok(frame) => audience.show(quality, &frame, Instant::now(), SystemTime::now()),
         Err(RecvError::Lagged(_)) => audience.skip_to_keyframe(quality),
         Err(RecvError::Closed) => return ControlFlow::Break(()),
     }
@@ -379,13 +379,14 @@ mod tests {
             camera.send(change(index)).unwrap();
         }
         sleep(Duration::from_millis(50)).await;
-        let resumed = keyframe(1010);
-        camera.send(resumed.clone()).unwrap();
+        camera.send(keyframe(1010)).unwrap();
 
+        // Connecting took far fewer pictures than this.
+        let many_pictures = keyframe(500).timestamp;
         watching
             .until(|phone| {
-                let latest = phone.pictures.last();
-                latest.is_some_and(|picture| Duration::from(picture.time) == resumed.timestamp)
+                let (first, latest) = (&phone.pictures[0], phone.pictures.last().unwrap());
+                Duration::from(latest.time - first.time) > many_pictures
             })
             .await;
         let seen = watching.phone.keyframes_seen();

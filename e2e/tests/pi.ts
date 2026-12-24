@@ -32,9 +32,14 @@ export class Pi {
     }).toPass({ timeout: 5000, intervals: [50] });
   }
 
+  /** Stops everything it does, without a word to anyone, until it is switched off. */
+  freeze() {
+    this.process!.kill('SIGSTOP');
+  }
+
   async switchOff() {
     const exited = once(this.process!, 'exit');
-    this.process!.kill('SIGKILL');
+    this.process!.kill('SIGKILL'); // Also ends it while frozen.
     await exited;
   }
 

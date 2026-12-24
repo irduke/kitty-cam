@@ -2,7 +2,7 @@
 
 use std::{
     net::SocketAddr,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use bytes::Bytes;
@@ -86,6 +86,12 @@ impl Phone {
         self.pictures.iter().map(MediaData::is_keyframe).collect()
     }
 
+    /// The time that each picture received so far was sent with, as a browser sees it.
+    pub fn rtp_times(&self) -> Vec<u32> {
+        let times = self.pictures.iter().map(|picture| picture.time.numer());
+        times.map(|time| time as u32).collect()
+    }
+
     fn drain(&mut self) {
         loop {
             match self.rtc.poll_output().unwrap() {
@@ -97,6 +103,18 @@ impl Phone {
             }
         }
     }
+}
+
+/// What the wall clock says when a test begins.
+pub fn christmas() -> SystemTime {
+    UNIX_EPOCH + Duration::from_secs(1_798_191_127)
+}
+
+/// A time of day as pictures carry it: 90 ticks for each millisecond since 1970, of which only the
+/// lowest 32 bits are sent.
+pub fn rtp_time(wall_clock: SystemTime) -> u32 {
+    let since_1970 = wall_clock.duration_since(UNIX_EPOCH).unwrap();
+    (since_1970.as_millis() * 90) as u32
 }
 
 const SPS_PPS_AND_KEYFRAME: &[u8] = &[
