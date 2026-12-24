@@ -36,6 +36,8 @@ pass on that exact commit, then fast-forward `main` to it. Check it every time w
   line.
 - Keep code clean: small modules with one job, clear names, no dead code, no `unsafe`, and
   comments only for what the code cannot say. Refactoring is part of every TDD loop.
+- Test only what we wrote: code, settings, patches and how we wire things together. Never test how
+  well somebody else's program or model works.
 - Build one slice at a time, in order. Do not add code for later slices.
 - The server is camera agnostic. Hardware sits behind a `Camera` trait, and code for a
   specific camera or Pi model stays inside its own adapter. Every adapter passes the same tests.
