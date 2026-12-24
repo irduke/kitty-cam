@@ -103,7 +103,7 @@ mod tests {
     #[tokio::test]
     async fn stops_when_dropped() {
         let camera = start();
-        let mut frames = camera.watch();
+        let mut frames = camera.watch(Quality::High);
         frames.recv().await.expect("a running camera sends frames");
 
         drop(camera);

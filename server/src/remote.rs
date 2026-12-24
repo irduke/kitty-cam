@@ -166,7 +166,7 @@ mod tests {
     use tokio::time::sleep;
 
     use super::*;
-    use crate::{access::Moment, pass::Pass, test_pattern, upnp::fake_gateway};
+    use crate::{access::Moment, pass::Pass, quality::Quality, test_pattern, upnp::fake_gateway};
 
     const SECOND: Duration = Duration::from_secs(1);
 
@@ -214,7 +214,7 @@ mod tests {
         );
         let story = async {
             eventually(async || {
-                let answer = viewers.watch(OFFER, Pass::new()).await;
+                let answer = viewers.watch(OFFER, Quality::High, Pass::new()).await;
                 answer.unwrap().contains(" 1.1.1.1 ")
             })
             .await;

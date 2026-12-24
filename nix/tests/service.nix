@@ -7,6 +7,8 @@ let
     ln -s ${pkgs.playwright-test}/lib/node_modules $out/node_modules
   '';
 
+  oddName = "name=cat%20cam";
+
   secret = "KITTYCAM_UPDATE_LINK=https://example.com/secret";
 
   # What the service may do, written out again, so that loosening it takes a change to a test.
@@ -61,6 +63,8 @@ pkgs.testers.runNixOSTest {
     services.kitty-cam = {
       enable = true;
       origin = "http://localhost:443";
+      # systemd reads a % itself, and links to network cameras have them.
+      camera.source = "videotestsrc is-live=true ${oddName} ! video/x-raw,width=1280,height=720";
     };
     users.users.visitor.isNormalUser = true;
     # The secret link may be put in place before the service has ever run, by root.
@@ -108,6 +112,9 @@ pkgs.testers.runNixOSTest {
         watch = f"PAIRING_LINK='{link[0]}' playwright test -c ${e2e}/nixos --timeout 240000 --output /tmp/results"
         phone.succeed(f"({watch} && touch /tmp/finished) >/dev/console 2>&1 &")
         phone.wait_for_file("/tmp/watching", timeout=90)
+
+    with subtest("the camera is the one in the settings"):
+        pi.succeed(f"tr '\\0' '\\n' </proc/$({camera})/cmdline | grep -Fx '${oddName}'")
 
     with subtest("a camera that dies is started again for whoever watches"):
         first = pi.succeed(camera).strip()

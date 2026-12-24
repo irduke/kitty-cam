@@ -25,17 +25,13 @@ pub struct Frame {
 
 /// A source of live video. Each kind of camera has its own adapter.
 pub trait Camera: Send + Sync + 'static {
-    /// Starts watching. All viewers share one encoding, and slow viewers skip frames.
-    fn watch(&self) -> broadcast::Receiver<Frame>;
+    /// The feed in this quality, which all its viewers share. Slow viewers skip frames. The
+    /// timestamps of both feeds come from one clock.
+    fn watch(&self, quality: Quality) -> broadcast::Receiver<Frame>;
 
-    /// The quality that was chosen last. Cameras start with the default one.
-    fn quality(&self) -> Quality;
-
-    /// Changes the quality for every viewer. The first picture in it is a keyframe.
-    fn set_quality(&self, quality: Quality);
-
-    /// Says whether anybody watches. A camera may rest while nobody does, and keeps its quality.
-    fn set_watched(&self, watched: bool);
+    /// Says whether anybody watches this feed. It may rest while nobody does, and then goes on
+    /// with a keyframe. At first the high one counts as watched and the low one does not.
+    fn set_watched(&self, quality: Quality, watched: bool);
 }
 
 /// What a camera should do now.
@@ -79,21 +75,16 @@ impl LiveCamera {
 }
 
 impl Camera for LiveCamera {
-    fn watch(&self) -> broadcast::Receiver<Frame> {
+    fn watch(&self, _quality: Quality) -> broadcast::Receiver<Frame> {
         let frames = self.frames.upgrade();
         // Without the task there is only the end of the video to receive.
         frames.map_or_else(|| broadcast::channel(1).1, |frames| frames.subscribe())
     }
 
-    fn quality(&self) -> Quality {
-        self.wanted.borrow().quality
-    }
-
-    fn set_quality(&self, quality: Quality) {
-        self.wanted.send_modify(|wanted| wanted.quality = quality);
-    }
-
-    fn set_watched(&self, watched: bool) {
+    fn set_watched(&self, quality: Quality, watched: bool) {
+        if quality == Quality::Low {
+            return;
+        }
         self.wanted.send_if_modified(|wanted| {
             let changed = wanted.watched != watched;
             wanted.watched = watched;
@@ -117,7 +108,8 @@ mod tests {
     #[tokio::test]
     async fn the_video_ends_when_filming_goes_wrong() {
         let camera = LiveCamera::start(async |_frames, _wanted| panic!("on purpose"));
-        assert_eq!(camera.watch().recv().await, Err(RecvError::Closed));
-        assert_eq!(camera.watch().recv().await, Err(RecvError::Closed));
+        for quality in [Quality::High, Quality::Low, Quality::High] {
+            assert_eq!(camera.watch(quality).recv().await, Err(RecvError::Closed));
+        }
     }
 }

@@ -57,31 +57,45 @@ fn is_running(pid: &str) -> bool {
     fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| !stat.contains(") Z "))
 }
 
-#[test]
-fn stopping_the_service_ends_its_camera_command_too() {
-    let dir = TempDir::new().unwrap();
-    // The space shows that the command is split the way a shell would.
-    let pid_file = dir.path().join("camera pid");
-    let camera = format!(
-        "sh -c 'echo $$ >\"$1\"; exec sleep 60' camera '{}'",
-        pid_file.display()
-    );
-    let mut service = start(service(dir.path()).env("KITTYCAM_CAMERA", camera));
-    let filming = Instant::now();
-    let pid = loop {
-        let pid = fs::read_to_string(&pid_file).unwrap_or_default();
-        if pid.ends_with('\n') {
-            break pid.trim().to_owned();
+/// The process id and the arguments of the stand-in for GStreamer, once it has started.
+fn started(notes: &Path) -> Option<(String, Vec<String>)> {
+    let waiting = Instant::now();
+    while waiting.elapsed() < Duration::from_secs(5) {
+        if let Ok(notes) = fs::read_to_string(notes) {
+            let mut lines = notes.lines().map(str::to_owned);
+            return Some((lines.next()?, lines.collect()));
         }
-        assert!(filming.elapsed() < Duration::from_secs(5), "no camera");
         sleep(Duration::from_millis(10));
-    };
-    assert!(is_running(&pid));
+    }
+    None
+}
 
+#[test]
+fn the_camera_settings_reach_gstreamer_which_ends_with_the_service() {
+    let dir = TempDir::new().unwrap();
+    let notes = dir.path().join("notes");
+    let stand_in = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/stand-in");
+    let path = format!("{stand_in}:{}", std::env::var("PATH").unwrap());
+    let link = "location=rtsp://cat.local/a%20b?c=1&d=$e'f";
+    let mut service = start(
+        service(dir.path())
+            .env("PATH", path)
+            .env("STAND_IN_NOTES", &notes)
+            .env("KITTYCAM_CAMERA", format!("rtspsrc  {link} ! decodebin"))
+            .env("KITTYCAM_CAMERA_ROTATION", "180")
+            .env("KITTYCAM_CAMERA_FRAME_RATE", "7"),
+    );
+    let started = started(&notes);
+    let ran = started.as_ref().is_some_and(|(pid, _)| is_running(pid));
     stop(&mut service);
-
     sleep(Duration::from_millis(100));
-    assert!(!is_running(&pid));
+    let (pid, words) = started.expect("it starts GStreamer");
+    assert!(ran && !is_running(&pid));
+
+    let source = ["rtspsrc", link, "!", "decodebin", "!"].map(str::to_owned);
+    assert!(words.windows(5).any(|some| some == source), "{words:?}");
+    let has = |setting: &str| words.iter().any(|word| word.contains(setting));
+    assert!(has("rotate-180") && has("framerate=7/1"), "{words:?}");
 }
 
 #[test]
@@ -109,16 +123,20 @@ fn commands_find_the_data_directory_in_the_environment() {
 }
 
 #[test]
-fn unusable_camera_commands_are_refused() {
+fn unusable_camera_settings_are_refused() {
     let dir = TempDir::new().unwrap();
-    for camera in ["", "  ", "film 'without end"] {
-        let output = service(dir.path())
-            .args(["--camera", camera])
-            .output()
-            .unwrap();
-        assert!(!output.status.success(), "{camera:?}");
+    for (option, value) in [
+        ("--camera", ""),
+        ("--camera", "  "),
+        ("--camera-rotation", "90"),
+        ("--camera-frame-rate", "0"),
+        ("--camera-frame-rate", "31"),
+    ] {
+        let output = service(dir.path()).args([option, value]).output().unwrap();
+        assert!(!output.status.success(), "{option} {value:?}");
         let text = String::from_utf8(output.stderr).unwrap();
-        assert!(text.contains("--camera"), "{text}");
+        let complaint = format!("'{option} <");
+        assert!(text.contains(&complaint), "{text}");
     }
 }
 

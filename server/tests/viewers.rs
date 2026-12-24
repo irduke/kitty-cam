@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use kittycam::{
     pass::Pass,
+    quality::Quality,
     test_pattern,
     viewers::{CannotWatch, Viewers},
 };
@@ -11,7 +12,7 @@ const OFFER: &str = include_str!("../../api/examples/offer.sdp");
 async fn answer_from(addr: &str, offer: &str) -> Result<String, CannotWatch> {
     let camera = Arc::new(test_pattern::start());
     let viewers = Viewers::bind(addr.parse().unwrap(), camera).await.unwrap();
-    viewers.watch(offer, Pass::new()).await
+    viewers.watch(offer, Quality::High, Pass::new()).await
 }
 
 #[tokio::test]
@@ -78,10 +79,20 @@ async fn the_answer_includes_the_public_address_once_known() {
     let viewers = Viewers::bind("127.0.0.1:0".parse().unwrap(), camera)
         .await
         .unwrap();
-    let home = candidate_addresses(&viewers.watch(OFFER, Pass::new()).await.unwrap());
+    let home = candidate_addresses(
+        &viewers
+            .watch(OFFER, Quality::High, Pass::new())
+            .await
+            .unwrap(),
+    );
 
     viewers.set_public_ip("203.0.113.7".parse().unwrap());
-    let everywhere = candidate_addresses(&viewers.watch(OFFER, Pass::new()).await.unwrap());
+    let everywhere = candidate_addresses(
+        &viewers
+            .watch(OFFER, Quality::High, Pass::new())
+            .await
+            .unwrap(),
+    );
     let public = ("203.0.113.7".to_owned(), home[0].1.clone());
     assert_eq!(everywhere.len(), 2);
     assert!(everywhere.contains(&home[0]) && everywhere.contains(&public));

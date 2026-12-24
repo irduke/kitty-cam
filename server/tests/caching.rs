@@ -58,7 +58,6 @@ async fn hashed_files_are_kept_and_others_are_checked_every_time() {
 async fn nothing_else_is_kept() {
     for (method, path) in [
         (Method::GET, "/api/status"),
-        (Method::GET, "/api/quality"),
         (Method::GET, "/api/nope"),
         (Method::POST, "/api/login/start"),
         (Method::POST, "/api/stream"),

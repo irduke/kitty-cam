@@ -137,7 +137,18 @@ impl Pi {
         content_type: &str,
         offer: &str,
     ) -> Response {
-        let mut request = Request::post("/api/stream").header("content-type", content_type);
+        self.post_offer_to("/api/stream", session, content_type, offer)
+            .await
+    }
+
+    pub async fn post_offer_to(
+        &self,
+        path: &str,
+        session: Option<&str>,
+        content_type: &str,
+        offer: &str,
+    ) -> Response {
+        let mut request = Request::post(path).header("content-type", content_type);
         if let Some(session) = session {
             request = request.header("cookie", session);
         }

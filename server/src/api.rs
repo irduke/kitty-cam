@@ -12,7 +12,6 @@ use axum::{
     response::IntoResponse,
     routing::{get, post},
 };
-use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tokio::task::spawn_blocking;
 
@@ -39,7 +38,6 @@ pub fn routes(viewers: Viewers, access: Access) -> Router {
     Router::new()
         .route("/api/status", get(status))
         .route("/api/stream", post(stream))
-        .route("/api/quality", get(quality).put(change_quality))
         .route("/api/pairing/start", post(passkeys::start_pairing))
         .route("/api/pairing/finish", post(passkeys::finish_pairing))
         .route("/api/login/start", post(passkeys::start_login))
@@ -65,27 +63,8 @@ async fn stream(
     {
         return Err(StatusCode::UNSUPPORTED_MEDIA_TYPE);
     }
-    let answer = viewers.watch(&offer, pass).await?;
+    let answer = viewers.watch(&offer, Quality::default(), pass).await?;
     Ok((StatusCode::CREATED, [(header::CONTENT_TYPE, SDP)], answer))
-}
-
-#[derive(Deserialize, Serialize)]
-struct VideoQuality {
-    quality: Quality,
-}
-
-async fn quality(_: Pass, State(viewers): State<Viewers>) -> impl IntoResponse {
-    let quality = viewers.camera().quality();
-    Json(VideoQuality { quality })
-}
-
-async fn change_quality(
-    _: Pass,
-    State(viewers): State<Viewers>,
-    Json(VideoQuality { quality }): Json<VideoQuality>,
-) -> StatusCode {
-    viewers.camera().set_quality(quality);
-    StatusCode::NO_CONTENT
 }
 
 /// The pass of the phone that sent the request, which must be logged in.

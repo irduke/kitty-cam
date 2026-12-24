@@ -7,6 +7,7 @@
   aws-lc,
   curl,
   ffmpeg-headless,
+  gst_all_1,
   util-linux,
 }:
 let
@@ -42,6 +43,10 @@ rustPlatform.buildRustPackage {
   nativeCheckInputs = [
     curl
     ffmpeg-headless
+    gst_all_1.gstreamer
+    gst_all_1.gst-plugins-base
+    gst_all_1.gst-plugins-good
+    gst_all_1.gst-plugins-ugly
     util-linux
   ];
   # These need a network card, and a Nix build has only loopback.

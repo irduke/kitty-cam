@@ -68,3 +68,26 @@ async fn an_offer_must_be_labelled_as_sdp() {
     let response = pi.post_offer(Some(&session), "text/plain", OFFER).await;
     assert_eq!(response.code, StatusCode::UNSUPPORTED_MEDIA_TYPE);
 }
+
+#[tokio::test]
+async fn a_phone_may_ask_for_either_quality_and_no_other() {
+    let pi = Pi::start().await;
+    let (_, session) = Phone::paired(&pi, "My iPhone").await;
+    for (quality, logged_in) in [
+        ("high", StatusCode::CREATED),
+        ("low", StatusCode::CREATED),
+        ("huge", StatusCode::BAD_REQUEST),
+        ("", StatusCode::BAD_REQUEST),
+    ] {
+        let path = format!("/api/stream?quality={quality}");
+        for (session, expected) in [
+            (Some(session.as_str()), logged_in),
+            (None, StatusCode::UNAUTHORIZED),
+        ] {
+            let response = pi
+                .post_offer_to(&path, session, "application/sdp", OFFER)
+                .await;
+            assert_eq!(response.code, expected, "{quality:?}");
+        }
+    }
+}

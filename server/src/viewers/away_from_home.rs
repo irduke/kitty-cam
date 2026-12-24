@@ -8,7 +8,7 @@ use tokio::{
 };
 
 use super::{Viewers, testing::Phone};
-use crate::{pass::Pass, test_pattern};
+use crate::{pass::Pass, quality::Quality, test_pattern};
 
 const PUBLIC_IP: &str = "203.0.113.7";
 
@@ -49,7 +49,12 @@ async fn a_phone_away_from_home_can_watch() {
     };
     let phone_address = router.socket.local_addr().unwrap();
     let (mut phone, offer) = Phone::new(phone_address, Instant::now().into());
-    phone.accept(&viewers.watch(&offer, Pass::new()).await.unwrap());
+    phone.accept(
+        &viewers
+            .watch(&offer, Quality::High, Pass::new())
+            .await
+            .unwrap(),
+    );
 
     let watch = async {
         let mut buffer = [0; 2000];

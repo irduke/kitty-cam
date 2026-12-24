@@ -1,0 +1,5 @@
+#!/bin/sh
+# Stands in for GStreamer: it notes its process id and its arguments, one a line, and films nothing.
+printf '%s\n' "$$" "$@" >"$STAND_IN_NOTES.part"
+mv "$STAND_IN_NOTES.part" "$STAND_IN_NOTES"
+exec sleep 60

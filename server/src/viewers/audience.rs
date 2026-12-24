@@ -5,7 +5,7 @@ use std::{mem, net::SocketAddr, time::Instant};
 use str0m::net::Transmit;
 
 use super::{CannotWatch, viewer::Viewer};
-use crate::{camera::Frame, pass::Pass};
+use crate::{camera::Frame, pass::Pass, quality::Quality};
 
 /// Enough for a household, and few enough for a Raspberry Pi to serve them all smoothly.
 const MAX_VIEWERS: usize = 8;
@@ -28,7 +28,13 @@ struct Member {
 impl Audience {
     /// Lets a viewer in. When there are too many, another with the same pass makes way, so a phone
     /// that keeps reconnecting is never locked out by its own earlier attempts.
-    pub fn admit(&mut self, viewer: Viewer, pass: Pass, now: Instant) -> Result<(), CannotWatch> {
+    pub fn admit(
+        &mut self,
+        viewer: Viewer,
+        _quality: Quality,
+        pass: Pass,
+        now: Instant,
+    ) -> Result<(), CannotWatch> {
         if !pass.is_valid(now) {
             return Err(CannotWatch::NotAllowed);
         }
@@ -57,13 +63,13 @@ impl Audience {
         self.members.is_empty()
     }
 
-    pub fn show(&mut self, frame: &Frame, now: Instant) {
+    pub fn show(&mut self, _quality: Quality, frame: &Frame, now: Instant) {
         for member in &mut self.members {
             member.viewer.show(frame, now);
         }
     }
 
-    pub fn skip_to_keyframe(&mut self) {
+    pub fn skip_to_keyframe(&mut self, _quality: Quality) {
         for member in &mut self.members {
             member.viewer.skip_to_keyframe();
         }
@@ -133,11 +139,16 @@ mod tests {
 
         /// Returns the index of the phone that asked to join.
         fn invite(&mut self, pass: &Pass) -> Result<usize, CannotWatch> {
+            self.invite_to(Quality::High, pass)
+        }
+
+        fn invite_to(&mut self, quality: Quality, pass: &Pass) -> Result<usize, CannotWatch> {
             let index = self.phones.len();
             let address = SocketAddr::from(([198, 51, 100, 1], 5000 + index as u16));
             let (phone, viewer) = self.call_from(address);
             self.phones.push(phone);
-            self.audience.admit(viewer, pass.clone(), self.now)?;
+            self.audience
+                .admit(viewer, quality, pass.clone(), self.now)?;
             Ok(index)
         }
 
@@ -145,7 +156,9 @@ mod tests {
         fn reload(&mut self, index: usize, pass: &Pass) {
             let (phone, viewer) = self.call_from(self.phones[index].address);
             self.phones[index] = phone;
-            self.audience.admit(viewer, pass.clone(), self.now).unwrap();
+            self.audience
+                .admit(viewer, Quality::High, pass.clone(), self.now)
+                .unwrap();
             self.run_for(Duration::from_millis(500));
         }
 
@@ -189,8 +202,12 @@ mod tests {
 
         /// Which phones get the next picture.
         fn who_sees(&mut self, frame: Frame) -> Vec<usize> {
+            self.who_sees_in(Quality::High, frame)
+        }
+
+        fn who_sees_in(&mut self, quality: Quality, frame: Frame) -> Vec<usize> {
             let before: Vec<_> = self.phones.iter().map(|p| p.pictures.len()).collect();
-            self.audience.show(&frame, self.now);
+            self.audience.show(quality, &frame, self.now);
             self.run_for(Duration::from_millis(33));
             (0..self.phones.len())
                 .filter(|index| self.phones[*index].pictures.len() > before[*index])
@@ -213,6 +230,37 @@ mod tests {
         assert!(party.phones[one].has_been_hung_up_on);
         assert!(party.phones[two].has_been_hung_up_on);
         assert!(!party.phones[other].has_been_hung_up_on);
+    }
+
+    #[test]
+    fn each_viewer_sees_only_the_quality_that_it_asked_for() {
+        let mut party = Party::new();
+        // The same phone may watch in both for a moment, while it changes.
+        let pass = Pass::new();
+        let [high, low] =
+            [Quality::High, Quality::Low].map(|quality| party.invite_to(quality, &pass).unwrap());
+        party.run_for(Duration::from_millis(500));
+
+        assert_eq!(party.who_sees_in(Quality::High, keyframe(0)), [high]);
+        assert_eq!(party.who_sees_in(Quality::Low, keyframe(1)), [low]);
+
+        party.audience.skip_to_keyframe(Quality::Low);
+        assert_eq!(party.who_sees_in(Quality::High, change(2)), [high]);
+        assert!(party.who_sees_in(Quality::Low, change(3)).is_empty());
+        assert_eq!(party.who_sees_in(Quality::Low, keyframe(4)), [low]);
+    }
+
+    #[test]
+    fn ten_people_can_watch_while_some_of_them_reload_or_change_quality() {
+        let mut party = Party::new();
+        let people = [(); 10].map(|()| Pass::new());
+        for person in &people {
+            party.watch(person);
+        }
+        for person in &people[..5] {
+            party.watch(person);
+        }
+        assert_eq!(party.who_sees(keyframe(0)).len(), 15);
     }
 
     /// Such as Safari and the Home Screen app, or a page that was just loaded again.

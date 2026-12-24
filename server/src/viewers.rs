@@ -23,7 +23,7 @@ use tokio::{
 };
 
 use self::{audience::Audience, socket::Socket, viewer::Viewer};
-use crate::{camera::Camera, pass::Pass};
+use crate::{camera::Camera, pass::Pass, quality::Quality};
 
 const MAX_WAITING_TO_JOIN: usize = 8;
 
@@ -49,7 +49,6 @@ impl From<UnusableOffer> for CannotWatch {
 /// Everyone watching, sharing one UDP port. Clones refer to the same viewers.
 #[derive(Clone)]
 pub struct Viewers {
-    camera: Arc<dyn Camera>,
     address: SocketAddr,
     public_ip: watch::Sender<Option<IpAddr>>,
     joining: mpsc::Sender<Newcomer>,
@@ -57,6 +56,7 @@ pub struct Viewers {
 
 struct Newcomer {
     viewer: Viewer,
+    quality: Quality,
     pass: Pass,
     decision: oneshot::Sender<Result<(), CannotWatch>>,
 }
@@ -67,9 +67,8 @@ impl Viewers {
         let socket = Socket::bind(addr).await?;
         let address = socket.address();
         let (joining, newcomers) = mpsc::channel(MAX_WAITING_TO_JOIN);
-        tokio::spawn(serve(socket, Arc::clone(&camera), newcomers));
+        tokio::spawn(serve(socket, camera, newcomers));
         Ok(Self {
-            camera,
             address,
             public_ip: watch::Sender::default(),
             joining,
@@ -82,19 +81,19 @@ impl Viewers {
         self.public_ip.send_replace(Some(ip));
     }
 
-    /// The camera that everyone is watching.
-    pub fn camera(&self) -> &dyn Camera {
-        &*self.camera
-    }
-
     /// Waits until nobody can watch any more, because the camera has stopped or something broke.
     pub async fn stopped(&self) {
         self.joining.closed().await;
     }
 
-    /// Adds a viewer from its SDP offer, and returns the SDP answer. The video
-    /// ends when the pass does.
-    pub async fn watch(&self, offer: &str, pass: Pass) -> Result<String, CannotWatch> {
+    /// Adds a viewer from its SDP offer, and returns the SDP answer. The video keeps its quality,
+    /// and ends when the pass does.
+    pub async fn watch(
+        &self,
+        offer: &str,
+        quality: Quality,
+        pass: Pass,
+    ) -> Result<String, CannotWatch> {
         let mut addresses = addresses::reachable(self.address);
         let public_ip = *self.public_ip.borrow();
         addresses.extend(public_ip.map(|ip| SocketAddr::new(ip, self.address.port())));
@@ -102,6 +101,7 @@ impl Viewers {
         let (decision, decided) = oneshot::channel();
         let newcomer = Newcomer {
             viewer,
+            quality,
             pass,
             decision,
         };
@@ -118,24 +118,24 @@ async fn serve(
     camera: Arc<dyn Camera>,
     mut newcomers: mpsc::Receiver<Newcomer>,
 ) {
-    let mut frames = camera.watch();
+    let mut frames = camera.watch(Quality::High);
     let mut audience = Audience::default();
 
     loop {
-        camera.set_watched(!audience.is_empty());
+        camera.set_watched(Quality::High, !audience.is_empty());
         tokio::select! {
             // In this order, so that nobody joins once the camera has stopped, and everybody
             // has joined before their first packet is read.
             biased;
             frame = frames.recv() => match frame {
-                Ok(frame) => audience.show(&frame, Instant::now()),
-                Err(RecvError::Lagged(_)) => audience.skip_to_keyframe(),
+                Ok(frame) => audience.show(Quality::High, &frame, Instant::now()),
+                Err(RecvError::Lagged(_)) => audience.skip_to_keyframe(Quality::High),
                 Err(RecvError::Closed) => return,
             },
             newcomer = newcomers.recv() => match newcomer {
-                Some(Newcomer { viewer, pass, decision }) => {
+                Some(Newcomer { viewer, quality, pass, decision }) => {
                     // Whoever asked may have given up. The viewer then never connects.
-                    let _ = decision.send(audience.admit(viewer, pass, Instant::now()));
+                    let _ = decision.send(audience.admit(viewer, quality, pass, Instant::now()));
                 }
                 None => return,
             },
@@ -171,7 +171,6 @@ mod tests {
     use super::*;
     use crate::{
         camera::Frame,
-        quality::Quality,
         test_pattern,
         viewers::testing::{Phone, change, keyframe},
     };
@@ -179,32 +178,59 @@ mod tests {
     /// A camera that films only what the test sends, and stops when the test drops its sender.
     struct FakeCamera {
         film: broadcast::WeakSender<Frame>,
-        watched: watch::Sender<bool>,
+        low_film: broadcast::Sender<Frame>,
+        watched: watch::Sender<Watched>,
     }
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    struct Watched {
+        high: bool,
+        low: bool,
+    }
+
+    const NOTHING: Watched = Watched {
+        high: false,
+        low: false,
+    };
+    const HIGH: Watched = Watched {
+        high: true,
+        low: false,
+    };
+    const LOW: Watched = Watched {
+        high: false,
+        low: true,
+    };
+    const BOTH: Watched = Watched {
+        high: true,
+        low: true,
+    };
 
     impl FakeCamera {
         fn new(film: &broadcast::Sender<Frame>) -> Self {
             Self {
                 film: film.downgrade(),
-                watched: watch::Sender::new(true),
+                low_film: broadcast::Sender::new(2),
+                watched: watch::Sender::new(BOTH),
             }
         }
     }
 
     impl Camera for FakeCamera {
-        fn watch(&self) -> broadcast::Receiver<Frame> {
-            let film = self.film.upgrade().expect("the test is still filming");
-            film.subscribe()
+        fn watch(&self, quality: Quality) -> broadcast::Receiver<Frame> {
+            match quality {
+                Quality::High => {
+                    let film = self.film.upgrade().expect("the test is still filming");
+                    film.subscribe()
+                }
+                Quality::Low => self.low_film.subscribe(),
+            }
         }
 
-        fn quality(&self) -> Quality {
-            Quality::default()
-        }
-
-        fn set_quality(&self, _: Quality) {}
-
-        fn set_watched(&self, watched: bool) {
-            self.watched.send_replace(watched);
+        fn set_watched(&self, quality: Quality, watched: bool) {
+            self.watched.send_modify(|feeds| match quality {
+                Quality::High => feeds.high = watched,
+                Quality::Low => feeds.low = watched,
+            });
         }
     }
 
@@ -220,14 +246,19 @@ mod tests {
         }
 
         async fn start_with(viewers: &Viewers, pass: Pass) -> Self {
-            Self::start_at(viewers, viewers.address.ip(), pass).await
+            Self::start_in(viewers, Quality::High, pass).await
         }
 
-        async fn start_at(viewers: &Viewers, ip: IpAddr, pass: Pass) -> Self {
+        async fn start_in(viewers: &Viewers, quality: Quality, pass: Pass) -> Self {
+            Self::start_at(viewers, viewers.address.ip(), quality, pass).await
+        }
+
+        async fn start_at(viewers: &Viewers, ip: IpAddr, quality: Quality, pass: Pass) -> Self {
             let socket = UdpSocket::bind((ip, 0)).await.unwrap();
             let address = socket.local_addr().unwrap();
             let (mut phone, offer) = Phone::new(address, Instant::now());
-            phone.accept(&viewers.watch(&offer, pass).await.unwrap());
+            let answer = viewers.watch(&offer, quality, pass).await;
+            phone.accept(&answer.unwrap());
             Self { phone, socket }
         }
 
@@ -263,27 +294,34 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn every_phone_gets_the_pictures_exactly_as_filmed() {
+    async fn every_phone_gets_the_pictures_exactly_as_filmed_in_its_own_quality() {
         let camera = test_pattern::start();
-        let mut filmed = camera.watch();
+        let mut high_film = camera.watch(Quality::High);
+        let mut low_film = camera.watch(Quality::Low);
         let viewers = serve(camera).await;
         let mut one = Watching::start(&viewers).await;
         let mut two = Watching::start(&viewers).await;
+        let mut small = Watching::start_in(&viewers, Quality::Low, Pass::new()).await;
 
         let enough = |phone: &Phone| phone.pictures.len() >= 20;
-        tokio::join!(one.until(enough), two.until(enough));
+        tokio::join!(one.until(enough), two.until(enough), small.until(enough));
 
-        let filmed: Vec<_> = std::iter::repeat_with(|| filmed.try_recv())
-            .take_while(|frame| *frame != Err(TryRecvError::Empty))
-            // The oldest frames may be gone, but the phones saw recent ones.
-            .filter_map(Result::ok)
-            .map(|frame| nal_units(&frame.data))
-            .collect();
-        for phone in [one.phone, two.phone] {
+        let (high, low) = (filmed(&mut high_film), filmed(&mut low_film));
+        assert!(!high.contains(&low[0]), "the clips differ");
+        for (phone, filmed) in [(one.phone, &high), (two.phone, &high), (small.phone, &low)] {
             assert!(phone.pictures[0].is_keyframe());
             let seen: Vec<_> = phone.pictures.iter().map(|p| nal_units(&p.data)).collect();
             assert!(filmed.windows(seen.len()).any(|frames| frames == seen));
         }
+    }
+
+    /// Everything filmed so far, except the oldest frames, which may be gone.
+    fn filmed(frames: &mut broadcast::Receiver<Frame>) -> Vec<Vec<Vec<u8>>> {
+        std::iter::repeat_with(|| frames.try_recv())
+            .take_while(|frame| *frame != Err(TryRecvError::Empty))
+            .filter_map(Result::ok)
+            .map(|frame| nal_units(&frame.data))
+            .collect()
     }
 
     /// The parts of a picture, without the delimiters and padding that are not sent.
@@ -371,21 +409,21 @@ mod tests {
 
         film_until(&camera, watching.until(|phone| phone.has_been_hung_up_on)).await;
         let offer = Phone::new(viewers.address, Instant::now()).1;
-        let refused = viewers.watch(&offer, pass).await;
+        let refused = viewers.watch(&offer, Quality::High, pass).await;
         assert_eq!(refused, Err(CannotWatch::NotAllowed));
     }
 
     #[tokio::test]
-    async fn the_camera_hears_whether_anybody_watches() {
+    async fn the_camera_hears_which_qualities_are_watched() {
         let camera = broadcast::Sender::new(2);
         let fake = FakeCamera::new(&camera);
         let mut watched = fake.watched.subscribe();
         let viewers = serve(fake).await;
-        hears(&mut watched, false, 1).await;
+        hears(&mut watched, NOTHING, 1).await;
 
         let lost = Pass::new();
         let mut one = Watching::start_with(&viewers, lost.clone()).await;
-        hears(&mut watched, true, 1).await; // It has not connected yet.
+        hears(&mut watched, HIGH, 1).await; // It has not connected yet.
         let mut other = Watching::start(&viewers).await;
         film_until(&camera, async {
             tokio::join!(one.until(has_a_picture), other.until(has_a_picture));
@@ -394,11 +432,16 @@ mod tests {
 
         lost.revoke();
         film_until(&camera, one.until(|phone| phone.has_been_hung_up_on)).await;
-        assert!(*watched.borrow(), "the other phone still watches");
+        assert_eq!(*watched.borrow(), HIGH, "the other phone still watches");
 
+        let saver = Pass::new();
+        let _small = Watching::start_in(&viewers, Quality::Low, saver.clone()).await;
+        hears(&mut watched, BOTH, 1).await;
         other.phone.hang_up();
         other.until(|phone| phone.outbox.is_empty()).await;
-        hears(&mut watched, false, 1).await;
+        hears(&mut watched, LOW, 1).await;
+        saver.revoke();
+        film_until(&camera, hears(&mut watched, NOTHING, 1)).await;
     }
 
     #[tokio::test]
@@ -408,15 +451,15 @@ mod tests {
         let mut watched = fake.watched.subscribe();
         let viewers = serve(fake).await;
         let _never_connects = Watching::start(&viewers).await;
-        hears(&mut watched, true, 1).await;
-        hears(&mut watched, false, 15).await;
+        hears(&mut watched, HIGH, 1).await;
+        hears(&mut watched, NOTHING, 15).await;
     }
 
-    async fn hears(watched: &mut watch::Receiver<bool>, expected: bool, seconds: u64) {
+    async fn hears(watched: &mut watch::Receiver<Watched>, expected: Watched, seconds: u64) {
         let heard = watched.wait_for(|watched| *watched == expected);
         timeout(Duration::from_secs(seconds), heard)
             .await
-            .unwrap_or_else(|_| panic!("the camera is not told: watched = {expected}"))
+            .unwrap_or_else(|_| panic!("the camera is not told: {expected:?}"))
             .unwrap();
     }
 
@@ -425,7 +468,12 @@ mod tests {
         let camera = broadcast::Sender::new(2);
         let viewers = serve(FakeCamera::new(&camera)).await;
         let offer = Phone::new(viewers.address, Instant::now()).1;
-        assert!(viewers.watch(&offer, Pass::new()).await.is_ok());
+        assert!(
+            viewers
+                .watch(&offer, Quality::High, Pass::new())
+                .await
+                .is_ok()
+        );
         let stopped = timeout(Duration::from_millis(100), viewers.stopped());
         assert!(stopped.await.is_err(), "it is still filming");
 
@@ -433,7 +481,7 @@ mod tests {
 
         let stopped = timeout(Duration::from_secs(1), viewers.stopped());
         stopped.await.expect("the service must hear of it");
-        let refused = viewers.watch(&offer, Pass::new()).await;
+        let refused = viewers.watch(&offer, Quality::High, Pass::new()).await;
         assert_eq!(refused, Err(CannotWatch::CameraStopped));
     }
 
@@ -449,7 +497,7 @@ mod tests {
         let addresses = addresses::reachable(viewers.address);
         let ipv4 = addresses.iter().find(|address| address.is_ipv4());
         let nearby = ipv4.expect("this machine has an IPv4 network").ip();
-        let mut watching = Watching::start_at(&viewers, nearby, Pass::new()).await;
+        let mut watching = Watching::start_at(&viewers, nearby, Quality::High, Pass::new()).await;
         watching.until(has_a_picture).await;
     }
 
