@@ -9,6 +9,36 @@ let
 
   secret = "KITTYCAM_UPDATE_LINK=https://example.com/secret";
 
+  # What the service may do, written out again, so that loosening it takes a change to a test.
+  confined = pkgs.writeText "confined.service" ''
+    [Service]
+    ExecStart=${pkgs.coreutils}/bin/true
+    User=kittycam
+    SupplementaryGroups=video render
+    StateDirectory=kittycam
+    StateDirectoryMode=0700
+    UMask=0077
+    KillMode=mixed
+    Restart=always
+    RestartSec=3
+    AmbientCapabilities=CAP_NET_BIND_SERVICE
+    CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+    NoNewPrivileges=yes
+    ProtectSystem=strict
+    ProtectHome=yes
+    PrivateTmp=yes
+    ProtectKernelTunables=yes
+    ProtectKernelModules=yes
+    ProtectKernelLogs=yes
+    ProtectControlGroups=yes
+    ProtectHostname=yes
+    RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+    RestrictNamespaces=yes
+    RestrictSUIDSGID=yes
+    LockPersonality=yes
+    SystemCallArchitectures=native
+  '';
+
   # Browsers refuse video from port 443 of a private address, like the ones that machines have here.
   publicAddress = address: {
     networking.interfaces.eth1.ipv4.addresses = [
@@ -98,16 +128,19 @@ pkgs.testers.runNixOSTest {
         pi.fail("su visitor -c 'cat /var/lib/kittycam/environment'")
         pi.fail("su visitor -c 'kittycam pair'")
 
-    with subtest("the service is confined like the one in the Debian package"):
-        debian = Path("${../../deploy/kittycam.service}")
-        pi.succeed(f"cp {debian} /run/systemd/system/debian.service", "systemctl daemon-reload")
-        settings = set(re.findall(r"^(\w+)=", debian.read_text().split("[Service]")[1], re.M))
-        settings -= {"ExecStart", "EnvironmentFile", "WantedBy"}
+    with subtest("the service is confined, and systemd understands all of its unit"):
+        # systemd only warns about misspelt settings, so any remark about this unit is a failure.
+        remarks = pi.succeed("systemd-analyze verify --man=no kittycam.service 2>&1 || true")
+        assert "kittycam" not in remarks, remarks
+        pi.succeed("cp ${confined} /run/systemd/system/confined.service", "systemctl daemon-reload")
+        settings = set(re.findall(r"^(\w+)=", Path("${confined}").read_text(), re.M))
+        # systemctl shows the time under another name.
+        settings = settings - {"ExecStart", "RestartSec"} | {"RestartUSec"}
         for setting in sorted(settings):
-            ours, theirs = (
+            ours, expected = (
                 pi.succeed(f"systemctl show --property {setting} {unit}")
-                for unit in ["kittycam", "debian"]
+                for unit in ["kittycam", "confined"]
             )
-            assert ours == theirs, f"{ours.strip()} instead of {theirs.strip()}"
+            assert ours == expected != "", f"{ours.strip()} instead of {expected.strip()}"
   '';
 }

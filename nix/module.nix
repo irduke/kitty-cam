@@ -136,11 +136,6 @@ in
         KITTYCAM_ADDR = "0.0.0.0:443";
         KITTYCAM_CAMERA = "${lib.getExe film} {width} {height} {bitrate}";
       };
-      # The empty entry drops the Debian package's file. This one holds the secret DuckDNS link.
-      serviceConfig.EnvironmentFile = [
-        ""
-        "-/var/lib/kittycam/environment"
-      ];
     };
   };
 }

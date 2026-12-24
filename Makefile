@@ -1,4 +1,4 @@
-.PHONY: setup build build-web package test test-server test-certificates test-web test-e2e test-deploy icons
+.PHONY: setup build build-web test test-server test-certificates test-web test-e2e icons
 
 setup:
 	cd web && npm ci
@@ -10,7 +10,7 @@ build: build-web
 build-web:
 	cd web && npm run build
 
-test: test-server test-web test-e2e test-deploy
+test: test-server test-web test-e2e
 
 test-server:
 	cd server && cargo fmt --check
@@ -28,14 +28,6 @@ test-web:
 
 test-e2e: build
 	cd e2e && npm test
-
-test-deploy:
-	deploy/test-update.sh
-
-package: build-web
-	rm -f target/kittycam_*_arm64.deb
-	deploy/package.sh
-	deploy/test.sh target/kittycam_*_arm64.deb
 
 # Draws the PNG icons again after a change to icon.svg.
 icons:

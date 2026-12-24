@@ -50,11 +50,9 @@ rustPlatform.buildRustPackage {
     "--skip=listening_everywhere_in_ipv6_serves_ipv4_phones_too"
   ];
 
-  # The same unit as in the Debian package, so that the service is confined in one place.
   postInstall = ''
-    install -Dm644 ${../deploy/kittycam.service} $out/lib/systemd/system/kittycam.service
-    substituteInPlace $out/lib/systemd/system/kittycam.service \
-      --replace-fail /usr/bin/kittycam $out/bin/kittycam
+    install -Dm644 ${./kittycam.service} $out/lib/systemd/system/kittycam.service
+    substituteInPlace $out/lib/systemd/system/kittycam.service --replace-fail @out@ $out
   '';
 
   meta.mainProgram = "kittycam";

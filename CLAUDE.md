@@ -26,8 +26,8 @@ Work runs in a loop until every slice is done, without waiting for the user:
 
 ## Merge gate
 Never commit directly to `main`. Push the slice branch, wait for the GitHub `test` workflow to
-pass on that exact commit, then fast-forward `main` to it. GitHub cannot enforce this on a
-private repo without a paid plan, so check it every time with `gh run list --branch <branch>`.
+pass on that exact commit, then fast-forward `main` to it. Check it every time with
+`gh run list --branch <branch>`.
 
 ## Rules
 - The owner is the author of every commit, Claude is the co-author. Set this once in a new clone:
@@ -47,4 +47,5 @@ private repo without a paid plan, so check it every time with `gh run list --bra
 
 ## Commands
 `make setup`, `make test`, `make test-server`, `make test-web`, `make test-e2e`,
-`make test-deploy`, `make build`, `make package`
+`make test-certificates`, `make build`, `make icons`. `nix flake check` tests the package and the
+NixOS module.

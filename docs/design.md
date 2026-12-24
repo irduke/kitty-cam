@@ -7,6 +7,7 @@ between phone and Pi, and no cloud software handles it.
 - **One repo.** The web app and service share an API and ship together.
 - **Web app first.** There is no Mac to build a native app. One can reuse the same service later.
 - **One Rust program** on the Pi, with the compiled web app inside it.
+- **NixOS only.** The flake's module is the one way to install it, so updates and rollbacks are NixOS's own.
 - **WebRTC video** through `str0m`, which does no networking itself, so it is easy to test.
 - **Camera agnostic.** Any camera works through one small `Camera` trait.
 - **Passkey login.** Needs a domain name and a trusted certificate, the one accepted outside dependency.
@@ -25,8 +26,9 @@ between phone and Pi, and no cloud software handles it.
   session token in a `Secure`, `HttpOnly`, `SameSite=Strict` cookie. The Pi stores only its hash.
   Every route except the app's own files, status, pairing and login needs a session.
 - **Lost phone (5).** Revoking a phone deletes its passkey and sessions and closes its live video.
-- **Real camera (6).** One adapter runs any command that writes H.264 to standard output. That
-  covers `rpicam-vid` for ribbon cameras and `ffmpeg` for USB ones, without camera-specific code.
+- **Real camera (6).** One adapter runs any command that writes H.264 to standard output, without
+  camera-specific code. The NixOS module makes that command from a GStreamer source, which covers
+  ribbon, USB and network cameras.
 - **Remote access (7).** One setting, the address phones open, decides how the Pi serves. An
   `https` address makes it get and renew a Let's Encrypt certificate by itself. Plain `http` is
   only allowed for `localhost`.
@@ -62,8 +64,5 @@ between phone and Pi, and no cloud software handles it.
 ## Checked by hand
 Real iPhone Safari, the physical camera, the router, and cellular viewing. The list is in
 [Setting up](setup.md#check-by-hand).
-
-## Open
-Pi model, camera, and domain name.
 
 Later ideas are in [nice to have](nice-to-have.md).

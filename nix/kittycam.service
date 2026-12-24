@@ -4,8 +4,9 @@ Wants=network-online.target
 After=network-online.target
 
 [Service]
-ExecStart=/usr/bin/kittycam serve
-EnvironmentFile=/etc/kittycam.conf
+ExecStart=@out@/bin/kittycam serve
+# Holds the secret DuckDNS link, so it stays out of the Nix store.
+EnvironmentFile=-/var/lib/kittycam/environment
 User=kittycam
 SupplementaryGroups=video render
 StateDirectory=kittycam
@@ -33,6 +34,3 @@ RestrictNamespaces=yes
 RestrictSUIDSGID=yes
 LockPersonality=yes
 SystemCallArchitectures=native
-
-[Install]
-WantedBy=multi-user.target

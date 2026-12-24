@@ -1,49 +1,16 @@
 # Setting up kitty-cam
 
-You need a Raspberry Pi with 64-bit Raspberry Pi OS 12 or later, a ribbon or USB camera, and an
-iPhone with iOS 18.4 or later and iCloud Keychain turned on, because that keeps the passkey. The home
-router needs its own public IPv4 address.
+You need a Raspberry Pi running NixOS, a USB, network or ribbon camera, and an iPhone with iOS 18.4
+or later and iCloud Keychain turned on, because that keeps the passkey. The home router needs its
+own public IPv4 address. An ordinary Raspberry Pi OS is not supported any more.
 
 ## 1. Get a name for your home
 Passkeys and https need a real name. [DuckDNS](https://www.duckdns.org) gives one for free: sign
 in, add a name, and copy the token. Protect that account well, because whoever controls the name
 could pretend to be your Pi.
 
-## 2. Install
-Get the package on a computer: in this repository on GitHub, choose Actions, `test`, the newest green
-run on `main`, and download `package` at the bottom. If there is none, run the `test` workflow again.
-Unzip it and copy it to the Pi, for example with `scp kittycam_*_arm64.deb pi@raspberrypi.local:`.
-Then, on the Pi:
-
-```
-sudo apt update
-sudo apt install ./kittycam_*_arm64.deb
-sudo nano /etc/kittycam.conf
-sudo systemctl enable --now kittycam
-```
-
-Fill in your name and token, and choose the line for your camera. A ribbon camera needs
-`rpicam-apps` 1.6 or later, not `rpicam-apps-lite`, which cannot make video on a Pi 5. The install
-brings it along.
-
-## 3. Let the router pass visitors on
-With UPnP on, the Pi opens the router itself, and only while a pairing code is live or a phone is
-paired. Without UPnP, set `KITTYCAM_ROUTER=manual` in `/etc/kittycam.conf`, give the Pi a fixed
-address in the router's settings, and forward port 443, both TCP and UDP, to it. A forwarding rule
-made by hand stays open all the time. Some routers only open ports for good. The log says so, and the
-port then stays open if the Pi loses power while a phone is paired.
-
-## 4. Pair your iPhone
-```
-sudo kittycam pair
-```
-
-Scan the code with the camera app within 10 minutes. The very first time, wait about a minute
-before scanning, while the Pi gets its certificate. Then choose Share, Add to Home Screen.
-The app on the Home Screen asks for Face ID once more.
-
-## On NixOS
-NixOS takes the place of step 2. Add the flake to your inputs:
+## 2. Switch it on
+Add the flake to your inputs:
 
 ```nix
 inputs.kitty-cam.url = "github:irduke/kitty-cam";
@@ -62,15 +29,31 @@ services.kitty-cam = {
 };
 ```
 
-After rebuilding, put the secret link that keeps your name up to date in
+A ribbon camera also needs its driver and libcamera set up for your Pi, which this module does not
+do. After rebuilding, put the secret link that keeps your name up to date in
 `/var/lib/kittycam/environment`, which stays out of the Nix store:
 
 ```
 KITTYCAM_UPDATE_LINK="https://www.duckdns.org/update?domains=NAME&token=TOKEN"
 ```
 
-Run `sudo systemctl restart kittycam`, then go on with step 3, where `KITTYCAM_ROUTER=manual`
-goes in that same file. Pair with `sudo kittycam pair`.
+Then run `sudo systemctl restart kittycam`.
+
+## 3. Let the router pass visitors on
+With UPnP on, the Pi opens the router itself, and only while a pairing code is live or a phone is
+paired. Without UPnP, add `KITTYCAM_ROUTER=manual` to `/var/lib/kittycam/environment` and restart,
+give the Pi a fixed address in the router's settings, and forward port 443, both TCP and UDP, to
+it. A forwarding rule made by hand stays open all the time. Some routers only open ports for good.
+The log says so, and the port then stays open if the Pi loses power while a phone is paired.
+
+## 4. Pair your iPhone
+```
+sudo kittycam pair
+```
+
+Scan the code with the camera app within 10 minutes. The very first time, wait about a minute
+before scanning, while the Pi gets its certificate. Then choose Share, Add to Home Screen.
+The app on the Home Screen asks for Face ID once more.
 
 ## Every day
 | To | Run on the Pi |
