@@ -205,7 +205,9 @@ form:not([hidden]) ~ #hint { display: none; }
   stroke-linejoin: round;
 }
 
-[role='status'] {
+/* The clock takes the place of the status while there is a picture. */
+[role='status'],
+#live:not([hidden]) {
   position: fixed;
   top: calc(env(safe-area-inset-top) + 12px);
   left: calc(env(safe-area-inset-left) + 12px);
@@ -220,9 +222,17 @@ form:not([hidden]) ~ #hint { display: none; }
   font-weight: 500;
 }
 
+#live { font-variant-numeric: tabular-nums; }
+
 [role='status']:empty { opacity: 0; }
 
-[role='status']::before {
+#live:not([hidden]) ~ [role='status'] {
+  opacity: 0;
+  transition: none;
+}
+
+[role='status']::before,
+#live::before {
   content: '';
   width: 0.5em;
   height: 0.5em;
@@ -230,14 +240,20 @@ form:not([hidden]) ~ #hint { display: none; }
   background: var(--bad);
 }
 
-[data-state='online']::before { background: var(--good); }
+[data-state='online']::before,
+#live[data-state='live']::before { background: var(--good); }
+
+#live[data-state='frozen']::before { background: var(--muted); }
 
 /* Never quite invisible, so that no tap lands on a control by surprise. */
 #controls[data-idle]:not([hidden], :has(:focus-visible)),
-#controls[data-idle]:not([hidden]) ~ [data-state='online'] { opacity: 0.25; }
+#controls[data-idle]:not([hidden]) ~ #live[hidden] ~ [data-state='online'] { opacity: 0.25; }
+
+/* The time stays readable. */
+#controls[data-idle]:not([hidden]) ~ #live { opacity: 0.7; }
 
 @media (prefers-reduced-motion: no-preference) {
-  main, #controls, [role='status'] { transition: opacity 0.4s; }
+  main, #controls, #live, [role='status'] { transition: opacity 0.4s; }
 
   form, #play, #controls { animation: appear 0.4s; }
 

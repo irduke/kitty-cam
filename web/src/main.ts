@@ -1,5 +1,5 @@
 import './style.css';
-import { blink } from './blink';
+import { beat, blink } from './blink';
 import { browserPasskeys } from './browser-passkeys';
 import { completeForm } from './complete-form';
 import { connect } from './connect';
@@ -7,6 +7,7 @@ import { createControls } from './controls';
 import { createDataSaver } from './data-saver';
 import { createFetcher } from './fetcher';
 import { keepWatching } from './keep-watching';
+import { createLiveClock } from './live-clock';
 import { outcomes } from './outcomes';
 import { takePairingCode } from './pairing-link';
 import { logIn, type LoginResult, pairPhone, type PairingResult } from './passkeys';
@@ -26,6 +27,8 @@ const fetcher = createFetcher(fetch);
 const notice = find('[role=alert]');
 const video = find<HTMLVideoElement>('video');
 const player = createPlayer(video, find('#play'), createControls(find('#controls')));
+const clock = find('#live');
+createLiveClock(clock, video, () => beat(clock));
 const refreshPill = createPill(find('[role=status]'), () => fetchPiState(fetcher));
 // Reached through functions, because a browser that blocks storage throws at the mere mention of it.
 const quality = createQualityChoice({

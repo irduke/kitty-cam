@@ -91,6 +91,7 @@ well, or the next rebuild brings the new version back.
 Automated tests cannot cover these.
 
 - [ ] The camera's picture appears, sharp, the right way up and with less than a second of delay
+- [ ] The clock at the top left shows the right time and runs
 - [ ] It works on home Wi-Fi. If it only works away from home, the router lacks NAT loopback
 - [ ] It works on cellular, with Wi-Fi off
 - [ ] Walking out of Wi-Fi range while watching, the video comes back by itself
