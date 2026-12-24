@@ -1,6 +1,7 @@
 import { expect, test, vi } from 'vitest';
 import { keepWatching, type Stream } from './keep-watching';
 
+const never = () => new Promise<void>(() => {});
 const refuse = () => Promise.reject(new Error('refused'));
 
 /** A stream that stays live until `end` is called. */
@@ -24,7 +25,7 @@ function watch(...attempts: (() => Promise<Stream>)[]) {
     pauses.push(ms);
     return attempts.length ? Promise.resolve() : new Promise<void>(() => {});
   };
-  void keepWatching(connect, screen, pause);
+  void keepWatching(connect, screen, pause, never);
   return { log, pauses, connect };
 }
 
@@ -63,7 +64,93 @@ test('closes a stream whose end is reported as an error', async () => {
     close: vi.fn(),
   };
   const screen = { live: vi.fn(), lost: vi.fn() };
-  void keepWatching(async () => stream, screen, () => new Promise(() => {}));
+  void keepWatching(async () => stream, screen, never, never);
   await vi.waitFor(() => expect(screen.lost).toHaveBeenCalledOnce());
   expect(stream.close).toHaveBeenCalledOnce();
+});
+
+/** A phone whose person chooses what to watch, and whose connections the test lets through. */
+function choosing(first: string) {
+  let chosen = first;
+  const waiting: (() => void)[] = [];
+  const calls: { wants: string; arrives(): void; fails(): void; ends(): void }[] = [];
+  const log: string[] = [];
+  const connect = () => new Promise<Stream>((resolve, reject) => {
+    const wants = chosen;
+    const { stream, end } = fakeStream(wants);
+    stream.close = () => { log.push(`close ${wants}`); };
+    calls.push({ wants, arrives: () => resolve(stream), fails: () => reject(new Error('no video')), ends: end });
+  });
+  const screen = {
+    live: (video: MediaStream) => { log.push(`live ${video.id}`); },
+    lost: () => { log.push('lost'); },
+  };
+  const pause = async (ms: number) => { log.push(`pause ${ms}`); };
+  void keepWatching(connect, screen, pause, () => new Promise((resolve) => { waiting.push(resolve); }));
+  return {
+    calls,
+    log,
+    choose(next: string) {
+      chosen = next;
+      for (const resolve of waiting.splice(0)) resolve();
+    },
+    /** Waits for the connection with this number, counted from 0. */
+    call: (index: number) => vi.waitFor(() => calls[index] ?? expect.fail('it does not connect')),
+  };
+}
+
+const settle = () => new Promise((resolve) => setTimeout(resolve));
+
+test('shows the old video until the new one arrives, and then closes it', async () => {
+  const phone = choosing('high');
+  (await phone.call(0)).arrives();
+  await settle();
+
+  phone.choose('low');
+  const second = await phone.call(1);
+  await settle();
+  expect(second.wants).toBe('low');
+  expect(phone.log).toEqual(['live high']);
+
+  second.arrives();
+  await vi.waitFor(() => expect(phone.log).toEqual(['live high', 'live low', 'close high']));
+  second.ends();
+  await vi.waitFor(() => expect(phone.log.slice(3)).toEqual(['close low', 'lost', 'pause 500']));
+});
+
+test('ends with the last choice when they follow each other quickly', async () => {
+  const phone = choosing('high');
+  (await phone.call(0)).arrives();
+  await settle();
+
+  phone.choose('low');
+  await phone.call(1);
+  phone.choose('high');
+  await settle();
+  // Whether it connects again or keeps the first video, only one is left.
+  for (let index = 1; index < phone.calls.length; index++) {
+    phone.calls[index]!.arrives();
+    await settle();
+  }
+
+  const shown = phone.log.filter((line) => line.startsWith('live'));
+  const closed = phone.log.filter((line) => line.startsWith('close'));
+  expect(shown.at(-1)).toBe('live high');
+  expect(closed).toContain('close low');
+  expect(closed).toHaveLength(phone.calls.length - 1);
+  expect(phone.log).not.toContain('lost');
+});
+
+test('tries again with the new choice when its video does not arrive', async () => {
+  const phone = choosing('high');
+  (await phone.call(0)).arrives();
+  await settle();
+  phone.choose('low');
+  (await phone.call(1)).fails();
+
+  const third = await phone.call(2);
+  expect(third.wants).toBe('low');
+  expect(phone.log).toEqual(['live high', 'close high', 'lost', 'pause 500']);
+  third.arrives();
+  await vi.waitFor(() => expect(phone.log.at(-1)).toBe('live low'));
 });

@@ -1,10 +1,15 @@
 import type { Fetcher } from './fetcher';
+import type { Quality } from './quality';
 
 /** The Pi will not send video until this phone logs in. */
 export class LoginNeeded extends Error {}
 
 /** Connects to the Pi and resolves with its live video. */
-export async function openStream(peer: RTCPeerConnection, fetcher: Fetcher): Promise<MediaStream> {
+export async function openStream(
+  peer: RTCPeerConnection,
+  fetcher: Fetcher,
+  _quality: Quality,
+): Promise<MediaStream> {
   const received: MediaStream[] = [];
   peer.addEventListener('track', ({ streams }) => received.push(...streams));
   try {

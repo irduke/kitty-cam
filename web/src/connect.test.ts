@@ -28,16 +28,17 @@ class FakePeer extends EventTarget {
 
 function connectTo(peer: FakePeer) {
   const [connected, failed] = [vi.fn(), vi.fn()];
-  const accepts = async () => new Response('the answer', { status: 201 });
-  void connect(peer as unknown as RTCPeerConnection, accepts).then(connected, failed);
-  return { connected, failed };
+  const accepts = vi.fn(async (_url: string) => new Response('the answer', { status: 201 }));
+  void connect(peer as unknown as RTCPeerConnection, accepts, 'low').then(connected, failed);
+  return { accepts, connected, failed };
 }
 
 test('is connected once video arrives, not before', async () => {
   const peer = new FakePeer(6000);
-  const { connected } = connectTo(peer);
+  const { accepts, connected } = connectTo(peer);
   await vi.advanceTimersByTimeAsync(6000);
   expect(connected).not.toHaveBeenCalled();
+  expect(accepts.mock.calls[0]![0]).toContain('quality=low');
   await vi.advanceTimersByTimeAsync(200);
   expect(connected).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ video: live }));
   expect(peer.close).not.toHaveBeenCalled();

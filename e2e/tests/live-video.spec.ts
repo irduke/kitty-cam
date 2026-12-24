@@ -36,7 +36,7 @@ test('the video fills the screen', async ({ phone: { page } }) => {
 });
 
 test('says so when the video cannot start, also on a small phone', async ({ phone: { page } }) => {
-  await page.route('**/api/stream', (route) => route.abort());
+  await page.route('**/api/stream*', (route) => route.abort());
   await page.goto('/');
   await readsNotice(page, 'Can’t reach the camera', 'Still trying. No need to refresh.');
   for (const [width, height] of [[320, 568], [568, 320]] as const) {

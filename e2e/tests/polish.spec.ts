@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
-import { seesMovingPicture } from './moving-picture';
+import { seesMovingPicture, watchClosely } from './moving-picture';
 import { expect, Phone, test } from './pi';
 
 const videoWidth = (page: Page) =>
@@ -24,26 +24,38 @@ test('a snapshot saves the current picture at full size', async ({ phone: { page
   expect(saved).toBe(width);
 });
 
-test('the quality can be lowered for everyone and raised again', async ({ pi, phone, browser }) => {
+test('data saver changes only the phone that asked for it, which remembers it', async ({ pi, phone, browser }) => {
   const other = await Phone.another(browser);
   await other.pair(pi, 'Other iPhone');
   await seesMovingPicture(phone.page, 5000);
   await seesMovingPicture(other.page, 5000);
   expect(await videoWidth(phone.page)).toBe(1280);
-
   const saver = phone.page.getByRole('switch', { name: 'Data saver' });
   await expect(saver).not.toBeChecked();
+  const otherVideo = await watchClosely(other.page);
+
   await saver.click();
   await expect(saver).toBeChecked();
-  for (const { page } of [phone, other]) {
-    await expect.poll(() => videoWidth(page), { timeout: 8000 }).toBe(640);
-    await seesMovingPicture(page, 5000);
-  }
+  await expect.poll(() => videoWidth(phone.page), { timeout: 8000 }).toBe(640);
+  await seesMovingPicture(phone.page, 5000);
+  await saver.click();
+  await expect.poll(() => videoWidth(phone.page), { timeout: 8000 }).toBe(1280);
+  await saver.click();
+  await expect.poll(() => videoWidth(phone.page), { timeout: 8000 }).toBe(640);
+
+  const { widths, longestStill } = await otherVideo.sinceThen();
+  expect(widths).toEqual([1280]);
+  expect(longestStill, 'milliseconds without a new picture').toBeLessThan(1000);
+  await expect(other.page.getByRole('switch', { name: 'Data saver' })).not.toBeChecked();
 
   await phone.page.reload();
   await expect(saver).toBeChecked();
-  await saver.click();
-  await expect.poll(() => videoWidth(phone.page), { timeout: 8000 }).toBe(1280);
+  await expect.poll(() => videoWidth(phone.page), { timeout: 8000 }).toBe(640);
+  await pi.switchOff();
+  await expect(phone.page.getByRole('alert')).not.toBeEmpty({ timeout: 8000 });
+  await pi.switchOn();
+  await expect.poll(() => videoWidth(phone.page), { timeout: 8000 }).toBe(640);
+  await seesMovingPicture(phone.page, 5000);
 });
 
 test('controls appear only with the video', async ({ newPhone: { page } }) => {

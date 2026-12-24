@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { expect, test, vi } from 'vitest';
 import type { Fetcher } from './fetcher';
+import type { Quality } from './quality';
 import { LoginNeeded, openStream } from './stream';
 
 const offer = readFileSync('../api/examples/offer.sdp', 'utf8');
@@ -19,8 +20,8 @@ class FakePeer extends EventTarget {
   localDescription: RTCSessionDescriptionInit | null = null;
 }
 
-const open = (peer: FakePeer, fetcher: Fetcher) =>
-  openStream(peer as unknown as RTCPeerConnection, fetcher);
+const open = (peer: FakePeer, fetcher: Fetcher, quality: Quality = 'high') =>
+  openStream(peer as unknown as RTCPeerConnection, fetcher, quality);
 
 const answers = async () => new Response('the answer', { status: 201 });
 
@@ -36,12 +37,12 @@ test('asks only to receive video', async () => {
   expect(peer.addTransceiver.mock.calls).toEqual([['video', { direction: 'recvonly' }]]);
 });
 
-test('sends its offer to the Pi and accepts the answer', async () => {
+test.each(['high', 'low'] as const)('offers to watch in %s quality and accepts the answer', async (quality) => {
   const peer = new FakePeer();
   const fetcher = vi.fn(answers);
-  await open(peer, fetcher);
+  await open(peer, fetcher, quality);
   expect(fetcher).toHaveBeenCalledExactlyOnceWith(
-    '/api/stream',
+    `/api/stream?quality=${quality}`,
     expect.objectContaining({
       method: 'POST',
       headers: { 'Content-Type': 'application/sdp' },

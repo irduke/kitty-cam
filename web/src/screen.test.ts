@@ -67,6 +67,15 @@ test('says that it is connecting until there is something better to say', () => 
   expect(notice.textContent).toBe('This pairing code has expired.');
 });
 
+test('keeps showing the video while it connects for another one', () => {
+  const { stage, player, notice, screen } = start();
+  screen.live(live);
+  screen.connecting();
+  expect(stage.dataset.state).toBe('live');
+  expect(notice.textContent).toBe('');
+  expect(player.clear).not.toHaveBeenCalled();
+});
+
 test('marks what it is doing, for the look of the page', () => {
   const { stage, screen } = start();
   screen.connecting();

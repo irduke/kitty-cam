@@ -1,27 +1,37 @@
-import { readFileSync } from 'node:fs';
 import { expect, test, vi } from 'vitest';
-import { changeQuality, fetchQuality } from './quality';
+import { createQualityChoice } from './quality';
 
-const example = readFileSync('../api/examples/quality.json', 'utf8');
+function storage(remembered?: string) {
+  const items = new Map(remembered === undefined ? [] : [['quality', remembered]]);
+  return {
+    getItem: (key: string) => items.get(key) ?? null,
+    setItem: (key: string, value: string) => { items.set(key, value); },
+  };
+}
 
-test('reads the shared contract example', async () => {
-  const fetcher = vi.fn(async () => new Response(example));
-  expect(await fetchQuality(fetcher)).toBe('high');
-  expect(fetcher).toHaveBeenCalledExactlyOnceWith('/api/quality');
+test('starts high, also when what is remembered makes no sense', () => {
+  expect(createQualityChoice(storage()).current).toBe('high');
+  expect(createQualityChoice(storage('huge')).current).toBe('high');
 });
 
-test('sends the new quality', async () => {
-  const fetcher = vi.fn(async (_url: string, _init?: RequestInit) => new Response(null, { status: 204 }));
-  await changeQuality('low', fetcher);
-  expect(fetcher).toHaveBeenCalledExactlyOnceWith('/api/quality', {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
-    body: '{"quality":"low"}',
-  });
+test('is remembered when the app is opened again', () => {
+  const phone = storage();
+  const choice = createQualityChoice(phone);
+  for (const quality of ['low', 'high'] as const) {
+    choice.choose(quality);
+    expect(choice.current).toBe(quality);
+    expect(createQualityChoice(phone).current).toBe(quality);
+  }
 });
 
-test('fails when the Pi refuses', async () => {
-  const refuses = async () => new Response(null, { status: 401 });
-  await expect(fetchQuality(refuses)).rejects.toThrow(/401/);
-  await expect(changeQuality('low', refuses)).rejects.toThrow(/401/);
+test('says when it changes, each time', async () => {
+  const choice = createQualityChoice(storage());
+  for (const quality of ['low', 'high'] as const) {
+    const changed = vi.fn();
+    void choice.changed().then(changed);
+    await Promise.resolve();
+    expect(changed).not.toHaveBeenCalled();
+    choice.choose(quality);
+    await vi.waitFor(() => expect(changed).toHaveBeenCalledOnce());
+  }
 });

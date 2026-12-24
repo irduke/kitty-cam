@@ -1,18 +1,14 @@
-import type { Fetcher } from './fetcher';
-import { sendJson } from './send-json';
-
 export type Quality = 'high' | 'low';
 
-const PATH = '/api/quality';
-
-export async function fetchQuality(fetcher: Fetcher): Promise<Quality> {
-  const response = await fetcher(PATH);
-  if (!response.ok) throw new Error(`The Pi did not say its quality: ${response.status}`);
-  return (await response.json()).quality;
+/** What this phone wants to see. */
+export interface QualityChoice {
+  readonly current: Quality;
+  choose(quality: Quality): void;
+  /** Resolves the next time that another quality is chosen. */
+  changed(): Promise<void>;
 }
 
-/** Changes the quality for every phone. */
-export async function changeQuality(quality: Quality, fetcher: Fetcher): Promise<void> {
-  const response = await sendJson(fetcher, 'PUT', PATH, { quality });
-  if (!response.ok) throw new Error(`The Pi did not change its quality: ${response.status}`);
+/** Remembers the choice in `storage`, for when the app is opened again. */
+export function createQualityChoice(_storage: Pick<Storage, 'getItem' | 'setItem'>): QualityChoice {
+  return { current: 'high', choose() {}, changed: () => new Promise(() => {}) };
 }
