@@ -2,7 +2,7 @@
 
 You need a Raspberry Pi running NixOS, a USB, network or ribbon camera, and an iPhone with iOS 18.4
 or later and iCloud Keychain turned on, because that keeps the passkey. The home router needs its
-own public IPv4 address. An ordinary Raspberry Pi OS is not supported any more.
+own public IPv4 address.
 
 ## 1. Get a name for your home
 Passkeys and https need a real name. [DuckDNS](https://www.duckdns.org) gives one for free: sign
@@ -16,7 +16,8 @@ Add the flake to your inputs:
 inputs.kitty-cam.url = "github:irduke/kitty-cam";
 ```
 
-Then switch it on, with your name and your camera:
+Then switch it on, with your name and your camera. For `inputs` to reach this module, your flake
+passes it on with `specialArgs = { inherit inputs; };` in `nixpkgs.lib.nixosSystem`.
 
 ```nix
 imports = [ inputs.kitty-cam.nixosModules.default ];
@@ -30,8 +31,16 @@ services.kitty-cam = {
 ```
 
 A ribbon camera also needs its driver and libcamera set up for your Pi, which this module does not
-do. After rebuilding, put the secret link that keeps your name up to date in
-`/var/lib/kittycam/environment`, which stays out of the Nix store:
+do. It uses `pkgs.libcamera`, so an overlay that changes libcamera applies here too. The camera's
+source then starts with `libcamerasrc`, for example:
+
+```nix
+camera.source = "libcamerasrc ! video/x-raw,format=NV12,width=1280,height=720,framerate=30/1";
+```
+
+After rebuilding, put the secret link that keeps your name up to date in
+`/var/lib/kittycam/environment`, which stays out of the Nix store. Create it as root, for example
+with `sudo nano /var/lib/kittycam/environment`:
 
 ```
 KITTYCAM_UPDATE_LINK="https://www.duckdns.org/update?domains=NAME&token=TOKEN"
@@ -62,6 +71,9 @@ The app on the Home Screen asks for Face ID once more.
 | See paired phones | `sudo kittycam phones` |
 | Lock out a lost phone | `sudo kittycam revoke "My iPhone"` |
 | See what is going on | `journalctl -u kittycam -e` |
+
+To update, run `nix flake update kitty-cam` where your flake is, then rebuild. To go back to the
+system from before, run `sudo nixos-rebuild switch --rollback`.
 
 ## Check by hand
 Automated tests cannot cover these.
