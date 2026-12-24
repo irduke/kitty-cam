@@ -4,7 +4,7 @@ Watch a Raspberry Pi camera live from an iPhone. See
 [how to set it up](docs/setup.md) and
 [the design](docs/design.md).
 
-Installing it needs NixOS. Working on it needs Rust, Node 22 and Make.
+Installing it needs NixOS. Working on it needs Rust, Node 22, Make, ffmpeg and GStreamer.
 
 ```
 make setup
@@ -15,13 +15,15 @@ export KITTYCAM_DATA_DIR=~/.kittycam
 ./server/target/release/kittycam serve
 ```
 
-Without a camera it shows a test pattern. To use one, add `--camera` and, as one argument, a
-command that writes H.264 to its standard output. `{width}`, `{height}` and `{bitrate}` in it are
-filled in. For a USB camera:
+Without a camera it shows a test pattern. To use one, add `--camera` and, as one argument, the
+start of a GStreamer pipeline that gives raw video. For a USB camera:
 
 ```
-./server/target/release/kittycam serve --camera 'ffmpeg -nostdin -loglevel error -fflags nobuffer -f v4l2 -input_format mjpeg -framerate 30 -video_size {width}x{height} -i /dev/video0 -an -pix_fmt yuv420p -c:v libx264 -preset ultrafast -tune zerolatency -profile:v baseline -g 30 -b:v {bitrate} -flush_packets 1 -f h264 -'
+./server/target/release/kittycam serve --camera 'v4l2src device=/dev/video0 ! image/jpeg,width=1280,height=720 ! jpegdec'
 ```
+
+GStreamer is what the tests and a real camera need. Ubuntu packages it as `gstreamer1.0-tools` and
+`gstreamer1.0-plugins-base`, `-good` and `-ugly`.
 
 Then, in another terminal, pair a browser with the link that `kittycam pair` prints:
 

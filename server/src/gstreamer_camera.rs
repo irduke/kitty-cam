@@ -4,7 +4,7 @@ use std::str::FromStr;
 
 use clap::ValueEnum;
 
-use crate::{camera::LiveCamera, command_camera};
+use crate::{camera::LiveCamera, command_camera, quality::Quality};
 
 /// The start of a GStreamer pipeline, up to where it gives raw video.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -15,7 +15,11 @@ impl FromStr for Source {
     type Err = String;
 
     fn from_str(typed: &str) -> Result<Self, String> {
-        Ok(Self(vec![typed.to_owned()]))
+        let words: Vec<_> = typed.split_whitespace().map(str::to_owned).collect();
+        if words.is_empty() {
+            return Err("the source is empty".to_owned());
+        }
+        Ok(Self(words))
     }
 }
 
@@ -31,6 +35,48 @@ pub enum Rotation {
 
 /// Films with `gst-launch-1.0`, at `frame_rate` pictures a second. Must be called within a Tokio
 /// runtime.
-pub fn start(source: Source, _rotation: Rotation, _frame_rate: u32) -> LiveCamera {
-    command_camera::start(source.0)
+pub fn start(source: Source, rotation: Rotation, frame_rate: u32) -> LiveCamera {
+    let mut command = vec!["gst-launch-1.0".to_owned(), "-q".to_owned()];
+    command.extend(source.0);
+    let rest = both_qualities(rotation, frame_rate);
+    command.extend(rest.split_whitespace().map(str::to_owned));
+    command_camera::start(command)
+}
+
+/// The rest of the pipeline, which makes both videos from the source's pictures. A video that is
+/// not read holds up only its own branch, where old pictures make way for new ones.
+fn both_qualities(rotation: Rotation, frame_rate: u32) -> String {
+    let method = match rotation {
+        Rotation::None => "none",
+        Rotation::Half => "rotate-180",
+    };
+    let shape = |quality: Quality| {
+        let (width, height) = quality.size();
+        format!(
+            "video/x-raw,format=I420,width={width},height={height},framerate={frame_rate}/1,\
+             pixel-aspect-ratio=1/1"
+        )
+    };
+    let encoded = |quality: Quality, descriptor: u8| {
+        let kilobits = quality.bitrate() / 1000;
+        format!(
+            "x264enc tune=zerolatency speed-preset=ultrafast bitrate={kilobits} \
+             key-int-max={frame_rate} \
+             ! video/x-h264,profile=baseline,stream-format=byte-stream,alignment=au \
+             ! fdsink fd={descriptor}"
+        )
+    };
+    let branch =
+        "both. ! queue leaky=downstream max-size-buffers=1 max-size-bytes=0 max-size-time=0";
+    format!(
+        "! videorate ! videoconvert ! videoscale ! videoflip method={method} \
+         ! {large} ! tee name=both \
+         {branch} ! {high} \
+         {branch} ! videoscale ! {small} ! {low}",
+        large = shape(Quality::High),
+        small = shape(Quality::Low),
+        high = encoded(Quality::High, 1),
+        // Standard input, the other pipe to kitty-cam.
+        low = encoded(Quality::Low, 0),
+    )
 }

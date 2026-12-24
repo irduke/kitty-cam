@@ -13,6 +13,7 @@ use std::{
     future::pending,
     io,
     net::{IpAddr, SocketAddr},
+    ops::ControlFlow,
     sync::Arc,
     time::Instant,
 };
@@ -23,7 +24,11 @@ use tokio::{
 };
 
 use self::{audience::Audience, socket::Socket, viewer::Viewer};
-use crate::{camera::Camera, pass::Pass, quality::Quality};
+use crate::{
+    camera::{Camera, Frame},
+    pass::Pass,
+    quality::Quality,
+};
 
 const MAX_WAITING_TO_JOIN: usize = 8;
 
@@ -118,19 +123,25 @@ async fn serve(
     camera: Arc<dyn Camera>,
     mut newcomers: mpsc::Receiver<Newcomer>,
 ) {
-    let mut frames = camera.watch(Quality::High);
+    let mut high = camera.watch(Quality::High);
+    let mut low = camera.watch(Quality::Low);
     let mut audience = Audience::default();
 
     loop {
-        camera.set_watched(Quality::High, !audience.is_empty());
+        for quality in [Quality::High, Quality::Low] {
+            camera.set_watched(quality, audience.watches(quality));
+        }
         tokio::select! {
             // In this order, so that nobody joins once the camera has stopped, and everybody
             // has joined before their first packet is read.
             biased;
-            frame = frames.recv() => match frame {
-                Ok(frame) => audience.show(Quality::High, &frame, Instant::now()),
-                Err(RecvError::Lagged(_)) => audience.skip_to_keyframe(Quality::High),
-                Err(RecvError::Closed) => return,
+            frame = high.recv() => match show(&mut audience, Quality::High, frame) {
+                ControlFlow::Continue(()) => {}
+                ControlFlow::Break(()) => return,
+            },
+            frame = low.recv() => match show(&mut audience, Quality::Low, frame) {
+                ControlFlow::Continue(()) => {}
+                ControlFlow::Break(()) => return,
             },
             newcomer = newcomers.recv() => match newcomer {
                 Some(Newcomer { viewer, quality, pass, decision }) => {
@@ -148,6 +159,20 @@ async fn serve(
             let _ = socket.send(&packet.contents, packet.destination).await;
         }
     }
+}
+
+/// Shows what came from one of the camera's feeds, and breaks once the camera has stopped.
+fn show(
+    audience: &mut Audience,
+    quality: Quality,
+    frame: Result<Frame, RecvError>,
+) -> ControlFlow<()> {
+    match frame {
+        Ok(frame) => audience.show(quality, &frame, Instant::now()),
+        Err(RecvError::Lagged(_)) => audience.skip_to_keyframe(quality),
+        Err(RecvError::Closed) => return ControlFlow::Break(()),
+    }
+    ControlFlow::Continue(())
 }
 
 /// Waits until `time`, or forever if there is none.
@@ -170,7 +195,6 @@ mod tests {
 
     use super::*;
     use crate::{
-        camera::Frame,
         test_pattern,
         viewers::testing::{Phone, change, keyframe},
     };

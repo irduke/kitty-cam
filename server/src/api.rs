@@ -7,11 +7,12 @@ use std::{convert::Infallible, net::SocketAddr};
 
 use axum::{
     Json, Router,
-    extract::{ConnectInfo, DefaultBodyLimit, FromRef, FromRequestParts, State},
+    extract::{ConnectInfo, DefaultBodyLimit, FromRef, FromRequestParts, Query, State},
     http::{HeaderMap, StatusCode, header, request::Parts},
     response::IntoResponse,
     routing::{get, post},
 };
+use serde::Deserialize;
 use serde_json::json;
 use tokio::task::spawn_blocking;
 
@@ -50,9 +51,17 @@ async fn status() -> impl IntoResponse {
     Json(json!({ "status": "online" }))
 }
 
+/// What the phone asks of its video.
+#[derive(Deserialize)]
+struct Wish {
+    #[serde(default)]
+    quality: Quality,
+}
+
 /// The pass comes first, so that nothing else about the request is looked at without a login.
 async fn stream(
     pass: Pass,
+    Query(Wish { quality }): Query<Wish>,
     State(viewers): State<Viewers>,
     headers: HeaderMap,
     offer: String,
@@ -63,7 +72,7 @@ async fn stream(
     {
         return Err(StatusCode::UNSUPPORTED_MEDIA_TYPE);
     }
-    let answer = viewers.watch(&offer, Quality::default(), pass).await?;
+    let answer = viewers.watch(&offer, quality, pass).await?;
     Ok((StatusCode::CREATED, [(header::CONTENT_TYPE, SDP)], answer))
 }
 

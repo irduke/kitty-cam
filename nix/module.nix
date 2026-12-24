@@ -34,23 +34,6 @@ let
     lib.filter (word: lib.isString word && word != "") (builtins.split "[[:space:]]+" cfg.camera.source)
   );
 
-  film = pkgs.writeShellApplication {
-    name = "kitty-cam-film";
-    runtimeEnv = gstreamerEnvironment;
-    # A $ in the source is meant as it stands, inside single quotes.
-    excludeShellChecks = [ "SC2016" ];
-    text = ''
-      exec ${lib.getExe' gst.gstreamer "gst-launch-1.0"} -q ${source} \
-        ! videorate ! videoconvert ! videoscale \
-        ! videoflip method=${if cfg.camera.rotation == 180 then "rotate-180" else "none"} \
-        ! "video/x-raw,format=I420,width=$1,height=$2,framerate=${toString cfg.camera.frameRate}/1,pixel-aspect-ratio=1/1" \
-        ! x264enc tune=zerolatency speed-preset=ultrafast "bitrate=$(($3 / 1000))" \
-          key-int-max=${toString cfg.camera.frameRate} \
-        ! video/x-h264,profile=baseline,stream-format=byte-stream,alignment=au \
-        ! fdsink
-    '';
-  };
-
   # Reads the source as gst-launch will, without opening the camera. GStreamer only takes a
   # source that ends in a format when something follows it.
   sourceCheck =
@@ -134,8 +117,13 @@ in
       environment = {
         KITTYCAM_ORIGIN = cfg.origin;
         KITTYCAM_ADDR = "0.0.0.0:443";
-        KITTYCAM_CAMERA = "${lib.getExe film} {width} {height} {bitrate}";
-      };
+        # systemd reads a % itself.
+        KITTYCAM_CAMERA = lib.replaceStrings [ "%" ] [ "%%" ] cfg.camera.source;
+        KITTYCAM_CAMERA_ROTATION = toString cfg.camera.rotation;
+        KITTYCAM_CAMERA_FRAME_RATE = toString cfg.camera.frameRate;
+      }
+      // gstreamerEnvironment;
+      path = [ gst.gstreamer ];
     };
   };
 }

@@ -14,7 +14,7 @@ use kittycam::{
     access::{Access, Moment},
     admin::{self, Command},
     camera::Camera,
-    command_camera,
+    gstreamer_camera::{self, Rotation, Source},
     remote::{self, Remote},
     router, test_pattern,
     viewers::Viewers,
@@ -48,10 +48,8 @@ enum Task {
         /// Address that phones open the app at. Passkeys only work there.
         #[arg(long, env = "KITTYCAM_ORIGIN", default_value = "http://localhost:8080")]
         origin: Url,
-        /// Command that films and writes H.264 to its standard output. {width}, {height} and
-        /// {bitrate} in it are filled in. Without one, there is a test pattern.
-        #[arg(long, env = "KITTYCAM_CAMERA", value_parser = camera_command)]
-        camera: Option<CameraCommand>,
+        #[command(flatten)]
+        camera: CameraOptions,
         #[command(flatten)]
         remote: remote::Options,
     },
@@ -63,17 +61,37 @@ enum Task {
     Revoke { name: String },
 }
 
-/// A program and its arguments.
-#[derive(Clone)]
-struct CameraCommand(Vec<String>);
+#[derive(clap::Args)]
+struct CameraOptions {
+    /// A real camera, as the start of a GStreamer pipeline that gives raw video, such as
+    /// `v4l2src device=/dev/video0 ! image/jpeg,width=1280,height=720 ! jpegdec`. It is split at
+    /// spaces, without a shell, and needs GStreamer. Without one, there is a test pattern.
+    #[arg(long, env = "KITTYCAM_CAMERA")]
+    camera: Option<Source>,
+    /// Degrees to turn the camera's picture.
+    #[arg(long, env = "KITTYCAM_CAMERA_ROTATION", default_value = "0")]
+    camera_rotation: Rotation,
+    /// Pictures each second from the camera.
+    #[arg(
+        long,
+        env = "KITTYCAM_CAMERA_FRAME_RATE",
+        default_value_t = 30,
+        value_parser = clap::value_parser!(u32).range(1..=30)
+    )]
+    camera_frame_rate: u32,
+}
 
-/// Splits the command the way a shell would, without running one.
-fn camera_command(typed: &str) -> Result<CameraCommand, String> {
-    let words = shell_words::split(typed).map_err(|error| error.to_string())?;
-    if words.is_empty() {
-        return Err("the command is empty".to_owned());
+impl CameraOptions {
+    fn open(self) -> Arc<dyn Camera> {
+        match self.camera {
+            Some(source) => Arc::new(gstreamer_camera::start(
+                source,
+                self.camera_rotation,
+                self.camera_frame_rate,
+            )),
+            None => Arc::new(test_pattern::start()),
+        }
     }
-    Ok(CameraCommand(words))
 }
 
 /// The compiled web app, built into the program by `make build`.
@@ -125,7 +143,7 @@ async fn serve(
     data_dir: &Path,
     addr: SocketAddr,
     origin: &Url,
-    camera: Option<CameraCommand>,
+    camera: CameraOptions,
     options: remote::Options,
 ) -> io::Result<()> {
     let mut terminated = signal(SignalKind::terminate())?;
@@ -134,11 +152,7 @@ async fn serve(
     let listener = TcpListener::bind(addr).await?;
     let addr = listener.local_addr()?;
     let access = Access::open(data_dir, origin, Arc::new(Moment::now))?;
-    let camera: Arc<dyn Camera> = match camera {
-        Some(CameraCommand(words)) => Arc::new(command_camera::start(words)),
-        None => Arc::new(test_pattern::start()),
-    };
-    let viewers = Viewers::bind(addr, camera).await?;
+    let viewers = Viewers::bind(addr, camera.open()).await?;
     let stopped = async {
         tokio::select! {
             _ = terminated.recv() => Ok(()),

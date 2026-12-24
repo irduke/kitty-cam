@@ -73,6 +73,9 @@ The app on the Home Screen asks for Face ID once more.
 | Lock out a lost phone | `sudo kittycam revoke "My iPhone"` |
 | See what is going on | `journalctl -u kittycam -e` |
 
+At least ten phones can watch at once, if your upload allows it: each takes about 3 Mbit/s, or 0.6
+with data saver.
+
 To update, run `nix flake update kitty-cam` where your flake is, then rebuild. To go back to the
 system from before, run `sudo nixos-rebuild switch --rollback`. Restore the old `flake.lock` as
 well, or the next rebuild brings the new version back.
@@ -87,7 +90,7 @@ Automated tests cannot cover these.
 - [ ] From the Home Screen: Face ID, full screen, and controls clear of the edges
 - [ ] Opening the app after a long while shows the picture within a few seconds
 - [ ] A snapshot can be saved to Photos
-- [ ] Data saver changes the picture, and changes back
+- [ ] Data saver changes the picture on that phone only, and still does after a reload
 - [ ] In Low Power Mode the video plays, or "Tap to play" works
 - [ ] After a phone call, or switching apps, the video continues
 - [ ] After pulling the Pi's power, it all comes back within a few minutes

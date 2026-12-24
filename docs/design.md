@@ -26,11 +26,12 @@ between phone and Pi, and no cloud software handles it.
   session token in a `Secure`, `HttpOnly`, `SameSite=Strict` cookie. The Pi stores only its hash.
   Every route except the app's own files, status, pairing and login needs a session.
 - **Lost phone (5).** Revoking a phone deletes its passkey and sessions and closes its live video.
-- **Real camera (6).** One adapter runs any command that writes H.264 to standard output, without
-  camera-specific code. The NixOS module makes that command from a GStreamer source, which covers
-  ribbon, USB and network cameras. The command runs only while a phone watches, for 30 seconds
+- **Real camera (6).** A camera is only a source of pictures: the start of a GStreamer pipeline,
+  which covers ribbon, USB and network cameras. One `gst-launch-1.0` makes a large and a small
+  video from it, without camera-specific code. It runs only while a phone watches, for 30 seconds
   after, and for 30 seconds after each service start, so that an unwatched camera costs no
-  processor time.
+  processor time. A size that nobody watches is not read, so its encoder waits. A camera that needs
+  something else gets its own adapter.
 - **Remote access (7).** One setting, the address phones open, decides how the Pi serves. An
   `https` address makes it get and renew a Let's Encrypt certificate by itself. Plain `http` is
   only allowed for `localhost`.
@@ -40,8 +41,8 @@ between phone and Pi, and no cloud software handles it.
   - *Name.* The Pi calls the domain provider's update link every few minutes, so the name follows
     the home address.
   - *Video.* The Pi looks up its own name to learn the public address it must offer to phones.
-- **Polish (8).** Snapshots are made on the phone. Data saver changes what the camera films, so it
-  applies to everyone watching.
+- **Polish (8).** Snapshots are made on the phone. Data saver asks for the small video, only for the
+  phone that taps it, which remembers the choice.
 
 ## Slices
 | # | Slice | First failing test | State |

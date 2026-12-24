@@ -7,8 +7,9 @@ use str0m::net::Transmit;
 use super::{CannotWatch, viewer::Viewer};
 use crate::{camera::Frame, pass::Pass, quality::Quality};
 
-/// Enough for a household, and few enough for a Raspberry Pi to serve them all smoothly.
-const MAX_VIEWERS: usize = 8;
+/// Enough for ten people, each of whom takes two places for a moment when reloading or changing
+/// quality, and few enough for a Raspberry Pi to serve them all smoothly.
+const MAX_VIEWERS: usize = 16;
 
 /// A passkey may be shared by a phone and a tablet, each with both Safari and the Home Screen app.
 const MAX_VIEWERS_PER_PASS: usize = 4;
@@ -22,6 +23,7 @@ pub struct Audience {
 
 struct Member {
     viewer: Viewer,
+    quality: Quality,
     pass: Pass,
 }
 
@@ -31,7 +33,7 @@ impl Audience {
     pub fn admit(
         &mut self,
         viewer: Viewer,
-        _quality: Quality,
+        quality: Quality,
         pass: Pass,
         now: Instant,
     ) -> Result<(), CannotWatch> {
@@ -46,7 +48,11 @@ impl Audience {
             self.outbox.extend(leaving.viewer.hang_up());
         }
 
-        self.members.push(Member { viewer, pass });
+        self.members.push(Member {
+            viewer,
+            quality,
+            pass,
+        });
         Ok(())
     }
 
@@ -59,20 +65,27 @@ impl Audience {
             .map(|(index, _)| index)
     }
 
-    pub fn is_empty(&self) -> bool {
-        self.members.is_empty()
+    pub fn watches(&self, quality: Quality) -> bool {
+        self.members.iter().any(|member| member.quality == quality)
     }
 
-    pub fn show(&mut self, _quality: Quality, frame: &Frame, now: Instant) {
-        for member in &mut self.members {
-            member.viewer.show(frame, now);
+    pub fn show(&mut self, quality: Quality, frame: &Frame, now: Instant) {
+        for viewer in self.viewers_of(quality) {
+            viewer.show(frame, now);
         }
     }
 
-    pub fn skip_to_keyframe(&mut self, _quality: Quality) {
-        for member in &mut self.members {
-            member.viewer.skip_to_keyframe();
+    pub fn skip_to_keyframe(&mut self, quality: Quality) {
+        for viewer in self.viewers_of(quality) {
+            viewer.skip_to_keyframe();
         }
+    }
+
+    fn viewers_of(&mut self, quality: Quality) -> impl Iterator<Item = &mut Viewer> {
+        let members = self.members.iter_mut();
+        members
+            .filter(move |member| member.quality == quality)
+            .map(|member| &mut member.viewer)
     }
 
     /// Gives the packet to the viewer whose phone sent it, if any. The newest comes first, because

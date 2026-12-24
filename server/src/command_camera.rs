@@ -1,25 +1,27 @@
-//! Any camera that has a command which writes H.264 video to its standard output.
+//! Runs a command that films in both qualities, and runs it again whenever it stops.
 
 use std::{
     convert::Infallible,
     future::pending,
     io::{Error, ErrorKind, Result},
     process::Stdio,
+    sync::Mutex,
     time::Duration,
 };
 
+use futures_util::FutureExt;
 use rustix::process::{Pid, Signal, kill_process_group, test_kill_process_group};
 use tokio::{
     io::{AsyncRead, AsyncReadExt},
+    net::unix::pipe,
     process::{Child, Command},
     sync::{broadcast, watch},
     time::{Instant, sleep, timeout},
 };
 
 use crate::{
-    camera::{Frame, LiveCamera, Wanted},
+    camera::{Feeds, Frame, LiveCamera},
     h264::{Picture, Pictures},
-    quality::Quality,
 };
 
 const READ_SIZE: usize = 16 * 1024;
@@ -35,109 +37,145 @@ const SMALLEST_GAP: Duration = Duration::from_millis(1);
 /// How long killed processes may take to disappear. It is almost always a few milliseconds.
 const LONGEST_FAREWELL: Duration = Duration::from_secs(1);
 
-/// Runs `command`, a program and its arguments, while somebody watches, and runs it again
-/// whenever it stops.
-/// Its video needs regular IDR keyframes, where new viewers start, and no B-frames.
-/// `{width}`, `{height}` and `{bitrate}` in it are filled in to match the chosen quality, and
-/// it runs again when that changes them. Must be called within a Tokio runtime.
+/// Runs `command`, a program and its arguments, while somebody watches. It writes the high quality
+/// to its standard output, and the low one to its standard input, which is otherwise unused and
+/// can be any pipe. Both need regular IDR keyframes, where new viewers start, and no B-frames.
+/// Must be called within a Tokio runtime.
 pub fn start(command: Vec<String>) -> LiveCamera {
-    LiveCamera::start(|frames, wanted| keep_running(command, wanted, frames))
+    LiveCamera::start(|frames, watched| keep_running(command, frames, watched))
 }
 
 async fn keep_running(
-    template: Vec<String>,
-    wanted: watch::Receiver<Wanted>,
-    frames: broadcast::Sender<Frame>,
+    words: Vec<String>,
+    frames: Feeds<broadcast::Sender<Frame>>,
+    watched: Feeds<watch::Receiver<bool>>,
 ) {
-    let mut clock = Clock::start();
+    let clock = Mutex::new(Clock::start());
     let mut patience = Patience::default();
 
     loop {
-        let words = filled_in(&template, wanted.borrow().quality);
         let started = Instant::now();
-        let change = change_from(&words, &template, &wanted);
-        if let Some(problem) = run(&words, &frames, &mut clock, change).await {
+        if let Some(problem) = run(&words, &frames, &watched, &clock).await {
             let pause = patience.pause_after(started.elapsed());
             let program = words.first().map_or("", String::as_str);
             eprintln!("camera command {program:?}: {problem}, trying again in {pause:?}");
-            let cut_short = async {
+            let newcomer = async {
                 tokio::select! {
-                    () = change_from(&words, &template, &wanted) => {}
-                    () = somebody_starts_watching(&wanted) => {}
+                    () = somebody_starts_watching(&watched.high) => {}
+                    () = somebody_starts_watching(&watched.low) => {}
                 }
             };
             // Either way it is time to look again at what is wanted.
-            let _ = timeout(pause, cut_short).await;
+            let _ = timeout(pause, newcomer).await;
         } else {
             patience.ran_for(started.elapsed());
         }
         // Not before the first run, so that the log shows at once whether the camera works.
-        until(&wanted, |wanted| wanted.watched).await;
-    }
-}
-
-fn filled_in(template: &[String], quality: Quality) -> Vec<String> {
-    let (width, height) = quality.size();
-    let fill_in = |word: &String| {
-        word.replace("{width}", &width.to_string())
-            .replace("{height}", &height.to_string())
-            .replace("{bitrate}", &quality.bitrate().to_string())
-    };
-    template.iter().map(fill_in).collect()
-}
-
-/// Waits until `words` is no longer the command to run.
-async fn change_from(words: &[String], template: &[String], wanted: &watch::Receiver<Wanted>) {
-    let needs_another = |wanted: &Wanted| filled_in(template, wanted.quality) != words;
-    tokio::select! {
-        () = until(wanted, needs_another) => {}
-        () = nobody_watches(wanted) => {}
-    }
-}
-
-/// Waits until nobody has watched for a while.
-async fn nobody_watches(wanted: &watch::Receiver<Wanted>) {
-    loop {
-        until(wanted, |wanted| !wanted.watched).await;
-        let somebody = until(wanted, |wanted| wanted.watched);
-        if timeout(LINGER, somebody).await.is_err() {
-            return;
+        tokio::select! {
+            () = until(&watched.high, true) => {}
+            () = until(&watched.low, true) => {}
         }
     }
 }
 
-/// Waits for a viewer to come when there was none.
-async fn somebody_starts_watching(wanted: &watch::Receiver<Wanted>) {
-    until(wanted, |wanted| !wanted.watched).await;
-    until(wanted, |wanted| wanted.watched).await;
-}
-
-async fn until(wanted: &watch::Receiver<Wanted>, is_so: impl FnMut(&Wanted) -> bool) {
-    if wanted.clone().wait_for(is_so).await.is_err() {
-        // The camera was dropped, which ends this task.
-        pending().await
-    }
-}
-
-/// Runs the command until there is a problem, which it returns, or until `change`. By then the
-/// command and everything it started have ended.
+/// Runs the command until there is a problem, which it returns, or until neither quality is wanted
+/// any more. By then the command and everything it started have ended.
 async fn run(
     words: &[String],
-    frames: &broadcast::Sender<Frame>,
-    clock: &mut Clock,
-    change: impl Future<Output = ()>,
+    frames: &Feeds<broadcast::Sender<Frame>>,
+    watched: &Feeds<watch::Receiver<bool>>,
+    clock: &Mutex<Clock>,
 ) -> Option<Error> {
-    let mut group = match Group::start(words) {
-        Ok(group) => group,
+    let (mut group, low) = match Group::start(words) {
+        Ok(started) => started,
         Err(problem) => return Some(problem),
     };
-    let output = group.leader.stdout.take().expect("the output is piped");
+    let high = group.leader.stdout.take().expect("the output is piped");
+    // With nobody watching, as at first, it films the high quality.
+    let high_wanted = *watched.high.borrow() || !*watched.low.borrow();
+    let wanted = Feeds {
+        high: watch::Sender::new(high_wanted),
+        low: watch::Sender::new(*watched.low.borrow()),
+    };
+    let lingering = async {
+        tokio::join!(
+            linger(&watched.high, &wanted.high),
+            linger(&watched.low, &wanted.low)
+        )
+    };
     let problem = tokio::select! {
-        Err(problem) = film(output, frames, clock) => Some(problem),
-        () = change => None,
+        problem = film_while_wanted(high, &frames.high, clock, wanted.high.subscribe()) => Some(problem),
+        problem = film_while_wanted(low, &frames.low, clock, wanted.low.subscribe()) => Some(problem),
+        () = neither(wanted.high.subscribe(), wanted.low.subscribe()) => None,
+        (never, _) = lingering => match never {},
     };
     group.end().await;
     problem
+}
+
+/// Keeps a quality wanted while somebody watches it, and for a while after.
+async fn linger(watched: &watch::Receiver<bool>, wanted: &watch::Sender<bool>) -> Infallible {
+    loop {
+        if !*wanted.borrow() {
+            until(watched, true).await;
+            wanted.send_replace(true);
+        }
+        until(watched, false).await;
+        if timeout(LINGER, until(watched, true)).await.is_err() {
+            wanted.send_replace(false);
+        }
+    }
+}
+
+/// Waits until neither quality is wanted.
+async fn neither(mut high: watch::Receiver<bool>, mut low: watch::Receiver<bool>) {
+    while *high.borrow() || *low.borrow() {
+        // Their senders last as long as the run does.
+        tokio::select! {
+            _ = high.changed() => {}
+            _ = low.changed() => {}
+        }
+    }
+}
+
+/// Films one quality while it is wanted, until there is a problem. Nobody reads it otherwise, so
+/// its pipe fills up, and its encoder waits at no cost.
+async fn film_while_wanted(
+    mut output: impl AsyncRead + Unpin,
+    frames: &broadcast::Sender<Frame>,
+    clock: &Mutex<Clock>,
+    wanted: watch::Receiver<bool>,
+) -> Error {
+    loop {
+        if !*wanted.borrow() {
+            until(&wanted, true).await;
+            throw_away_what_waits(&mut output);
+        }
+        tokio::select! {
+            Err(problem) = film(&mut output, frames, clock) => return problem,
+            () = until(&wanted, false) => {}
+        }
+    }
+}
+
+/// Empties the pipe of old video. What comes next may begin in the middle of a picture.
+fn throw_away_what_waits(output: &mut (impl AsyncRead + Unpin)) {
+    let mut buffer = [0; READ_SIZE];
+    while matches!(output.read(&mut buffer).now_or_never(), Some(Ok(1..))) {}
+}
+
+/// Waits for a viewer to come when there was none.
+async fn somebody_starts_watching(watched: &watch::Receiver<bool>) {
+    until(watched, false).await;
+    until(watched, true).await;
+}
+
+async fn until(answer: &watch::Receiver<bool>, awaited: bool) {
+    let mut answer = answer.clone();
+    if answer.wait_for(|answer| *answer == awaited).await.is_err() {
+        // The camera was dropped, which ends this task.
+        pending().await
+    }
 }
 
 /// A command and every process it started, which are killed when this is dropped.
@@ -147,21 +185,22 @@ struct Group {
 }
 
 impl Group {
-    fn start(words: &[String]) -> Result<Self> {
+    /// Also returns the reading end of the pipe that is the command's standard input.
+    fn start(words: &[String]) -> Result<(Self, pipe::Receiver)> {
+        let (input, low) = pipe::pipe()?;
         let mut words = words.iter();
         let program = words.next().map_or("", String::as_str);
+        // The `Command` is dropped at once, or the pipe would never end.
         let leader = Command::new(program)
             .args(words)
-            .stdin(Stdio::null())
+            .stdin(Stdio::from(input.into_blocking_fd()?))
             .stdout(Stdio::piped())
             .process_group(0)
             .kill_on_drop(true)
             .spawn()?;
         let id = leader.id().and_then(|id| i32::try_from(id).ok());
-        Ok(Self {
-            leader,
-            id: id.and_then(Pid::from_raw),
-        })
+        let id = id.and_then(Pid::from_raw);
+        Ok((Self { leader, id }, low))
     }
 
     /// Kills them all and waits until they have gone, so that the camera is free again.
@@ -194,11 +233,12 @@ impl Drop for Group {
     }
 }
 
-/// Sends every picture in `output` as it arrives, until there is a problem.
+/// Sends every picture in `output` as it arrives, from the first keyframe on, until there is a
+/// problem.
 async fn film(
     mut output: impl AsyncRead + Unpin,
     frames: &broadcast::Sender<Frame>,
-    clock: &mut Clock,
+    clock: &Mutex<Clock>,
 ) -> Result<Infallible> {
     let mut pictures = Pictures::default();
     loop {
@@ -208,7 +248,7 @@ async fn film(
         // Sending only fails when nobody is watching, which is fine.
         let _ = frames.send(Frame {
             data: picture.data,
-            timestamp: clock.next_timestamp(),
+            timestamp: clock.lock().expect("no holder panics").next_timestamp(),
             is_keyframe: picture.is_keyframe,
         });
     }
@@ -294,7 +334,7 @@ mod tests {
     async fn film_until_problem(output: impl AsyncRead + Unpin) -> (Vec<Frame>, ErrorKind) {
         let frames = broadcast::Sender::new(100);
         let mut filmed = frames.subscribe();
-        let Err(problem) = film(output, &frames, &mut Clock::start()).await;
+        let Err(problem) = film(output, &frames, &Mutex::new(Clock::start())).await;
         let filmed = std::iter::from_fn(|| filmed.try_recv().ok()).collect();
         (filmed, problem.kind())
     }

@@ -1,4 +1,4 @@
-//! A camera that needs no hardware: it loops a short clip.
+//! A camera that needs no hardware: it loops a short clip in each quality.
 
 use std::{iter::from_fn, time::Duration};
 
@@ -8,7 +8,7 @@ use tokio::{
 };
 
 use crate::{
-    camera::{Frame, LiveCamera, Wanted},
+    camera::{Feeds, Frame, LiveCamera},
     h264::{Picture, Pictures},
     quality::Quality,
 };
@@ -28,35 +28,23 @@ pub fn start() -> LiveCamera {
     LiveCamera::start(play)
 }
 
-/// Loops the clip in real time.
-async fn play(frames: broadcast::Sender<Frame>, wanted: watch::Receiver<Wanted>) {
+/// Loops both clips in real time. They cost next to nothing, so it never rests.
+async fn play(frames: Feeds<broadcast::Sender<Frame>>, _watched: Feeds<watch::Receiver<bool>>) {
     let frame_time = Duration::from_secs(1) / FRAMES_PER_SECOND;
     let mut clock = interval(frame_time);
 
-    for (index, picture) in (0..).zip(pictures(wanted)) {
+    let pictures = looped(Quality::High).zip(looped(Quality::Low));
+    for (index, (high, low)) in (0..).zip(pictures) {
         clock.tick().await;
-        // Sending only fails when nobody is watching, which is fine.
-        let _ = frames.send(Frame {
-            data: picture.data,
-            timestamp: frame_time * index,
-            is_keyframe: picture.is_keyframe,
-        });
-    }
-}
-
-/// The pictures of the clip in the chosen quality, over and over. A new choice starts its clip
-/// from the beginning.
-fn pictures(wanted: watch::Receiver<Wanted>) -> impl Iterator<Item = Picture> {
-    let mut playing = wanted.borrow().quality;
-    let mut pictures = looped(playing);
-    from_fn(move || {
-        let chosen = wanted.borrow().quality;
-        if chosen != playing {
-            playing = chosen;
-            pictures = looped(playing);
+        for (frames, picture) in [(&frames.high, high), (&frames.low, low)] {
+            // Sending only fails when nobody is watching, which is fine.
+            let _ = frames.send(Frame {
+                data: picture.data,
+                timestamp: frame_time * index,
+                is_keyframe: picture.is_keyframe,
+            });
         }
-        pictures.next()
-    })
+    }
 }
 
 fn looped(quality: Quality) -> impl Iterator<Item = Picture> {

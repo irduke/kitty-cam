@@ -34,11 +34,19 @@ pub trait Camera: Send + Sync + 'static {
     fn set_watched(&self, quality: Quality, watched: bool);
 }
 
-/// What a camera should do now.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Wanted {
-    pub quality: Quality,
-    pub watched: bool,
+/// One of something for each quality.
+pub struct Feeds<T> {
+    pub high: T,
+    pub low: T,
+}
+
+impl<T> Feeds<T> {
+    fn get(&self, quality: Quality) -> &T {
+        match quality {
+            Quality::High => &self.high,
+            Quality::Low => &self.low,
+        }
+    }
 }
 
 /// About a second of video.
@@ -46,48 +54,55 @@ const FRAMES_KEPT: usize = 30;
 
 /// A camera whose video is made by a task. When either ends, so does the other.
 pub struct LiveCamera {
-    frames: WeakSender<Frame>,
-    wanted: watch::Sender<Wanted>,
+    frames: Feeds<WeakSender<Frame>>,
+    watched: Feeds<watch::Sender<bool>>,
     filming: JoinHandle<()>,
 }
 
 impl LiveCamera {
-    /// Starts `film`, which sends every picture and follows what is wanted. Must be called within
-    /// a Tokio runtime.
+    /// Starts `film`, which sends the pictures of both qualities and hears which of them are
+    /// watched. Must be called within a Tokio runtime.
     pub fn start<Filming>(
-        film: impl FnOnce(broadcast::Sender<Frame>, watch::Receiver<Wanted>) -> Filming,
+        film: impl FnOnce(Feeds<broadcast::Sender<Frame>>, Feeds<watch::Receiver<bool>>) -> Filming,
     ) -> Self
     where
         Filming: Future<Output = ()> + Send + 'static,
     {
-        let frames = broadcast::Sender::new(FRAMES_KEPT);
-        // Filming at first shows in the log whether the camera works, before anybody needs it.
-        let wanted = watch::Sender::new(Wanted {
-            quality: Quality::default(),
-            watched: true,
-        });
+        let frames = Feeds {
+            high: broadcast::Sender::new(FRAMES_KEPT),
+            low: broadcast::Sender::new(FRAMES_KEPT),
+        };
+        let watched = Feeds {
+            high: watch::Sender::new(true),
+            low: watch::Sender::new(false),
+        };
+        let weak = Feeds {
+            high: frames.high.downgrade(),
+            low: frames.low.downgrade(),
+        };
+        let heard = Feeds {
+            high: watched.high.subscribe(),
+            low: watched.low.subscribe(),
+        };
         Self {
-            frames: frames.downgrade(),
-            filming: tokio::spawn(film(frames, wanted.subscribe())),
-            wanted,
+            frames: weak,
+            filming: tokio::spawn(film(frames, heard)),
+            watched,
         }
     }
 }
 
 impl Camera for LiveCamera {
-    fn watch(&self, _quality: Quality) -> broadcast::Receiver<Frame> {
-        let frames = self.frames.upgrade();
+    fn watch(&self, quality: Quality) -> broadcast::Receiver<Frame> {
+        let frames = self.frames.get(quality).upgrade();
         // Without the task there is only the end of the video to receive.
         frames.map_or_else(|| broadcast::channel(1).1, |frames| frames.subscribe())
     }
 
     fn set_watched(&self, quality: Quality, watched: bool) {
-        if quality == Quality::Low {
-            return;
-        }
-        self.wanted.send_if_modified(|wanted| {
-            let changed = wanted.watched != watched;
-            wanted.watched = watched;
+        self.watched.get(quality).send_if_modified(|was| {
+            let changed = *was != watched;
+            *was = watched;
             changed
         });
     }
