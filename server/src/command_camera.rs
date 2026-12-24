@@ -53,19 +53,26 @@ async fn keep_running(
     let mut patience = Patience::default();
 
     loop {
-        until(&wanted, |wanted| wanted.watched).await;
         let words = filled_in(&template, wanted.borrow().quality);
         let started = Instant::now();
         let change = change_from(&words, &template, &wanted);
-        let Some(problem) = run(&words, &frames, &mut clock, change).await else {
-            continue;
-        };
-        let pause = patience.pause_after(started.elapsed());
-        let program = words.first().map_or("", String::as_str);
-        eprintln!("camera command {program:?}: {problem}, trying again in {pause:?}");
-        let change = change_from(&words, &template, &wanted);
-        // Either way it is time to look again at what is wanted.
-        let _ = timeout(pause, change).await;
+        if let Some(problem) = run(&words, &frames, &mut clock, change).await {
+            let pause = patience.pause_after(started.elapsed());
+            let program = words.first().map_or("", String::as_str);
+            eprintln!("camera command {program:?}: {problem}, trying again in {pause:?}");
+            let cut_short = async {
+                tokio::select! {
+                    () = change_from(&words, &template, &wanted) => {}
+                    () = somebody_starts_watching(&wanted) => {}
+                }
+            };
+            // Either way it is time to look again at what is wanted.
+            let _ = timeout(pause, cut_short).await;
+        } else {
+            patience.ran_for(started.elapsed());
+        }
+        // Not before the first run, so that the log shows at once whether the camera works.
+        until(&wanted, |wanted| wanted.watched).await;
     }
 }
 
@@ -97,6 +104,12 @@ async fn nobody_watches(wanted: &watch::Receiver<Wanted>) {
             return;
         }
     }
+}
+
+/// Waits for a viewer to come when there was none.
+async fn somebody_starts_watching(wanted: &watch::Receiver<Wanted>) {
+    until(wanted, |wanted| !wanted.watched).await;
+    until(wanted, |wanted| wanted.watched).await;
 }
 
 async fn until(wanted: &watch::Receiver<Wanted>, is_so: impl FnMut(&Wanted) -> bool) {
@@ -256,11 +269,16 @@ impl Default for Patience {
 }
 
 impl Patience {
-    /// The pause after a run of this length. It grows while the command keeps failing.
-    fn pause_after(&mut self, run: Duration) -> Duration {
+    /// A long run shows that the command works, so the next pause is short again.
+    fn ran_for(&mut self, run: Duration) {
         if run > LONGEST_PAUSE {
             self.next_pause = FIRST_PAUSE;
         }
+    }
+
+    /// The pause after a run of this length. It grows while the command keeps failing.
+    fn pause_after(&mut self, run: Duration) -> Duration {
+        self.ran_for(run);
         let pause = self.next_pause;
         self.next_pause = (pause * 2).min(LONGEST_PAUSE);
         pause

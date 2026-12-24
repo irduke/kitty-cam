@@ -28,8 +28,9 @@ between phone and Pi, and no cloud software handles it.
 - **Lost phone (5).** Revoking a phone deletes its passkey and sessions and closes its live video.
 - **Real camera (6).** One adapter runs any command that writes H.264 to standard output, without
   camera-specific code. The NixOS module makes that command from a GStreamer source, which covers
-  ribbon, USB and network cameras. The command runs only while a phone watches and for 30 seconds
-  after, so that an unwatched camera costs no processor time.
+  ribbon, USB and network cameras. The command runs only while a phone watches, for 30 seconds
+  after, and for 30 seconds after each service start, so that an unwatched camera costs no
+  processor time.
 - **Remote access (7).** One setting, the address phones open, decides how the Pi serves. An
   `https` address makes it get and renew a Let's Encrypt certificate by itself. Plain `http` is
   only allowed for `localhost`.
