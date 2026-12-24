@@ -6,24 +6,35 @@ const live = { id: 'live' } as MediaStream;
 function start() {
   const player = { show: vi.fn(), clear: vi.fn(), play: vi.fn() };
   const notice = { textContent: '' };
+  const hint = { textContent: '' };
   const refreshPill = vi.fn();
   const stage = { dataset: {} as DOMStringMap };
-  const screen = createScreen(stage as HTMLElement, player, notice as HTMLElement, refreshPill);
-  return { stage, player, notice, refreshPill, screen };
+  const screen = createScreen(
+    stage as HTMLElement,
+    player,
+    notice as HTMLElement,
+    refreshPill,
+    hint as HTMLElement,
+  );
+  return { stage, player, notice, hint, refreshPill, screen };
 }
 
-test('says that the video is unavailable when it has never worked', () => {
-  const { notice, screen } = start();
+test('says that it cannot reach the camera when the video has never worked', () => {
+  const { notice, hint, screen } = start();
   screen.lost();
-  expect(notice.textContent).toBe('Video unavailable');
+  expect(notice.textContent).toBe('Can’t reach the camera');
+  expect(hint.textContent).toBe('Still trying. No need to refresh.');
 });
 
 test('removes the last picture and says it is reconnecting after a drop', () => {
-  const { player, notice, screen } = start();
+  const { player, notice, hint, screen } = start();
+  screen.lost();
   screen.live(live);
+  player.clear.mockClear();
   screen.lost();
   expect(player.clear).toHaveBeenCalledOnce();
   expect(notice.textContent).toBe('Reconnecting…');
+  expect(hint.textContent).toBe('Hang tight, no need to refresh.');
   screen.lost();
   expect(notice.textContent).toBe('Reconnecting…');
 });

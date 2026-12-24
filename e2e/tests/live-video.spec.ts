@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test';
 import { seesMovingPicture } from './moving-picture';
+import { readsNotice } from './notice';
 import { expect, Phone, test } from './pi';
 
 const liveVideo = (page: Page) => page.getByLabel('Live camera');
@@ -34,10 +35,14 @@ test('the video fills the screen', async ({ phone: { page } }) => {
   expect(box).toEqual({ x: 0, y: 0, ...page.viewportSize()! });
 });
 
-test('says so when the video cannot start', async ({ phone: { page } }) => {
+test('says so when the video cannot start, also on a small phone', async ({ phone: { page } }) => {
   await page.route('**/api/stream', (route) => route.abort());
   await page.goto('/');
-  await expect(page.getByRole('alert')).toHaveText('Video unavailable');
+  await readsNotice(page, 'Can’t reach the camera', 'Still trying. No need to refresh.');
+  for (const [width, height] of [[320, 568], [568, 320]] as const) {
+    await page.setViewportSize({ width, height });
+    await readsNotice(page, 'Can’t reach the camera', 'Still trying. No need to refresh.');
+  }
 });
 
 test('an iPhone may play the video by itself, inside the page', async ({ phone: { page } }) => {
