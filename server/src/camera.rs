@@ -38,31 +38,42 @@ pub trait Camera: Send + Sync + 'static {
     fn set_watched(&self, watched: bool);
 }
 
+/// What a camera should do now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Wanted {
+    pub quality: Quality,
+    pub watched: bool,
+}
+
 /// About a second of video.
 const FRAMES_KEPT: usize = 30;
 
 /// A camera whose video is made by a task. When either ends, so does the other.
 pub struct LiveCamera {
     frames: WeakSender<Frame>,
-    quality: watch::Sender<Quality>,
+    wanted: watch::Sender<Wanted>,
     filming: JoinHandle<()>,
 }
 
 impl LiveCamera {
-    /// Starts `film`, which sends every picture and follows the chosen quality. Must be called
-    /// within a Tokio runtime.
+    /// Starts `film`, which sends every picture and follows what is wanted. Must be called within
+    /// a Tokio runtime.
     pub fn start<Filming>(
-        film: impl FnOnce(broadcast::Sender<Frame>, watch::Receiver<Quality>) -> Filming,
+        film: impl FnOnce(broadcast::Sender<Frame>, watch::Receiver<Wanted>) -> Filming,
     ) -> Self
     where
         Filming: Future<Output = ()> + Send + 'static,
     {
         let frames = broadcast::Sender::new(FRAMES_KEPT);
-        let quality = watch::Sender::default();
+        // Filming at first shows in the log whether the camera works, before anybody needs it.
+        let wanted = watch::Sender::new(Wanted {
+            quality: Quality::default(),
+            watched: true,
+        });
         Self {
             frames: frames.downgrade(),
-            filming: tokio::spawn(film(frames, quality.subscribe())),
-            quality,
+            filming: tokio::spawn(film(frames, wanted.subscribe())),
+            wanted,
         }
     }
 }
@@ -75,14 +86,20 @@ impl Camera for LiveCamera {
     }
 
     fn quality(&self) -> Quality {
-        *self.quality.borrow()
+        self.wanted.borrow().quality
     }
 
     fn set_quality(&self, quality: Quality) {
-        self.quality.send_replace(quality);
+        self.wanted.send_modify(|wanted| wanted.quality = quality);
     }
 
-    fn set_watched(&self, _watched: bool) {}
+    fn set_watched(&self, watched: bool) {
+        self.wanted.send_if_modified(|wanted| {
+            let changed = wanted.watched != watched;
+            wanted.watched = watched;
+            changed
+        });
+    }
 }
 
 impl Drop for LiveCamera {
@@ -99,7 +116,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_video_ends_when_filming_goes_wrong() {
-        let camera = LiveCamera::start(async |_frames, _quality| panic!("on purpose"));
+        let camera = LiveCamera::start(async |_frames, _wanted| panic!("on purpose"));
         assert_eq!(camera.watch().recv().await, Err(RecvError::Closed));
         assert_eq!(camera.watch().recv().await, Err(RecvError::Closed));
     }

@@ -122,6 +122,7 @@ async fn serve(
     let mut audience = Audience::default();
 
     loop {
+        camera.set_watched(!audience.is_empty());
         tokio::select! {
             // In this order, so that nobody joins once the camera has stopped, and everybody
             // has joined before their first packet is read.

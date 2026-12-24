@@ -85,6 +85,7 @@ Automated tests cannot cover these.
 - [ ] It works on cellular, with Wi-Fi off
 - [ ] Walking out of Wi-Fi range while watching, the video comes back by itself
 - [ ] From the Home Screen: Face ID, full screen, and controls clear of the edges
+- [ ] Opening the app after a long while shows the picture within a few seconds
 - [ ] A snapshot can be saved to Photos
 - [ ] Data saver changes the picture, and changes back
 - [ ] In Low Power Mode the video plays, or "Tap to play" works

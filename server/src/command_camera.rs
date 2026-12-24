@@ -17,7 +17,7 @@ use tokio::{
 };
 
 use crate::{
-    camera::{Frame, LiveCamera},
+    camera::{Frame, LiveCamera, Wanted},
     h264::{Picture, Pictures},
     quality::Quality,
 };
@@ -28,39 +28,43 @@ const LARGEST_PICTURE: usize = 4 * 1024 * 1024;
 const LONGEST_SILENCE: Duration = Duration::from_secs(10);
 const FIRST_PAUSE: Duration = Duration::from_millis(500);
 const LONGEST_PAUSE: Duration = Duration::from_secs(10);
+/// How long to film after the last viewer has left, who may be about to return.
+const LINGER: Duration = Duration::from_secs(30);
 /// Video clocks tick 90,000 times a second, and pictures on the same tick would become one.
 const SMALLEST_GAP: Duration = Duration::from_millis(1);
 /// How long killed processes may take to disappear. It is almost always a few milliseconds.
 const LONGEST_FAREWELL: Duration = Duration::from_secs(1);
 
-/// Runs `command`, a program and its arguments, and runs it again whenever it stops.
+/// Runs `command`, a program and its arguments, while somebody watches, and runs it again
+/// whenever it stops.
 /// Its video needs regular IDR keyframes, where new viewers start, and no B-frames.
 /// `{width}`, `{height}` and `{bitrate}` in it are filled in to match the chosen quality, and
 /// it runs again when that changes them. Must be called within a Tokio runtime.
 pub fn start(command: Vec<String>) -> LiveCamera {
-    LiveCamera::start(|frames, quality| keep_running(command, quality, frames))
+    LiveCamera::start(|frames, wanted| keep_running(command, wanted, frames))
 }
 
 async fn keep_running(
     template: Vec<String>,
-    mut quality: watch::Receiver<Quality>,
+    wanted: watch::Receiver<Wanted>,
     frames: broadcast::Sender<Frame>,
 ) {
     let mut clock = Clock::start();
     let mut patience = Patience::default();
 
     loop {
-        let words = filled_in(&template, *quality.borrow_and_update());
+        until(&wanted, |wanted| wanted.watched).await;
+        let words = filled_in(&template, wanted.borrow().quality);
         let started = Instant::now();
-        let change = change_from(&words, &template, &mut quality);
+        let change = change_from(&words, &template, &wanted);
         let Some(problem) = run(&words, &frames, &mut clock, change).await else {
             continue;
         };
         let pause = patience.pause_after(started.elapsed());
         let program = words.first().map_or("", String::as_str);
         eprintln!("camera command {program:?}: {problem}, trying again in {pause:?}");
-        let change = change_from(&words, &template, &mut quality);
-        // Either way it is time to run the command again.
+        let change = change_from(&words, &template, &wanted);
+        // Either way it is time to look again at what is wanted.
         let _ = timeout(pause, change).await;
     }
 }
@@ -75,14 +79,28 @@ fn filled_in(template: &[String], quality: Quality) -> Vec<String> {
     template.iter().map(fill_in).collect()
 }
 
-/// Waits until the chosen quality needs another command than `words`.
-async fn change_from(
-    words: &[String],
-    template: &[String],
-    quality: &mut watch::Receiver<Quality>,
-) {
-    let needs_another = |quality: &Quality| filled_in(template, *quality) != words;
-    if quality.wait_for(needs_another).await.is_err() {
+/// Waits until `words` is no longer the command to run.
+async fn change_from(words: &[String], template: &[String], wanted: &watch::Receiver<Wanted>) {
+    let needs_another = |wanted: &Wanted| filled_in(template, wanted.quality) != words;
+    tokio::select! {
+        () = until(wanted, needs_another) => {}
+        () = nobody_watches(wanted) => {}
+    }
+}
+
+/// Waits until nobody has watched for a while.
+async fn nobody_watches(wanted: &watch::Receiver<Wanted>) {
+    loop {
+        until(wanted, |wanted| !wanted.watched).await;
+        let somebody = until(wanted, |wanted| wanted.watched);
+        if timeout(LINGER, somebody).await.is_err() {
+            return;
+        }
+    }
+}
+
+async fn until(wanted: &watch::Receiver<Wanted>, is_so: impl FnMut(&Wanted) -> bool) {
+    if wanted.clone().wait_for(is_so).await.is_err() {
         // The camera was dropped, which ends this task.
         pending().await
     }

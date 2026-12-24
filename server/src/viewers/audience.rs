@@ -53,6 +53,10 @@ impl Audience {
             .map(|(index, _)| index)
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.members.is_empty()
+    }
+
     pub fn show(&mut self, frame: &Frame, now: Instant) {
         for member in &mut self.members {
             member.viewer.show(frame, now);

@@ -8,7 +8,7 @@ use tokio::{
 };
 
 use crate::{
-    camera::{Frame, LiveCamera},
+    camera::{Frame, LiveCamera, Wanted},
     h264::{Picture, Pictures},
     quality::Quality,
 };
@@ -29,11 +29,11 @@ pub fn start() -> LiveCamera {
 }
 
 /// Loops the clip in real time.
-async fn play(frames: broadcast::Sender<Frame>, quality: watch::Receiver<Quality>) {
+async fn play(frames: broadcast::Sender<Frame>, wanted: watch::Receiver<Wanted>) {
     let frame_time = Duration::from_secs(1) / FRAMES_PER_SECOND;
     let mut clock = interval(frame_time);
 
-    for (index, picture) in (0..).zip(pictures(quality)) {
+    for (index, picture) in (0..).zip(pictures(wanted)) {
         clock.tick().await;
         // Sending only fails when nobody is watching, which is fine.
         let _ = frames.send(Frame {
@@ -46,11 +46,11 @@ async fn play(frames: broadcast::Sender<Frame>, quality: watch::Receiver<Quality
 
 /// The pictures of the clip in the chosen quality, over and over. A new choice starts its clip
 /// from the beginning.
-fn pictures(quality: watch::Receiver<Quality>) -> impl Iterator<Item = Picture> {
-    let mut playing = *quality.borrow();
+fn pictures(wanted: watch::Receiver<Wanted>) -> impl Iterator<Item = Picture> {
+    let mut playing = wanted.borrow().quality;
     let mut pictures = looped(playing);
     from_fn(move || {
-        let chosen = *quality.borrow();
+        let chosen = wanted.borrow().quality;
         if chosen != playing {
             playing = chosen;
             pictures = looped(playing);
