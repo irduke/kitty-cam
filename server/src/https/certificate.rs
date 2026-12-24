@@ -231,6 +231,29 @@ mod tests {
             let wanted = move || wanted.load(SeqCst);
             tokio::spawn(keep(request, self.files(), certificate, wanted));
         }
+
+        /// Waits until it has called the authority this often, and then a little for one more call.
+        async fn calls(&self, expected: usize) {
+            eventually(|| self.calls.load(SeqCst) >= expected).await;
+            self.calls_no_more_than(expected).await;
+        }
+
+        async fn calls_no_more_than(&self, expected: usize) {
+            sleep(Duration::from_millis(500)).await;
+            assert_eq!(self.calls.load(SeqCst), expected);
+        }
+    }
+
+    /// As long as a slow machine may need.
+    async fn eventually(is_so: impl Fn() -> bool) {
+        let passes = async {
+            while !is_so() {
+                sleep(Duration::from_millis(10)).await;
+            }
+        };
+        timeout(Duration::from_secs(10), passes)
+            .await
+            .expect("it happens in time");
     }
 
     fn certificate_until(year: i32) -> String {
@@ -242,20 +265,28 @@ mod tests {
         [key.serialize_pem(), certificate.pem()].concat()
     }
 
-    #[tokio::test(start_paused = true)]
+    #[tokio::test]
     async fn asks_for_nothing_until_wanted() {
-        let test = Test::new().await;
+        let (test, other) = (Test::new().await, Test::new().await);
         test.keep(false);
+        other.keep(true);
+        // By then this one would have called too.
+        other.calls(1).await;
+        test.calls_no_more_than(0).await;
+
+        pause();
         sleep(HOUR).await;
-        assert_eq!(test.calls.load(SeqCst), 0);
+        resume();
+        test.calls_no_more_than(0).await;
     }
 
     #[tokio::test]
     async fn asks_once_and_then_waits() {
         let test = Test::new().await;
         test.keep(true);
+        test.calls(1).await;
         sleep(Duration::from_secs(3)).await;
-        assert_eq!(test.calls.load(SeqCst), 1);
+        test.calls(1).await;
         assert!(!test.certificate.is_ready());
     }
 
@@ -264,9 +295,8 @@ mod tests {
         let test = Test::new().await;
         test.save(&certificate_until(4000)).await;
         test.keep(true);
-        sleep(Duration::from_millis(500)).await;
-        assert!(test.certificate.is_ready());
-        assert_eq!(test.calls.load(SeqCst), 0);
+        eventually(|| test.certificate.is_ready()).await;
+        test.calls_no_more_than(0).await;
     }
 
     #[tokio::test]
@@ -274,9 +304,8 @@ mod tests {
         let test = Test::new().await;
         test.save(&certificate_until(2021)).await;
         test.keep(true);
-        sleep(Duration::from_millis(500)).await;
+        test.calls(1).await;
         assert!(test.certificate.is_ready());
-        assert_eq!(test.calls.load(SeqCst), 1);
     }
 
     #[tokio::test]
@@ -284,8 +313,7 @@ mod tests {
         let test = Test::new().await;
         test.save("damaged").await;
         test.keep(true);
-        sleep(Duration::from_millis(500)).await;
-        assert_eq!(test.calls.load(SeqCst), 1);
+        test.calls(1).await;
     }
 
     #[tokio::test]
@@ -293,8 +321,7 @@ mod tests {
         let test = Test::new().await;
         let wanted = Arc::new(AtomicBool::new(true));
         test.keep_while(&wanted);
-        sleep(Duration::from_millis(500)).await;
-        assert_eq!(test.calls.load(SeqCst), 1);
+        test.calls(1).await;
 
         pause();
         for next in [false, true] {
@@ -303,22 +330,25 @@ mod tests {
         }
         sleep(TIME_TO_OPEN_PORT).await;
         resume();
-        sleep(Duration::from_millis(500)).await;
-        assert_eq!(test.calls.load(SeqCst), 2);
+        test.calls(2).await;
     }
 
     #[tokio::test]
     async fn orders_nothing_that_it_could_not_save() {
-        let test = Test::new().await;
-        test.save_account(&KeyPair::generate().unwrap().serialize_der())
-            .await;
+        let (test, other) = (Test::new().await, Test::new().await);
+        for test in [&test, &other] {
+            test.save_account(&KeyPair::generate().unwrap().serialize_der())
+                .await;
+        }
         let account = test.home.path().read_dir().unwrap().next();
         let account = account.unwrap().unwrap().path();
         // A directory is in the way of the next version.
         fs::create_dir_all(format!("{}.new/full", account.display())).unwrap();
         test.keep(true);
-        sleep(Duration::from_millis(500)).await;
-        assert_eq!(test.calls.load(SeqCst), 0);
+        other.keep(true);
+        // By then this one would have called too.
+        other.calls(1).await;
+        test.calls_no_more_than(0).await;
     }
 
     #[tokio::test]

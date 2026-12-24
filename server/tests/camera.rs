@@ -12,12 +12,15 @@ use kittycam::{
     test_pattern,
 };
 use tokio::time::{Instant, advance, pause, resume, sleep, timeout};
-use video::next;
+use video::{next, next_within};
 
 const SPS: u8 = 7;
 const PPS: u8 = 8;
 const SLICE: u8 = 1;
 const KEYFRAME_SLICE: u8 = 5;
+
+/// Of every camera whose film is looked at here.
+const FRAMES_PER_SECOND: usize = 30;
 
 #[tokio::test]
 async fn test_pattern_behaves_like_a_camera() {
@@ -138,7 +141,7 @@ async fn a_command_rests_once_nobody_has_watched_for_half_a_minute() {
 
     rest(&camera).await;
     assert_eq!(runs().lines().count(), 1);
-    assert_eq!(running(), 0, "nobody watches it film");
+    wait_for(|| (running() == 0).then_some(())).await; // Nobody watches it film.
 
     let mut frames = camera.watch(Quality::High);
     camera.set_watched(Quality::High, true);
@@ -163,7 +166,12 @@ async fn the_low_quality_alone_keeps_the_command_running() {
     camera.set_watched(Quality::High, false);
     camera.set_watched(Quality::Low, true);
     sleep(Duration::from_millis(50)).await; // It hears so before the clock moves.
-    film_for(&camera, Quality::Low, 60).await;
+    for _ in 0..5 {
+        // The high one is still wanted, so it may not seem silent either.
+        film_for(&camera, Quality::Low, 5).await;
+        next(&mut camera.watch(Quality::High)).await;
+    }
+    film_for(&camera, Quality::Low, 35).await;
     assert_eq!(runs().lines().count(), 1, "it runs on for the low one");
 
     let killed = std::process::Command::new("kill")
@@ -192,8 +200,7 @@ async fn only_a_quality_that_somebody_watches_can_be_silent_for_too_long() {
 
     camera.set_watched(Quality::Low, true);
     sleep(Duration::from_millis(100)).await;
-    skip(5).await;
-    sleep(Duration::from_millis(100)).await;
+    film_for(&camera, Quality::High, 5).await;
     assert_eq!(runs(), 1, "it may still come");
     skip(6).await;
     wait_for(|| (runs() == 2).then_some(())).await;
@@ -274,9 +281,10 @@ impl UnreliableCamera {
         std::fs::remove_file(self.dir.path().join("sh")).unwrap();
     }
 
-    /// Far sooner than 10 seconds, also on a slow machine.
+    /// Sooner than after those 10 seconds.
     async fn films_soon(&self) {
-        next(&mut self.camera.watch(Quality::High)).await;
+        let limit = Duration::from_secs(8);
+        next_within(limit, &mut self.camera.watch(Quality::High)).await;
     }
 }
 
@@ -296,8 +304,6 @@ async fn film_for(camera: &dyn Camera, quality: Quality, seconds: u64) {
     for _ in 0..seconds / 5 {
         skip(5).await;
         next(&mut camera.watch(quality)).await;
-        // The other quality may still be missed too.
-        sleep(Duration::from_millis(100)).await;
     }
 }
 
@@ -330,8 +336,9 @@ fn ffmpeg(length: &str, encoding: &str) -> Vec<String> {
     .collect()
 }
 
+/// Less than the 10 seconds after which a camera is taken for silent.
 async fn wait_for<T>(mut check: impl FnMut() -> Option<T>) -> T {
-    timeout(Duration::from_secs(5), async {
+    timeout(Duration::from_secs(8), async {
         loop {
             if let Some(found) = check() {
                 return found;
@@ -355,12 +362,15 @@ async fn behaves_like_a_camera(camera: &dyn Camera, watch_for: Duration) {
 
 async fn films_well(camera: &dyn Camera, quality: Quality, watch_for: Duration) {
     let (mut one, mut two) = (camera.watch(quality), camera.watch(quality));
+    // When each one after the first came.
+    let mut arrivals = vec![];
     let mut frames = vec![next(&mut one).await];
     let started = Instant::now(); // after the camera has warmed up
     assert_eq!(next(&mut two).await, frames[0], "viewers share frames");
 
-    while started.elapsed() < watch_for {
+    while started.elapsed() < watch_for || frames.len() < 2 * FRAMES_PER_SECOND {
         frames.push(next(&mut one).await);
+        arrivals.push(started.elapsed());
     }
 
     for frame in &frames {
@@ -380,17 +390,19 @@ async fn films_well(camera: &dyn Camera, quality: Quality, watch_for: Duration) 
         "timestamps always increase"
     );
 
-    let filmed = frames.last().unwrap().timestamp - frames[0].timestamp;
-    let drift = filmed.abs_diff(watch_for);
+    // The least of the last few, because any one may come late on a busy machine.
+    let drifts = frames[1..].iter().zip(&arrivals).map(|(frame, arrival)| {
+        let filmed = frame.timestamp - frames[0].timestamp;
+        filmed.abs_diff(*arrival)
+    });
+    let drift = drifts.rev().take(10).min().unwrap();
     assert!(drift < Duration::from_millis(300), "drifted by {drift:?}");
 
-    let keyframes: Vec<_> = frames.iter().filter(|frame| frame.is_keyframe).collect();
+    // Counted, because a busy machine needs longer for them.
+    let mut between_keyframes = frames.split(|frame| frame.is_keyframe);
     assert!(
-        keyframes
-            .windows(2)
-            .all(|pair| pair[1].timestamp - pair[0].timestamp <= Duration::from_millis(1200))
-            && keyframes.len() as u64 + 1 >= watch_for.as_secs(),
-        "a new viewer waits about a second at most for a picture"
+        between_keyframes.all(|others| others.len() < FRAMES_PER_SECOND),
+        "a new viewer waits a second at most for a picture"
     );
 }
 

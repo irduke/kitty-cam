@@ -8,13 +8,27 @@ use std::{
 };
 
 use kittycam::camera::Frame;
-use tokio::{sync::broadcast::Receiver, time::timeout};
+use tokio::{
+    sync::broadcast::{Receiver, error::RecvError},
+    time::timeout,
+};
 
+/// Waits long, because GStreamer looks through all its plugins when it runs for the first time.
 pub async fn next(frames: &mut Receiver<Frame>) -> Frame {
-    timeout(Duration::from_secs(5), frames.recv())
-        .await
-        .expect("a frame in time")
-        .expect("the camera keeps running")
+    next_within(Duration::from_secs(30), frames).await
+}
+
+pub async fn next_within(limit: Duration, frames: &mut Receiver<Frame>) -> Frame {
+    let frame = async {
+        loop {
+            match frames.recv().await {
+                // A slow machine may read too late.
+                Err(RecvError::Lagged(_)) => {}
+                frame => return frame.expect("the camera keeps running"),
+            }
+        }
+    };
+    timeout(limit, frame).await.expect("a frame in time")
 }
 
 /// The size of the picture in a keyframe.

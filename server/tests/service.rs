@@ -42,7 +42,7 @@ fn stop(service: &mut Child) {
     let pid = service.id().to_string();
     assert!(Command::new("kill").arg(pid).status().unwrap().success());
     let asked = Instant::now();
-    while asked.elapsed() < Duration::from_secs(2) {
+    while asked.elapsed() < Duration::from_secs(5) {
         if let Some(status) = service.try_wait().unwrap() {
             assert!(status.success(), "{status}");
             return;
@@ -60,7 +60,7 @@ fn is_running(pid: &str) -> bool {
 /// The process id and the arguments of the stand-in for GStreamer, once it has started.
 fn started(notes: &Path) -> Option<(String, Vec<String>)> {
     let waiting = Instant::now();
-    while waiting.elapsed() < Duration::from_secs(5) {
+    while waiting.elapsed() < Duration::from_secs(10) {
         if let Ok(notes) = fs::read_to_string(notes) {
             let mut lines = notes.lines().map(str::to_owned);
             return Some((lines.next()?, lines.collect()));
@@ -88,9 +88,13 @@ fn the_camera_settings_reach_gstreamer_which_ends_with_the_service() {
     let started = started(&notes);
     let ran = started.as_ref().is_some_and(|(pid, _)| is_running(pid));
     stop(&mut service);
-    sleep(Duration::from_millis(100));
     let (pid, words) = started.expect("it starts GStreamer");
-    assert!(ran && !is_running(&pid));
+    assert!(ran);
+    let stopped = Instant::now();
+    while is_running(&pid) {
+        assert!(stopped.elapsed() < Duration::from_secs(5), "it goes on");
+        sleep(Duration::from_millis(10));
+    }
 
     let source = ["rtspsrc", link, "!", "decodebin", "!"].map(str::to_owned);
     assert!(words.windows(5).any(|some| some == source), "{words:?}");
