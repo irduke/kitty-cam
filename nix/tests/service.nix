@@ -128,12 +128,22 @@ pkgs.testers.runNixOSTest {
         pi.fail("su visitor -c 'cat /var/lib/kittycam/environment'")
         pi.fail("su visitor -c 'kittycam pair'")
 
+    with subtest("a fresh install starts without a secret link"):
+        pi.succeed("systemctl stop kittycam", "rm -r /var/lib/kittycam", "systemctl start kittycam")
+        pi.wait_until_succeeds("kittycam phones")
+
     with subtest("the service is confined, and systemd understands all of its unit"):
         # systemd only warns about misspelt settings, so any remark about this unit is a failure.
         remarks = pi.succeed("systemd-analyze verify --man=no kittycam.service 2>&1 || true")
         assert "kittycam" not in remarks, remarks
         pi.succeed("cp ${confined} /run/systemd/system/confined.service", "systemctl daemon-reload")
         settings = set(re.findall(r"^(\w+)=", Path("${confined}").read_text(), re.M))
+        # Anything else that the unit or a drop-in sets could loosen it.
+        _, *sections = re.split(r"^\[(\w+)\]$", pi.succeed("systemctl cat kittycam"), flags=re.M)
+        service = "".join(body for name, body in zip(sections[::2], sections[1::2]) if name == "Service")
+        names = set(re.findall(r"^([\w-]+)=", service, re.M))
+        changed = names ^ settings ^ {"Environment", "EnvironmentFile"}
+        assert not changed, f"set or missing against expectations: {changed}"
         # systemctl shows the time under another name.
         settings = settings - {"ExecStart", "RestartSec"} | {"RestartUSec"}
         for setting in sorted(settings):

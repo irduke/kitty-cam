@@ -1,4 +1,4 @@
-# The program passes its own tests, and has the web app inside.
+# The program passes its own tests, has the web app inside, and pairs phones.
 { pkgs, kitty-cam }:
 assert kitty-cam.doCheck;
 pkgs.runCommand "package-test"
@@ -15,5 +15,6 @@ pkgs.runCommand "package-test"
     [[ $page == *'<title>kitty-cam</title>'* ]]
     script=$(grep -o '/assets/[^"]*\.js' <<<"$page")
     curl -fsS --output /dev/null "$site$script"
+    kittycam --data-dir "$TMPDIR/data" pair | grep '#pair=.'
     touch $out
   ''
