@@ -4,6 +4,7 @@ pub mod access;
 pub mod admin;
 mod api;
 pub mod camera;
+pub mod cats;
 pub mod command_camera;
 pub mod domain_name;
 pub mod gstreamer_camera;
