@@ -54,6 +54,7 @@ function askToPair(code: string) {
 }
 
 async function askToLogIn(earlierProblem: string) {
+  screen.loggingIn();
   await ask(find('#login'), () => logIn(browserPasskeys, fetcher), earlierProblem);
 }
 

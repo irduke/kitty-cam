@@ -32,9 +32,17 @@ export async function keepWatching(
     try {
       for (;;) {
         const change = nextChange();
-        const stream = await connect();
-        if (change !== nextChange()) {
-          stream.close(); // It is no longer what is wanted.
+        const connecting = connect();
+        if (shown && (await endsBefore(shown.ended, connecting))) {
+          screen.lost(); // Say so at once. The new video is still on its way.
+          shown.close();
+          shown = undefined;
+        }
+        const stream = await connecting.catch((error): undefined => {
+          if (change === nextChange()) throw error; // Else nobody wants it anymore.
+        });
+        if (!stream || change !== nextChange()) {
+          stream?.close(); // It is no longer what is wanted.
           continue;
         }
         screen.live(stream.video);
@@ -59,6 +67,13 @@ export async function keepWatching(
     await pause(pauseMs);
     pauseMs = Math.min(pauseMs * 2, LONGEST_PAUSE_MS);
   }
+}
+
+/** Whether `ended` settles while `connecting` is still under way. */
+function endsBefore(ended: Promise<void>, connecting: Promise<unknown>): Promise<boolean> {
+  const no = () => false;
+  const yes = () => true;
+  return Promise.race([connecting.then(no, no), ended.then(yes, yes)]);
 }
 
 /**

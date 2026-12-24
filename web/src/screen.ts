@@ -4,6 +4,8 @@ import type { Player } from './player';
 interface ConnectingScreen extends Screen {
   /** Fills the wait for the video, unless there is already something to read. */
   connecting(): void;
+  /** Makes way for the login form, which keeps the screen until it is done. */
+  loggingIn(): void;
 }
 
 /** Shows the live video, or says why there is none. */
@@ -21,6 +23,10 @@ export function createScreen(
       stage.dataset.state = 'connecting';
       notice.textContent = 'Connecting…';
     },
+    loggingIn() {
+      player.clear();
+      stage.dataset.state = 'login';
+    },
     live(video) {
       hasWorked = true;
       stage.dataset.state = 'live';
@@ -29,6 +35,7 @@ export function createScreen(
       refreshPill();
     },
     lost() {
+      if (stage.dataset.state === 'login') return; // Its words would land on the form.
       player.clear();
       stage.dataset.state = 'lost';
       notice.textContent = hasWorked ? 'Reconnecting…' : 'Can’t reach the camera';
