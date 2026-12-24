@@ -6,8 +6,9 @@ export async function readsNotice(page: Page, heading: string, hint: string, tim
   await expect(alert).toHaveText(heading, { timeout });
   for (const line of [alert, page.getByText(hint, { exact: true })]) {
     await expect(line).toBeInViewport({ ratio: 1 });
-    await line.click({ trial: true }); // Fails if something covers it, or if it is see-through.
+    await line.click({ trial: true }); // Fails if something covers it.
   }
+  await expect(page.getByRole('main')).toHaveCSS('opacity', '1');
   const fits = await page
     .getByRole('main')
     .evaluate((main) => main.scrollWidth <= main.clientWidth && main.scrollHeight <= main.clientHeight);

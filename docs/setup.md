@@ -17,7 +17,8 @@ inputs.kitty-cam.url = "github:irduke/kitty-cam";
 ```
 
 Then switch it on, with your name and your camera. For `inputs` to reach this module, your flake
-passes it on with `specialArgs = { inherit inputs; };` in `nixpkgs.lib.nixosSystem`.
+starts its outputs with `outputs = inputs@{ nixpkgs, ... }:` and passes it on with
+`specialArgs = { inherit inputs; };` in `nixpkgs.lib.nixosSystem`.
 
 ```nix
 imports = [ inputs.kitty-cam.nixosModules.default ];
@@ -73,7 +74,8 @@ The app on the Home Screen asks for Face ID once more.
 | See what is going on | `journalctl -u kittycam -e` |
 
 To update, run `nix flake update kitty-cam` where your flake is, then rebuild. To go back to the
-system from before, run `sudo nixos-rebuild switch --rollback`.
+system from before, run `sudo nixos-rebuild switch --rollback`. Restore the old `flake.lock` as
+well, or the next rebuild brings the new version back.
 
 ## Check by hand
 Automated tests cannot cover these.
