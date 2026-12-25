@@ -121,7 +121,7 @@ in
       isSystemUser = true;
       group = "kittycam";
     };
-    users.groups.kittycam = { };
+    users.groups.kittycam.members = cfg.notifiers;
 
     networking.firewall = {
       allowedTCPPorts = [ 443 ];

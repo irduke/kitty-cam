@@ -35,6 +35,9 @@ use axum::{Router, extract::Path, http::StatusCode, middleware::map_response, ro
 pub use crate::web_app::Asset;
 use crate::{access::Access, notifications::Notifier, viewers::Viewers};
 
+/// Where the service keeps its data, unless told otherwise.
+pub const USUAL_DATA_DIR: &str = "/var/lib/kittycam";
+
 /// Builds the service. `find_asset` looks up a web app file by path, such as `index.html`.
 pub fn router(
     find_asset: fn(&str) -> Option<Asset>,

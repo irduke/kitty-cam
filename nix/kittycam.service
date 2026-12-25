@@ -11,6 +11,9 @@ User=kittycam
 SupplementaryGroups=video render
 StateDirectory=kittycam
 StateDirectoryMode=0700
+# Holds the socket for `kittycam notify`, which the group may use.
+RuntimeDirectory=kittycam
+RuntimeDirectoryMode=0750
 UMask=0077
 # The service ends the camera command itself.
 KillMode=mixed

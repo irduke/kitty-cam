@@ -1,7 +1,5 @@
 //! Pairing and login over HTTP.
 
-use std::io;
-
 use axum::{
     Json,
     extract::State,
@@ -14,7 +12,7 @@ use webauthn_rs::prelude::{
     RequestChallengeResponse,
 };
 
-use super::{session_cookie, unblocked};
+use super::{not_saved, session_cookie, unblocked};
 use crate::{
     access::{Access, LoginError, PairingError},
     source::Source,
@@ -100,9 +98,4 @@ impl From<LoginError> for StatusCode {
             LoginError::NotSaved(error) => not_saved(&error),
         }
     }
-}
-
-fn not_saved(error: &io::Error) -> StatusCode {
-    eprintln!("The paired phones could not be saved: {error}");
-    StatusCode::INTERNAL_SERVER_ERROR
 }

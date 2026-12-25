@@ -32,7 +32,7 @@ use self::{
     phone_file::PhoneFile,
     secret::SecretHash,
 };
-use crate::{pass::Pass, source::Source};
+use crate::{notifications::Subscription, pass::Pass, source::Source};
 
 const SERVICE_NAME: &str = "kitty-cam";
 
@@ -294,7 +294,53 @@ impl Access {
             .find_map(|phone| phone.pass(&token, now))
     }
 
-    fn now(&self) -> Moment {
+    /// Sends notifications for the phone with this pass to `subscription`, and no longer to any
+    /// other phone. Returns false if no phone has the pass.
+    pub(crate) fn subscribe(&self, pass: &Pass, subscription: Subscription) -> io::Result<bool> {
+        let mut state = self.state();
+        let Some(index) = state.phones.iter().position(|phone| phone.holds(pass)) else {
+            return Ok(false);
+        };
+        state.change_subscriptions(|phones| {
+            for (other, phone) in phones.iter_mut().enumerate() {
+                if other != index {
+                    let endpoint = &subscription.endpoint;
+                    phone.subscriptions.retain(|old| old.endpoint != *endpoint);
+                }
+            }
+            phones[index].subscribe(subscription);
+        })?;
+        Ok(true)
+    }
+
+    pub(crate) fn unsubscribe(&self, pass: &Pass, endpoint: &str) -> io::Result<()> {
+        self.state().change_subscriptions(|phones| {
+            for phone in phones.iter_mut().filter(|phone| phone.holds(pass)) {
+                phone.subscriptions.retain(|old| old.endpoint != endpoint);
+            }
+        })
+    }
+
+    /// Removes subscriptions that a push service says are gone.
+    pub(crate) fn forget(&self, gone: &[Subscription]) -> io::Result<()> {
+        self.state().change_subscriptions(|phones| {
+            for phone in phones {
+                phone.subscriptions.retain(|old| !gone.contains(old));
+            }
+        })
+    }
+
+    /// The name and subscriptions of each phone that has any.
+    pub(crate) fn subscribers(&self) -> Vec<(String, Vec<Subscription>)> {
+        let state = self.state();
+        let phones = state.phones.iter();
+        phones
+            .filter(|phone| !phone.subscriptions.is_empty())
+            .map(|phone| (phone.name.clone(), phone.subscriptions.clone()))
+            .collect()
+    }
+
+    pub(crate) fn now(&self) -> Moment {
         (self.clock)()
     }
 
@@ -310,6 +356,18 @@ impl State {
             .as_mut()
             .filter(|code| code.accepts(typed, now))
             .ok_or(PairingError::Refused)
+    }
+
+    /// Only saves if a subscription changed, because the app sends its own each time it opens,
+    /// and SD cards wear out.
+    fn change_subscriptions(&mut self, change: impl FnOnce(&mut [Phone])) -> io::Result<()> {
+        let mut phones = self.phones.clone();
+        change(&mut phones);
+        let before = self.phones.iter().map(|phone| &phone.subscriptions);
+        if before.eq(phones.iter().map(|phone| &phone.subscriptions)) {
+            return Ok(());
+        }
+        self.replace_phones(phones)
     }
 
     /// Changes nothing if the phones cannot be saved.

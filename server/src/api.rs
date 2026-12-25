@@ -1,16 +1,17 @@
 //! The HTTP API described in `api/openapi.yaml`.
 
+mod notifications;
 mod passkeys;
 mod session_cookie;
 
-use std::{convert::Infallible, net::SocketAddr};
+use std::{convert::Infallible, io, net::SocketAddr};
 
 use axum::{
     Json, Router,
     extract::{ConnectInfo, DefaultBodyLimit, FromRef, FromRequestParts, Query, State},
     http::{HeaderMap, StatusCode, header, request::Parts},
     response::IntoResponse,
-    routing::{get, post},
+    routing::{get, post, put},
 };
 use serde::Deserialize;
 use serde_json::json;
@@ -45,6 +46,11 @@ pub fn routes(viewers: Viewers, access: Access, notifier: Notifier) -> Router {
         .route("/api/pairing/finish", post(passkeys::finish_pairing))
         .route("/api/login/start", post(passkeys::start_login))
         .route("/api/login/finish", post(passkeys::finish_login))
+        .route("/api/notifications/key", get(notifications::key))
+        .route(
+            "/api/notifications/subscription",
+            put(notifications::subscribe).delete(notifications::unsubscribe),
+        )
         .layer(DefaultBodyLimit::max(MAX_BODY_SIZE))
         .with_state(Service {
             viewers,
@@ -116,6 +122,11 @@ impl From<CannotWatch> for StatusCode {
             CannotWatch::NoRoom | CannotWatch::CameraStopped => Self::SERVICE_UNAVAILABLE,
         }
     }
+}
+
+fn not_saved(error: &io::Error) -> StatusCode {
+    eprintln!("The paired phones could not be saved: {error}");
+    StatusCode::INTERNAL_SERVER_ERROR
 }
 
 /// Runs a task that may wait for the disk without holding up the video.

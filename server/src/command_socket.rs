@@ -2,7 +2,7 @@
 
 use std::{
     fs::{self, DirBuilder, Permissions},
-    io::{self, ErrorKind, Read},
+    io::{self, BufReader, ErrorKind, Read},
     net::Shutdown,
     os::unix::{
         fs::{DirBuilderExt, PermissionsExt},
@@ -10,7 +10,7 @@ use std::{
     },
     path::Path,
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use serde::{Serialize, de::DeserializeOwned};
@@ -39,11 +39,13 @@ pub fn send(socket: &Path, command: &impl Serialize) -> io::Result<String> {
 }
 
 /// Starts obeying the commands that arrive on `socket`, one at a time, in a thread of its own.
+/// `mode` says who may open the socket.
 pub fn listen<Command: DeserializeOwned>(
     socket: &Path,
-    obey: impl Fn(Command) -> Reply + Send + 'static,
+    mode: u32,
+    obey: impl Fn(Command, &UnixStream) -> io::Result<Reply> + Send + 'static,
 ) -> io::Result<()> {
-    let listener = private_socket(socket)?;
+    let listener = new_socket(socket, mode)?;
     thread::spawn(move || {
         for sender in listener.incoming() {
             let answered = sender.and_then(|sender| answer(&sender, &obey));
@@ -57,9 +59,8 @@ pub fn listen<Command: DeserializeOwned>(
     Ok(())
 }
 
-/// Replaces any socket that a crash left behind. The new one appears only once nobody else can
-/// open it.
-fn private_socket(socket: &Path) -> io::Result<UnixListener> {
+/// Replaces any socket that a crash left behind. The new one appears only once it has its mode.
+fn new_socket(socket: &Path, mode: u32) -> io::Result<UnixListener> {
     if UnixStream::connect(socket).is_ok() {
         let message = "kitty-cam is already running.";
         return Err(io::Error::new(ErrorKind::AddrInUse, message));
@@ -69,7 +70,7 @@ fn private_socket(socket: &Path) -> io::Result<UnixListener> {
     DirBuilder::new().mode(0o700).create(&hidden)?;
     let unfinished = hidden.join(socket.file_name().ok_or(ErrorKind::InvalidInput)?);
     let listener = UnixListener::bind(&unfinished)?;
-    fs::set_permissions(&unfinished, Permissions::from_mode(0o600))?;
+    fs::set_permissions(&unfinished, Permissions::from_mode(mode))?;
     fs::rename(&unfinished, socket)?;
     fs::remove_dir(&hidden)?;
     Ok(listener)
@@ -77,11 +78,58 @@ fn private_socket(socket: &Path) -> io::Result<UnixListener> {
 
 fn answer<Command: DeserializeOwned>(
     sender: &UnixStream,
-    obey: impl Fn(Command) -> Reply,
+    obey: impl Fn(Command, &UnixStream) -> io::Result<Reply>,
 ) -> io::Result<()> {
-    sender.set_read_timeout(Some(PATIENCE))?;
     sender.set_write_timeout(Some(PATIENCE))?;
-    let command = serde_json::from_reader(sender.take(MAX_COMMAND_SIZE))?;
-    serde_json::to_writer(sender, &obey(command))?;
+    let command = Hurried::new(sender, PATIENCE).take(MAX_COMMAND_SIZE);
+    let command = serde_json::from_reader(BufReader::new(command))?;
+    serde_json::to_writer(sender, &obey(command, sender)?)?;
     Ok(())
+}
+
+/// Reads until a deadline, however slowly the bytes come.
+struct Hurried<'a> {
+    stream: &'a UnixStream,
+    deadline: Instant,
+}
+
+impl<'a> Hurried<'a> {
+    fn new(stream: &'a UnixStream, time: Duration) -> Self {
+        let deadline = Instant::now() + time;
+        Self { stream, deadline }
+    }
+}
+
+impl Read for Hurried<'_> {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        let time_left = self.deadline.saturating_duration_since(Instant::now());
+        if time_left.is_zero() {
+            return Err(ErrorKind::TimedOut.into());
+        }
+        self.stream.set_read_timeout(Some(time_left))?;
+        self.stream.read(buffer)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Write;
+
+    use super::*;
+
+    #[test]
+    fn a_sender_that_trickles_is_cut_off() {
+        let (mut sender, receiver) = UnixStream::pair().unwrap();
+        let trickle = thread::spawn(move || {
+            while sender.write_all(b" ").is_ok() {
+                thread::sleep(Duration::from_millis(20));
+            }
+        });
+        let started = Instant::now();
+        let mut command = Hurried::new(&receiver, Duration::from_millis(200));
+        assert!(command.read_to_end(&mut vec![]).is_err());
+        assert!(started.elapsed() < Duration::from_secs(2));
+        drop(receiver);
+        trickle.join().unwrap();
+    }
 }

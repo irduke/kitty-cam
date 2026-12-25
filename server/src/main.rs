@@ -36,7 +36,7 @@ use url::Url;
 #[derive(Parser)]
 struct Args {
     /// Where the service keeps the paired phones.
-    #[arg(long, env = "KITTYCAM_DATA_DIR", default_value = "/var/lib/kittycam")]
+    #[arg(long, env = "KITTYCAM_DATA_DIR", default_value = kittycam::USUAL_DATA_DIR)]
     data_dir: PathBuf,
     #[command(subcommand)]
     task: Task,

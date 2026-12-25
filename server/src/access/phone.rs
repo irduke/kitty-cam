@@ -6,12 +6,14 @@ use serde::{Deserialize, Serialize};
 use webauthn_rs::prelude::{Passkey, Uuid};
 
 use super::secret::{SecretHash, new_secret};
-use crate::pass::Pass;
+use crate::{notifications::Subscription, pass::Pass};
 
 pub const SESSION_LIFETIME: Duration = Duration::from_secs(24 * 60 * 60);
 const MAX_NAME_LENGTH: usize = 40;
 /// Logging in again usually means that the last session is gone.
 const MAX_SESSIONS: usize = 4;
+/// Subscribing again usually means that the last subscription is gone.
+const MAX_SUBSCRIPTIONS: usize = 4;
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Phone {
@@ -19,6 +21,9 @@ pub struct Phone {
     pub user_id: Uuid,
     pub passkey: Passkey,
     sessions: Vec<Session>,
+    /// Where this phone gets notifications, oldest first.
+    #[serde(default)]
+    pub subscriptions: Vec<Subscription>,
     /// Lets the phone watch. Every copy of the phone has the same one.
     #[serde(skip)]
     pass: Pass,
@@ -37,6 +42,7 @@ impl Phone {
             user_id,
             passkey,
             sessions: vec![],
+            subscriptions: vec![],
             pass: Pass::new(),
         }
     }
@@ -60,6 +66,23 @@ impl Phone {
         let session = sessions.find(|session| session.token == *token)?;
         let time_left = session.expires_at.duration_since(now).ok()?;
         (!time_left.is_zero()).then(|| self.pass.ending_in(time_left))
+    }
+
+    /// Whether the holder of this pass is this phone.
+    pub fn holds(&self, pass: &Pass) -> bool {
+        self.pass.is_same_as(pass)
+    }
+
+    /// Replaces a subscription for the same endpoint. Only the newest few are kept.
+    pub fn subscribe(&mut self, new: Subscription) {
+        if self.subscriptions.contains(&new) {
+            return;
+        }
+        self.subscriptions
+            .retain(|old| old.endpoint != new.endpoint);
+        let excess = (self.subscriptions.len() + 1).saturating_sub(MAX_SUBSCRIPTIONS);
+        self.subscriptions.drain(..excess);
+        self.subscriptions.push(new);
     }
 
     /// Ends every session, and all that was allowed because of them.

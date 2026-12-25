@@ -15,7 +15,7 @@ base64ct = { version = "1.8.3", features = ["alloc"] }
 bytes = "1.12.2"
 clap = { version = "4.6.10", features = ["derive", "env"] }
 command-fds = { version = "0.3.4", features = ["tokio"] }
-futures-util = { version = "0.3.34", default-features = false }
+futures-util = { version = "0.3.34", default-features = false, features = ["alloc"] }
 getrandom = "0.4.4"
 http-body-util = "0.1.5"
 hyper = { version = "1", default-features = false }
@@ -25,7 +25,7 @@ if-addrs = "0.16.0"
 igd-next = { version = "0.18.0", default-features = false, features = ["aio_tokio"] }
 qrcode = { version = "0.15.0", default-features = false }
 rust-embed = { version = "8.14.0", features = ["mime-guess"] }
-rustix = { version = "1.1.7", default-features = false, features = ["process", "std"] }
+rustix = { version = "1.1.7", default-features = false, features = ["net", "process", "std"] }
 rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 rustls-acme = { version = "0.15.4", default-features = false, features = ["aws-lc-rs", "tls12"] }
 serde = { version = "1.0.230", features = ["derive"] }

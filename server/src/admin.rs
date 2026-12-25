@@ -38,8 +38,8 @@ pub fn listen(
     access: Access,
     certificate: Option<Arc<Certificate>>,
 ) -> io::Result<()> {
-    command_socket::listen(&data_dir.join(SOCKET), move |command| {
-        obey(command, &access, certificate.as_deref())
+    command_socket::listen(&data_dir.join(SOCKET), 0o600, move |command, _| {
+        Ok(obey(command, &access, certificate.as_deref()))
     })
 }
 
