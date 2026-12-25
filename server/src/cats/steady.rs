@@ -32,30 +32,65 @@ impl Steady {
     pub fn update(&mut self, seen: &[Sighting], appears_at: f32, now: Instant) -> bool {
         let mut unseen = mem::take(&mut self.shown);
         unseen.retain(|shown| now - shown.last_seen <= PATIENCE);
+        let mut new = vec![];
         for sighting in seen {
-            let same = unseen
-                .iter()
-                .position(|shown| shown.cat.overlap(&sighting.cat) >= SAME_CAT);
-            let needed = if same.is_some() { STAYS_AT } else { appears_at };
-            if sighting.score < needed {
-                continue;
+            match same_cat(&unseen, &sighting.cat) {
+                Some(index) if sighting.score >= STAYS_AT => {
+                    unseen.remove(index);
+                    self.show(sighting.cat, now);
+                }
+                None if sighting.score >= appears_at => new.push(sighting.cat),
+                _ => {}
             }
-            if let Some(index) = same {
+        }
+        // A new cat may be one that ran out of its box.
+        for cat in new {
+            if let Some(index) = nearest(&unseen, &cat) {
                 unseen.remove(index);
             }
-            self.shown.push(Shown {
-                cat: sighting.cat,
-                last_seen: now,
-            });
+            self.show(cat, now);
         }
         let found = !self.shown.is_empty();
         self.shown.append(&mut unseen);
         found
     }
 
+    fn show(&mut self, cat: Cat, now: Instant) {
+        self.shown.push(Shown {
+            cat,
+            last_seen: now,
+        });
+    }
+
     pub fn cats(&self) -> Vec<Cat> {
         self.shown.iter().map(|shown| shown.cat).collect()
     }
+}
+
+/// The box that `cat` overlaps most, if it does so enough to be the same cat.
+fn same_cat(boxes: &[Shown], cat: &Cat) -> Option<usize> {
+    let overlaps = boxes.iter().map(|shown| shown.cat.overlap(cat));
+    overlaps
+        .enumerate()
+        .filter(|&(_, overlap)| overlap >= SAME_CAT)
+        .max_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(index, _)| index)
+}
+
+/// The box whose centre is nearest to that of `cat`.
+fn nearest(boxes: &[Shown], cat: &Cat) -> Option<usize> {
+    let distances = boxes.iter().map(|shown| distance(&shown.cat, cat));
+    distances
+        .enumerate()
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(index, _)| index)
+}
+
+/// How far apart the centres of two boxes are.
+fn distance(a: &Cat, b: &Cat) -> f32 {
+    let centre = |cat: &Cat| (cat.x + cat.width / 2.0, cat.y + cat.height / 2.0);
+    let ((ax, ay), (bx, by)) = (centre(a), centre(b));
+    (ax - bx).hypot(ay - by)
 }
 
 #[cfg(test)]
