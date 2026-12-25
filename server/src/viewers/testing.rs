@@ -119,6 +119,12 @@ impl Phone {
         self.drain();
     }
 
+    pub fn close_last_channel(&mut self) {
+        let channel = self.channels.pop().expect("it has one");
+        self.rtc.direct_api().close_data_channel(channel);
+        self.drain();
+    }
+
     /// Whether each picture received so far was a keyframe.
     pub fn keyframes_seen(&self) -> Vec<bool> {
         self.pictures.iter().map(MediaData::is_keyframe).collect()

@@ -479,6 +479,28 @@ mod tests {
     }
 
     #[test]
+    fn a_second_channel_for_cats_that_closes_does_not_silence_the_first() {
+        let mut call = Call::start_from(|address, now| {
+            Phone::offering_with(&["cats", "cats"], &[Direction::RecvOnly], address, now)
+        });
+        call.run_for(Duration::from_secs(1));
+        call.phone.close_last_channel();
+        call.run_for(Duration::from_secs(1));
+        assert_eq!(call.show_cats(CATS), [CATS]);
+    }
+
+    /// Every open channel makes every packet cost more time, which all viewers share.
+    #[test]
+    fn a_phone_that_opens_far_more_channels_than_a_page_needs_is_sent_away() {
+        let mut call = Call::start_from(|address, now| {
+            Phone::offering_with(&["dogs"; 200], &[Direction::RecvOnly], address, now)
+        });
+        call.run_for(Duration::from_secs(2));
+        assert!(!call.viewer.is_connecting(), "it did connect");
+        assert!(!call.viewer.is_present());
+    }
+
+    #[test]
     fn old_cats_do_not_pile_up_for_a_phone_that_takes_nothing_in() {
         let mut call = Call::with_boxes();
         let old = |index| CATS.replace("0.1", &format!("0.{index}"));

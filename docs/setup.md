@@ -102,6 +102,7 @@ Automated tests cannot cover these.
 - [ ] Opening the app after a long while shows the picture within a few seconds
 - [ ] A snapshot can be saved to Photos
 - [ ] Data saver changes the picture on that phone only, and still does after a reload
+- [ ] With `detectCats`, the box fits the cat with the phone upright, sideways and zoomed in
 - [ ] In Low Power Mode the video plays, or "Tap to play" works
 - [ ] After a phone call, or switching apps, the video continues
 - [ ] After pulling the Pi's power, it all comes back within a few minutes

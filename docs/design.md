@@ -77,6 +77,8 @@ between phone and Pi, and no cloud software handles it.
 - About seven addresses working together can use up all 100 connections, which keeps others out while
   it lasts. Video that is already playing goes on.
 - After a long power cut, a login that has expired works until the Pi hears the right time.
+- A paired phone with its own software can send on thousands of raw data stream numbers without opening
+  channels. `str0m` neither reports nor limits these, and each makes video cost the Pi more time.
 
 ## Checked by hand
 Real iPhone Safari, the physical camera, the router, and cellular viewing. The list is in
