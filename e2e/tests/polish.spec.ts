@@ -2,6 +2,7 @@ import type { Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { seesMovingPicture, watchClosely } from './moving-picture';
 import { expect, Phone, test } from './pi';
+import { canReceivePush } from './push';
 
 const videoWidth = (page: Page) =>
   page.getByLabel('Live camera').evaluate((video: HTMLVideoElement) => video.videoWidth);
@@ -98,7 +99,11 @@ test('nothing breaks the security policy', async ({ pi, newPhone }) => {
   newPhone.page.on('console', (message) => {
     if (/Content Security Policy/i.test(message.text())) problems.push(message.text());
   });
+  await canReceivePush(newPhone.page, 'http://localhost:9/phone');
   await newPhone.pair(pi, 'My iPhone');
   await seesMovingPicture(newPhone.page, 5000);
+  const bell = newPhone.page.getByRole('switch', { name: 'Notifications' });
+  await bell.click({ timeout: 5000 });
+  await expect(bell).toBeChecked();
   expect(problems).toEqual([]);
 });
