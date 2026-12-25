@@ -14,8 +14,10 @@ use tokio::{
     time::{sleep, timeout},
 };
 
-use super::{allowance::Allowance, cache::Cache};
-use crate::{private_files::PrivateFiles, problem_log::ProblemLog, wanted::until};
+use super::cache::Cache;
+use crate::{
+    allowance::Allowance, private_files::PrivateFiles, problem_log::ProblemLog, wanted::until,
+};
 
 /// The router opens the port at about the same moment that a certificate is first wanted.
 const TIME_TO_OPEN_PORT: Duration = Duration::from_secs(5);

@@ -2,6 +2,7 @@
 
 pub mod access;
 pub mod admin;
+mod allowance;
 mod api;
 pub mod camera;
 pub mod cats;
