@@ -2,7 +2,7 @@ import type { Fetcher } from './fetcher';
 
 export function sendJson(
   fetcher: Fetcher,
-  method: 'POST' | 'PUT',
+  method: 'POST' | 'PUT' | 'DELETE',
   path: string,
   body: unknown,
 ): Promise<Response> {

@@ -11,6 +11,7 @@ import { keepWatching } from './keep-watching';
 import { createLiveClock } from './live-clock';
 import { outcomes } from './outcomes';
 import { takePairingCode } from './pairing-link';
+import { createBell, type Push } from './notifications';
 import { logIn, type LoginResult, pairPhone, type PairingResult } from './passkeys';
 import { createPill } from './pill';
 import { createPlayer } from './player';
@@ -38,6 +39,9 @@ const quality = createQualityChoice({
   setItem: (key, value) => localStorage.setItem(key, value),
 });
 createDataSaver(find('#data-saver'), quality);
+// TypeScript's types do not know yet that the window has a push manager, without a service worker.
+const { pushManager } = window as Window & { pushManager?: Push };
+const bell = createBell(find('#notifications'), find('#bell-notice'), pushManager, fetcher);
 const screen = createScreen(find('main'), player, notice, refreshPill, find('#hint'));
 
 function ask(
@@ -67,6 +71,7 @@ async function askToLogIn(earlierProblem: string) {
 window.addEventListener('hashchange', () => location.reload());
 onWake(refreshPill);
 onWake(player.play);
+onWake(bell.refresh);
 find('#snapshot').addEventListener('click', async () => {
   blink(video);
   await saveFile(await takeSnapshot(video));
@@ -76,9 +81,11 @@ refreshPill();
 const pairingCode = takePairingCode(location, history);
 const pairingProblem = pairingCode ? await askToPair(pairingCode) : '';
 
-function connectToPi() {
+async function connectToPi() {
   screen.connecting();
-  return connect(new RTCPeerConnection(), fetcher, quality.current, boxes.show);
+  const stream = await connect(new RTCPeerConnection(), fetcher, quality.current, boxes.show);
+  void bell.refresh(); // Only now is the phone sure to be logged in.
+  return stream;
 }
 
 const openVideo = videoOpener(connectToPi, askToLogIn, pairingProblem);
