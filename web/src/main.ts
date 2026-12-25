@@ -1,6 +1,7 @@
 import './style.css';
 import { beat, blink } from './blink';
 import { browserPasskeys } from './browser-passkeys';
+import { createBoxes } from './boxes';
 import { completeForm } from './complete-form';
 import { connect } from './connect';
 import { createControls } from './controls';
@@ -21,7 +22,7 @@ import { fetchPiState } from './status';
 import { videoOpener } from './video-opener';
 import { onWake, pauseUntilWoken } from './wake';
 
-const find = <T extends HTMLElement>(selector: string) => document.querySelector<T>(selector)!;
+const find = <T extends Element = HTMLElement>(selector: string) => document.querySelector<T>(selector)!;
 const fetcher = createFetcher(fetch);
 
 const notice = find('[role=alert]');
@@ -29,6 +30,7 @@ const video = find<HTMLVideoElement>('video');
 const player = createPlayer(video, find('#play'), createControls(find('#controls')));
 const clock = find('#live');
 createLiveClock(clock, video, () => beat(clock));
+const boxes = createBoxes(find<SVGSVGElement>('#cats'), video);
 const refreshPill = createPill(find('[role=status]'), () => fetchPiState(fetcher));
 // Reached through functions, because a browser that blocks storage throws at the mere mention of it.
 const quality = createQualityChoice({
@@ -76,7 +78,7 @@ const pairingProblem = pairingCode ? await askToPair(pairingCode) : '';
 
 function connectToPi() {
   screen.connecting();
-  return connect(new RTCPeerConnection(), fetcher, quality.current, () => {});
+  return connect(new RTCPeerConnection(), fetcher, quality.current, boxes.show);
 }
 
 const openVideo = videoOpener(connectToPi, askToLogIn, pairingProblem);
