@@ -44,6 +44,10 @@ between phone and Pi, and no cloud software handles it.
 - **Polish (8).** Snapshots are made on the phone. Data saver asks for the small video, only for the
   phone that taps it, which remembers the choice. The pictures carry the Pi's time of day, so the
   phone can show when each was taken.
+- **Boxes around cats (9).** With `--detect-cats`, the Pi sends every phone the full list of cats
+  in the picture after each look, over a WebRTC data channel, and the phone draws the boxes. The
+  video itself is not touched. A list that is lost is not sent again, and a phone that falls behind
+  gets none until it has caught up. So far only the test pattern has a cat to find.
 
 ## Slices
 | # | Slice | First failing test | State |
@@ -57,6 +61,7 @@ between phone and Pi, and no cloud software handles it.
 | 6 | Real camera | The Pi's camera passes the same tests as the fake | Done |
 | 7 | Remote access | Ports stay closed until the owner starts pairing | Done |
 | 8 | Polish | Snapshot, quality and Home Screen install | Done |
+| 9 | Boxes around cats | The test pattern's cat has a box on the phone | Done |
 
 ## Known limits
 - A paired phone, or someone on the network path who repeats a packet they saw, can make the Pi send

@@ -4,7 +4,7 @@ use std::{iter::from_fn, time::Duration};
 
 use tokio::{
     sync::{broadcast, watch},
-    time::interval,
+    time::{interval, sleep},
 };
 
 use crate::{
@@ -39,7 +39,14 @@ pub fn start() -> LiveCamera {
 
 /// Reports the pretend cat five times a second. Must be called within a Tokio runtime.
 pub fn cats() -> watch::Receiver<Vec<Cat>> {
-    watch::channel(vec![]).1
+    let (detector, cats) = watch::channel(vec![]);
+    tokio::spawn(async move {
+        // Sending fails once nobody listens any more.
+        while detector.send(vec![CAT]).is_ok() {
+            sleep(Duration::from_millis(200)).await;
+        }
+    });
+    cats
 }
 
 /// Loops both clips in real time. They cost next to nothing, so it never rests.

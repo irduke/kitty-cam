@@ -81,8 +81,12 @@ impl Audience {
     }
 
     /// Tells every phone that wants to know where the cats are now.
-    #[cfg_attr(not(test), expect(dead_code))]
-    pub fn show_cats(&mut self, _cats: &[Cat]) {}
+    pub fn show_cats(&mut self, cats: &[Cat]) {
+        let cats = serde_json::to_string(cats).expect("a list of numbers is always JSON");
+        for member in &mut self.members {
+            member.viewer.show_cats(&cats);
+        }
+    }
 
     pub fn skip_to_keyframe(&mut self, quality: Quality) {
         for viewer in self.viewers_of(quality) {

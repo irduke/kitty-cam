@@ -9,6 +9,7 @@ use std::{
 use str0m::{
     Candidate, Event, IceConnectionState, Input, Output, Rtc,
     change::SdpOffer,
+    channel::ChannelId,
     media::{Direction, MediaKind, Mid, Pt},
     net::{Protocol, Receive, Transmit},
 };
@@ -23,10 +24,16 @@ const TIME_TO_CONNECT: Duration = Duration::from_secs(10);
 /// and each one takes time to keep track of.
 const MOST_ADDRESSES: usize = 32;
 
+/// How many bytes about cats may be on their way to a phone before it is told no more. News of
+/// cats is only worth something while it is new, so it must not queue up.
+const MOST_UNACKNOWLEDGED: usize = 4096;
+
 pub struct Viewer {
     rtc: Rtc,
     video: Mid,
     format: Pt,
+    /// The open channel that the phone wants to hear about cats on.
+    cats: Option<ChannelId>,
     addresses: Vec<SocketAddr>,
     phone_addresses: Vec<SocketAddr>,
     stage: Stage,
@@ -51,7 +58,7 @@ impl Viewer {
         addresses: &[SocketAddr],
         now: Instant,
     ) -> Result<(Self, String), UnusableOffer> {
-        if offer.lines().filter(|line| line.starts_with("m=")).count() != 1 {
+        if !asks_for_no_more_than_we_send(offer) {
             return Err(UnusableOffer);
         }
         let mut rtc = new_rtc(now);
@@ -70,6 +77,7 @@ impl Viewer {
             rtc,
             video,
             format,
+            cats: None,
             addresses: addresses.to_vec(),
             phone_addresses: vec![],
             stage: Stage::Connecting {
@@ -94,6 +102,8 @@ impl Viewer {
 
     /// Ends the call, and returns the packets that tell the phone so.
     pub fn hang_up(mut self) -> Vec<Transmit> {
+        // What is still waiting to be sent is no longer for this phone to see.
+        self.outbox.clear();
         // An error here means there is nobody to tell.
         let _ = self.rtc.close();
         self.drain();
@@ -176,8 +186,16 @@ impl Viewer {
     }
 
     /// Sends `cats`, a list in JSON, if the phone wants to know and can take it in right now.
-    #[cfg_attr(not(test), expect(dead_code))]
-    pub fn show_cats(&mut self, _cats: &str) {}
+    pub fn show_cats(&mut self, cats: &str) {
+        let Some(mut channel) = self.cats.and_then(|id| self.rtc.channel(id)) else {
+            return;
+        };
+        if channel.buffered_amount() < MOST_UNACKNOWLEDGED {
+            // A list that cannot be sent is as good as lost, and another follows soon.
+            let _ = channel.write(false, cats.as_bytes());
+            self.drain();
+        }
+    }
 
     /// Shows nothing more until a keyframe, because pictures were missed.
     pub fn skip_to_keyframe(&mut self) {
@@ -215,6 +233,8 @@ impl Viewer {
     fn react_to(&mut self, event: &Event) {
         match event {
             Event::Connected => self.stage = Stage::WaitingForKeyframe,
+            Event::ChannelOpen(id, label) if label == "cats" => self.cats = Some(*id),
+            Event::ChannelClose(id) if self.cats == Some(*id) => self.cats = None,
             Event::IceConnectionStateChange(IceConnectionState::Disconnected) => {
                 self.rtc.disconnect();
             }
@@ -234,6 +254,14 @@ fn new_rtc(now: Instant) -> Rtc {
         profile,
     );
     config.build(now)
+}
+
+/// One video, and at most one section for data channels.
+fn asks_for_no_more_than_we_send(offer: &str) -> bool {
+    let sections = offer.lines().filter_map(|line| line.strip_prefix("m="));
+    let mut kinds: Vec<_> = sections.filter_map(|s| s.split(' ').next()).collect();
+    kinds.sort_unstable();
+    matches!(kinds[..], ["video"] | ["application", "video"])
 }
 
 /// The video that the phone agreed to receive, and the format to send it in.

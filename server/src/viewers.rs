@@ -33,7 +33,8 @@ use crate::{
 
 const MAX_WAITING_TO_JOIN: usize = 8;
 
-/// The offer is not valid SDP, or does not accept H.264 video.
+/// The offer is not valid SDP, does not accept H.264 video, or holds more than one video and one
+/// channel.
 #[derive(Debug, PartialEq, Eq)]
 pub struct UnusableOffer;
 
@@ -73,12 +74,12 @@ impl Viewers {
     pub async fn bind(
         addr: SocketAddr,
         camera: Arc<dyn Camera>,
-        _cats: watch::Receiver<Vec<Cat>>,
+        cats: watch::Receiver<Vec<Cat>>,
     ) -> io::Result<Self> {
         let socket = Socket::bind(addr).await?;
         let address = socket.address();
         let (joining, newcomers) = mpsc::channel(MAX_WAITING_TO_JOIN);
-        tokio::spawn(serve(socket, camera, newcomers));
+        tokio::spawn(serve(socket, camera, cats, newcomers));
         Ok(Self {
             address,
             public_ip: watch::Sender::default(),
@@ -127,6 +128,7 @@ impl Viewers {
 async fn serve(
     mut socket: Socket,
     camera: Arc<dyn Camera>,
+    mut cats: watch::Receiver<Vec<Cat>>,
     mut newcomers: mpsc::Receiver<Newcomer>,
 ) {
     let mut high = camera.watch(Quality::High);
@@ -156,6 +158,8 @@ async fn serve(
                 }
                 None => return,
             },
+            // Once nothing looks for cats any more, this fails and the others are waited for.
+            Ok(()) = cats.changed() => audience.show_cats(&cats.borrow_and_update()),
             Ok((from, packet)) = socket.receive() => audience.receive(from, packet, Instant::now()),
             () = reach(audience.wake_at()) => {}
         }
