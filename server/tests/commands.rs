@@ -3,7 +3,8 @@
 mod support;
 
 use std::{
-    io::{Read, Write},
+    fs::{self, File},
+    io::{BufRead, BufReader, Read, Write},
     net::Shutdown,
     os::unix::net::UnixStream,
     path::Path,
@@ -12,7 +13,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use support::mode;
+use axum::http::Method;
+use support::{Phone, Pi, mode, push_service::Browser};
 use tempfile::TempDir;
 
 /// The program, kept away from the real router and certificate authority.
@@ -37,12 +39,17 @@ struct Service(Child);
 
 impl Service {
     fn start(data_dir: &Path) -> Self {
+        Self::start_logging(data_dir, Stdio::inherit())
+    }
+
+    fn start_logging(data_dir: &Path, log: impl Into<Stdio>) -> Self {
         let service = program()
             .arg("--data-dir")
             .arg(data_dir)
             .args(["serve", "--addr", "127.0.0.1:0"])
             .args(["--origin", "https://cam.invalid"])
             .stdout(Stdio::null())
+            .stderr(log)
             .spawn()
             .unwrap();
         let service = Self(service);
@@ -122,9 +129,9 @@ fn only_the_service_user_can_give_commands_and_a_crash_does_not_block_restarting
     }
 }
 
-/// Sends raw bytes to the socket for notifications, and returns the raw answer.
-fn send_to_notify_socket(data_dir: &Path, request: &str) -> String {
-    let mut socket = UnixStream::connect(data_dir.join("notify.sock")).unwrap();
+/// Sends raw bytes to a socket of the service, and returns the raw answer.
+fn send_raw(data_dir: &Path, socket: &str, request: &str) -> String {
+    let mut socket = UnixStream::connect(data_dir.join(socket)).unwrap();
     socket.write_all(request.as_bytes()).unwrap();
     socket.shutdown(Shutdown::Write).unwrap();
     let mut answer = String::new();
@@ -150,10 +157,126 @@ fn the_socket_for_notifications_understands_nothing_else() {
         r#"{"Pair":null}"#,
         r#"{"Revoke":{"name":"Nobody"}}"#,
     ] {
-        let answer = send_to_notify_socket(data.path(), command);
+        let answer = send_raw(data.path(), "notify.sock", command);
         // What the commands for the owner answer.
         for secret in ["Ok", "#pair=", "No phone is called"] {
             assert!(!answer.contains(secret), "{command}: {answer}");
+        }
+    }
+}
+
+#[test]
+fn text_for_a_notification_may_start_with_a_dash() {
+    let data = TempDir::new().unwrap();
+    let _service = Service::start(data.path());
+    let text = ["notify", "--title", "-5 degrees", "--body", "-5"];
+    let output = kittycam(data.path(), &text);
+    let problem = String::from_utf8(output.stderr).unwrap();
+    assert!(output.status.success(), "{problem}");
+    let reply = String::from_utf8(output.stdout).unwrap();
+    assert!(reply.contains("-5 degrees"), "{reply}");
+}
+
+/// Some who may not list the phones can read the log.
+#[tokio::test]
+async fn the_log_does_not_name_phones() {
+    let pi = Pi::start().await;
+    let (_, session) = Phone::paired(&pi, "Old iPhone").await;
+    let nobody_there = Browser::new().subscription("http://127.0.0.1:9/a");
+    let path = "/api/notifications/subscription";
+    let turn_on = pi.send_json(Method::PUT, path, Some(&session), &nobody_there);
+    assert!(turn_on.await.code.is_success());
+
+    let data = pi.data_dir.path().join("data");
+    let log = pi.data_dir.path().join("log");
+    let _service = Service::start_logging(&data, File::create(&log).unwrap());
+    let output = kittycam(&data, &["notify", "--title", "Cat spotted"]);
+    let reply = String::from_utf8(output.stdout).unwrap();
+    assert!(reply.contains("accepted for 0 of 1 phone"), "{reply}");
+    let log = fs::read_to_string(log).unwrap();
+    assert!(log.contains("notification"), "it logs the failure: {log}");
+    assert!(!log.contains("Old iPhone"), "{log}");
+}
+
+#[test]
+fn nonsense_does_not_fill_the_log() {
+    let data = TempDir::new().unwrap();
+    let logs = TempDir::new().unwrap();
+    let log = logs.path().join("log");
+    let _service = Service::start_logging(data.path(), File::create(&log).unwrap());
+    for socket in ["notify.sock", "admin.sock"] {
+        for length in 1000..1005 {
+            let nonsense = format!("{:?}", "x".repeat(length));
+            send_raw(data.path(), socket, &nonsense);
+        }
+    }
+    // The thread writes to the log once the sender is gone.
+    sleep(Duration::from_millis(300));
+    let log = fs::read_to_string(log).unwrap();
+    assert!(!log.contains("xxx"), "{log}");
+    let about_commands = log.lines().filter(|line| line.contains("command"));
+    assert_eq!(about_commands.count(), 2, "one for each socket: {log}");
+}
+
+/// As when the system's log restarts.
+#[test]
+fn commands_still_work_when_nobody_reads_the_log() {
+    let data = TempDir::new().unwrap();
+    let mut service = program()
+        .arg("--data-dir")
+        .arg(data.path())
+        .args(["serve", "--addr", "127.0.0.1:0"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut output = BufReader::new(service.stdout.take().unwrap());
+    drop(service.stderr.take());
+    let _service = Service(service);
+    output.read_line(&mut String::new()).unwrap();
+    drop(output);
+
+    for socket in ["notify.sock", "admin.sock"] {
+        send_raw(data.path(), socket, "nonsense");
+    }
+    for command in [&["notify", "--title", "Cat spotted"][..], &["phones"]] {
+        for _again in [false, true] {
+            let output = kittycam(data.path(), command);
+            let problem = String::from_utf8(output.stderr).unwrap();
+            assert!(output.status.success(), "{command:?}: {problem}");
+        }
+    }
+}
+
+#[test]
+fn only_notifications_stop_when_their_key_is_unusable() {
+    for (file, contents) in [
+        ("notifications.key", Some("")),
+        ("notifications.key", Some("damaged")),
+        // A directory where the new key is prepared, so that it cannot be written, even by root.
+        ("notifications.key.new", None),
+    ] {
+        let data = TempDir::new().unwrap();
+        let logs = TempDir::new().unwrap();
+        let log = logs.path().join("log");
+        let path = data.path().join(file);
+        match contents {
+            Some(contents) => fs::write(&path, contents).unwrap(),
+            None => fs::create_dir(&path).unwrap(),
+        }
+
+        let _service = Service::start_logging(data.path(), File::create(&log).unwrap());
+        let output = kittycam(data.path(), &["notify", "--title", "Cat spotted"]);
+        assert!(!output.status.success());
+        let problem = String::from_utf8(output.stderr).unwrap();
+        for part in ["otifications do not work", "notifications.key"] {
+            assert!(problem.contains(part), "{file} {contents:?}: {problem}");
+        }
+        let log = fs::read_to_string(log).unwrap();
+        assert!(log.contains("notifications.key"), "{log}");
+        if let Some(contents) = contents {
+            // The phones that subscribed with it need it back.
+            assert_eq!(fs::read_to_string(&path).unwrap(), contents);
         }
     }
 }

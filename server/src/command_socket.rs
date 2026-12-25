@@ -115,7 +115,22 @@ impl Read for Hurried<'_> {
 mod tests {
     use std::io::Write;
 
+    use tempfile::TempDir;
+
     use super::*;
+
+    #[test]
+    fn a_command_that_fails_badly_does_not_end_the_others() {
+        let directory = TempDir::new().unwrap();
+        let socket = directory.path().join("test.sock");
+        let obey = |command: String, _: &UnixStream| match command.as_str() {
+            "break" => panic!("as asked"),
+            _ => Ok(Ok(command)),
+        };
+        listen(&socket, 0o600, obey).unwrap();
+        assert!(send(&socket, &"break").is_err());
+        assert_eq!(send(&socket, &"hello").unwrap(), "hello");
+    }
 
     #[test]
     fn a_sender_that_trickles_is_cut_off() {

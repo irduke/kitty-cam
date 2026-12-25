@@ -210,7 +210,7 @@ async fn serve(
     let listener = TcpListener::bind(addr).await?;
     let addr = listener.local_addr()?;
     let access = Access::open(data_dir, origin, Arc::new(Moment::now))?;
-    let notifier = Notifier::open(data_dir, access.clone())?;
+    let notifier = Notifier::open(data_dir, access.clone());
     let (camera, cats) = camera.open();
     let viewers = Viewers::bind(addr, camera, cats).await?;
     let stopped = async {

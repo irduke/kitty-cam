@@ -16,7 +16,7 @@ use support::{
     ORIGIN, Phone, Pi, Response,
     push_service::{ACCEPTED, Answer, Browser, Push, PushService},
 };
-use tokio::time::{pause, resume, timeout};
+use tokio::time::{advance, pause, resume, timeout};
 
 const KEY: &str = "/api/notifications/key";
 const SUBSCRIPTION: &str = "/api/notifications/subscription";
@@ -76,6 +76,10 @@ async fn a_phone_gets_the_message_that_the_contract_shows() {
         assert_eq!(push.headers["content-encoding"], "aes128gcm");
         assert_eq!(push.headers["ttl"], "3600");
         assert_eq!(push.headers["urgency"], "high");
+        // After the salt, the record size (RFC 8188). It must exceed what is in the only record
+        // (RFC 8291), which follows the header with its key of 65 bytes.
+        let record_size = u32::from_be_bytes(push.body[16..20].try_into().unwrap());
+        assert!(record_size as usize > push.body[21 + 65..].len());
         message["notification"]["silent"] = json!(silent);
         assert_eq!(browser.read(push), message);
     }
@@ -269,7 +273,14 @@ async fn unusable_subscriptions_are_refused() {
     let huge = Browser::new().subscription(&endpoint);
     let code = subscribe(&pi, &session, &huge).await;
     assert_eq!(code, StatusCode::PAYLOAD_TOO_LARGE);
+    let endpoint = |length| format!("{:x<length$}", "http://127.0.0.1:9/");
+    let too_long = Browser::new().subscription(&endpoint(1025));
+    let code = subscribe(&pi, &session, &too_long).await;
+    assert_eq!(code, StatusCode::BAD_REQUEST);
     assert_eq!(notify(&pi).await, [], "nothing was saved");
+    let longest = Browser::new().subscription(&endpoint(1024));
+    let code = subscribe(&pi, &session, &longest).await;
+    assert_eq!(code, StatusCode::NO_CONTENT);
     assert_eq!(
         subscribe(&pi, &session, &good).await,
         StatusCode::NO_CONTENT
@@ -292,6 +303,69 @@ async fn a_passkey_keeps_its_four_newest_subscriptions_also_after_a_restart() {
     assert_eq!(notify(&pi).await, [accepted("Mine")]);
     assert_eq!(service.reached(), ["2", "3", "4", "5"]);
     assert_eq!(public_key(&pi, &session).await, key);
+}
+
+/// Each change is written to the SD card, while others wait to log in.
+#[tokio::test]
+async fn a_phone_can_only_change_its_subscription_now_and_then() {
+    let pi = Pi::start().await;
+    let (mut phone, mut session) = Phone::paired(&pi, "Mine").await;
+    let (_, other) = Phone::paired(&pi, "Other").await;
+    let browser = Browser::new();
+    let subscription = |name| browser.subscription(&format!("http://127.0.0.1:9/{name}"));
+    pause();
+    for name in 1..=10 {
+        for _unchanged in [false, true] {
+            let code = subscribe(&pi, &session, &subscription(name)).await;
+            assert_eq!(code, StatusCode::NO_CONTENT, "{name}");
+        }
+        if name < 10 {
+            let body = subscription(name);
+            let off = pi.send_json(Method::DELETE, SUBSCRIPTION, Some(&session), &body);
+            assert_eq!(off.await.code, StatusCode::NO_CONTENT);
+        }
+    }
+
+    let too_often = StatusCode::TOO_MANY_REQUESTS;
+    assert_eq!(subscribe(&pi, &session, &subscription(11)).await, too_often);
+    session = phone.log_in(&pi).await.session().unwrap();
+    assert_eq!(
+        subscribe(&pi, &session, &subscription(11)).await,
+        too_often,
+        "a new login is still the same phone"
+    );
+    for (session, name) in [(&session, 10), (&other, 12)] {
+        let code = subscribe(&pi, session, &subscription(name)).await;
+        assert_eq!(code, StatusCode::NO_CONTENT, "{name}");
+    }
+
+    pi.wait(MINUTE);
+    advance(MINUTE).await;
+    let code = subscribe(&pi, &session, &subscription(11)).await;
+    assert_eq!(code, StatusCode::NO_CONTENT, "one more after a minute");
+    assert_eq!(subscribe(&pi, &session, &subscription(13)).await, too_often);
+}
+
+#[tokio::test]
+async fn subscriptions_outlive_a_time_without_the_key() {
+    let pi = Pi::start().await;
+    let service = PushService::start().await;
+    let (browser, session) = phone_with_bell(&pi, "Mine", &service.endpoint("mine")).await;
+    let file = pi.data_dir.path().join("data/notifications.key");
+    let key = fs::read(&file).unwrap();
+    fs::write(&file, "").unwrap();
+
+    let pi = pi.restart().await;
+    let response = pi.send_json(Method::GET, KEY, Some(&session), &json!(null));
+    assert_eq!(response.await.code, StatusCode::SERVICE_UNAVAILABLE);
+    // The app sends this each time it opens.
+    let subscription = browser.subscription(&service.endpoint("mine"));
+    let code = subscribe(&pi, &session, &subscription).await;
+    assert_eq!(code, StatusCode::NO_CONTENT);
+
+    fs::write(&file, key).unwrap();
+    let pi = pi.restart().await;
+    assert_eq!(notify(&pi).await, [accepted("Mine")]);
 }
 
 /// Happens when an iPhone is paired once more, under a new name.

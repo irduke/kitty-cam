@@ -33,7 +33,7 @@ async fn headers(origin: &str, method: Method, path: &str) -> HeaderMap {
     let data = TempDir::new().unwrap();
     let clock = Arc::new(Moment::now);
     let access = Access::open(data.path(), &origin.parse().unwrap(), clock).unwrap();
-    let notifier = Notifier::open(data.path(), access.clone()).unwrap();
+    let notifier = Notifier::open(data.path(), access.clone());
     let camera = Arc::new(test_pattern::start());
     let address = "127.0.0.1:0".parse().unwrap();
     let (_, no_cats) = watch::channel(vec![]);

@@ -4,7 +4,7 @@ mod delivery;
 mod subscription;
 mod vapid;
 
-use std::{io, path::Path, sync::Arc};
+use std::{path::Path, sync::Arc};
 
 use futures_util::future::join_all;
 use serde_json::json;
@@ -81,9 +81,10 @@ pub struct Notifier {
 
 impl Notifier {
     /// Loads the key that phones know this Pi by from `data_dir`, or makes it.
-    pub fn open(data_dir: &Path, access: Access) -> io::Result<Self> {
-        let signer = Arc::new(Signer::open(data_dir)?);
-        Ok(Self { access, signer })
+    pub fn open(data_dir: &Path, access: Access) -> Self {
+        let signer = Signer::open(data_dir).expect("the key is usable");
+        let signer = Arc::new(signer);
+        Self { access, signer }
     }
 
     /// The key that a phone needs to subscribe.

@@ -88,7 +88,7 @@ impl Pi {
         let data = data_dir.path().join("data");
         let clock = Arc::new(move || *clock.lock().unwrap());
         let access = Access::open(&data, origin, clock).unwrap();
-        let notifier = Notifier::open(&data, access.clone()).unwrap();
+        let notifier = Notifier::open(&data, access.clone());
         let camera = Arc::new(test_pattern::start());
         let (_, no_cats) = watch::channel(vec![]);
         let viewers = Viewers::bind("127.0.0.1:0".parse().unwrap(), camera, no_cats)
