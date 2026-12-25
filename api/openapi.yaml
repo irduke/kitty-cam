@@ -173,7 +173,7 @@ paths:
               type: object
               required: [endpoint, keys]
               properties:
-                endpoint: { type: string, description: An address of Apple's push service. }
+                endpoint: { type: string, maxLength: 1024, description: An address of Apple's push service. }
                 keys:
                   type: object
                   required: [p256dh, auth]
@@ -184,9 +184,13 @@ paths:
         '204':
           description: Saved.
         '400':
-          description: The endpoint is not one of Apple's, or a key is broken.
+          description: The endpoint is not one of Apple's or too long, or a key is broken.
         '401':
           description: The phone is not logged in.
+        '429':
+          description: >
+            This phone has changed its subscription too often. Sending the one that the Pi already has
+            is always fine.
     delete:
       summary: Send this phone no more notifications
       requestBody:
