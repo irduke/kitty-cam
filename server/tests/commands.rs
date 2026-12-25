@@ -39,16 +39,20 @@ struct Service(Child);
 
 impl Service {
     fn start(data_dir: &Path) -> Self {
-        Self::start_logging(data_dir, Stdio::inherit())
+        Self::start_writing(data_dir, Stdio::null(), Stdio::inherit())
     }
 
     fn start_logging(data_dir: &Path, log: impl Into<Stdio>) -> Self {
+        Self::start_writing(data_dir, Stdio::null(), log)
+    }
+
+    fn start_writing(data_dir: &Path, output: impl Into<Stdio>, log: impl Into<Stdio>) -> Self {
         let service = program()
             .arg("--data-dir")
             .arg(data_dir)
             .args(["serve", "--addr", "127.0.0.1:0"])
             .args(["--origin", "https://cam.invalid"])
-            .stdout(Stdio::null())
+            .stdout(output)
             .stderr(log)
             .spawn()
             .unwrap();
@@ -103,6 +107,7 @@ fn commands_say_when_the_service_is_not_running() {
         &["phones"],
         &["revoke", "Nobody"],
         &["notify", "--title", "Cat spotted"],
+        &["film", "--minutes", "1"],
     ] {
         let output = kittycam(data.path(), command);
         assert!(!output.status.success());
@@ -117,13 +122,16 @@ fn only_the_service_user_can_give_commands_and_a_crash_does_not_block_restarting
     drop(Service::start(data.path())); // killed, so it cannot tidy up
     let _service = Service::start(data.path());
     // Others may be let in to where this one is, but nobody else gets into the data directory.
-    let for_others = data.path().join("notify.sock");
-    assert_eq!(mode(&for_others), 0o660);
+    let for_others = ["notify.sock", "film.sock"].map(|socket| data.path().join(socket));
+    for socket in &for_others {
+        assert!(socket.exists(), "{socket:?}");
+        assert_eq!(mode(socket), 0o660, "{socket:?}");
+    }
     assert_eq!(mode(data.path()), 0o700);
     assert!(data.path().join("notifications.key").exists());
     for file in data.path().read_dir().unwrap() {
         let path = file.unwrap().path();
-        if path != for_others {
+        if !for_others.contains(&path) {
             assert_eq!(mode(&path), 0o600, "{path:?}");
         }
     }
@@ -162,6 +170,52 @@ fn the_socket_for_notifications_understands_nothing_else() {
         for secret in ["Ok", "#pair=", "No phone is called"] {
             assert!(!answer.contains(secret), "{command}: {answer}");
         }
+    }
+}
+
+#[test]
+fn the_socket_for_filming_understands_nothing_else() {
+    let data = TempDir::new().unwrap();
+    let _service = Service::start(data.path());
+    for command in [
+        r#""Pair""#,
+        r#""Phones""#,
+        r#"{"Revoke":{"name":"Nobody"}}"#,
+        r#"{"title":"Cat spotted","body":"","silent":true}"#,
+    ] {
+        let answer = send_raw(data.path(), "film.sock", command);
+        assert_eq!(answer, "", "{command}");
+    }
+}
+
+#[test]
+fn filming_is_confirmed_at_once_and_logged_once() {
+    let data = TempDir::new().unwrap();
+    let logs = TempDir::new().unwrap();
+    let log = logs.path().join("log");
+    let output = File::create(&log).unwrap();
+    let _service = Service::start_writing(data.path(), output, Stdio::inherit());
+
+    let output = kittycam(data.path(), &["film", "--minutes", "3"]);
+
+    let problem = String::from_utf8(output.stderr).unwrap();
+    assert!(output.status.success(), "{problem}");
+    let reply = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(reply.trim(), "Filming for 3 min.");
+    let log = fs::read_to_string(log).unwrap();
+    let about_filming = log.lines().filter(|line| line.contains("3 min"));
+    assert_eq!(about_filming.count(), 1, "{log}");
+}
+
+#[test]
+fn the_command_line_films_for_1_to_10_whole_minutes() {
+    let data = TempDir::new().unwrap();
+    for minutes in ["0", "11", "1.5", "many"] {
+        let output = kittycam(data.path(), &["film", "--minutes", minutes]);
+        assert!(!output.status.success());
+        let problem = String::from_utf8(output.stderr).unwrap();
+        let refusal = format!("invalid value '{minutes}' for '--minutes");
+        assert!(problem.contains(&refusal), "{problem}");
     }
 }
 
@@ -239,7 +293,11 @@ fn commands_still_work_when_nobody_reads_the_log() {
     for socket in ["notify.sock", "admin.sock"] {
         send_raw(data.path(), socket, "nonsense");
     }
-    for command in [&["notify", "--title", "Cat spotted"][..], &["phones"]] {
+    for command in [
+        &["notify", "--title", "Cat spotted"][..],
+        &["film", "--minutes", "1"],
+        &["phones"],
+    ] {
         for _again in [false, true] {
             let output = kittycam(data.path(), command);
             let problem = String::from_utf8(output.stderr).unwrap();

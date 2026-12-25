@@ -15,7 +15,7 @@ use std::{
     net::{IpAddr, SocketAddr},
     ops::ControlFlow,
     sync::Arc,
-    time::{Instant, SystemTime},
+    time::{Duration, Instant, SystemTime},
 };
 
 use tokio::{
@@ -122,6 +122,11 @@ impl Viewers {
         decided.await.map_err(|_| CannotWatch::CameraStopped)??;
         Ok(answer)
     }
+
+    /// Stub: does nothing yet.
+    pub async fn film(&self, _duration: Duration) -> Result<(), CannotWatch> {
+        Ok(())
+    }
 }
 
 /// Runs until the camera stops or every `Viewers` is dropped.
@@ -198,7 +203,6 @@ mod tests {
     use std::{
         net::IpAddr,
         sync::atomic::{AtomicUsize, Ordering},
-        time::Duration,
     };
 
     use tokio::{
@@ -227,6 +231,8 @@ mod tests {
         high: bool,
         low: bool,
     }
+
+    const MINUTE: Duration = Duration::from_secs(60);
 
     const NOTHING: Watched = Watched {
         high: false,
@@ -571,6 +577,86 @@ mod tests {
         hears(&mut watched, NOTHING, 15).await;
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn films_without_a_viewer_and_rests_afterwards() {
+        let camera = broadcast::Sender::new(2);
+        let fake = FakeCamera::new(&camera);
+        let mut watched = fake.watched.subscribe();
+        let viewers = serve(fake).await;
+        hears(&mut watched, NOTHING, 1).await;
+
+        viewers.film(MINUTE).await.unwrap();
+
+        hears(&mut watched, HIGH, 1).await;
+        rests_after(&mut watched, MINUTE).await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_new_request_to_film_replaces_the_time_that_is_left() {
+        let camera = broadcast::Sender::new(2);
+        let fake = FakeCamera::new(&camera);
+        let mut watched = fake.watched.subscribe();
+        let viewers = serve(fake).await;
+        hears(&mut watched, NOTHING, 1).await;
+
+        for (first, second) in [(MINUTE, 3 * MINUTE), (3 * MINUTE, MINUTE)] {
+            viewers.film(first).await.unwrap();
+            hears(&mut watched, HIGH, 1).await;
+            sleep(MINUTE / 2).await;
+            viewers.film(second).await.unwrap();
+            rests_after(&mut watched, second).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn a_phone_that_comes_and_goes_does_not_end_the_filming() {
+        let camera = broadcast::Sender::new(2);
+        let fake = FakeCamera::new(&camera);
+        let mut watched = fake.watched.subscribe();
+        let viewers = serve(fake).await;
+        hears(&mut watched, NOTHING, 1).await;
+        viewers.film(MINUTE).await.unwrap();
+        hears(&mut watched, HIGH, 1).await;
+
+        let mut watching = Watching::start(&viewers).await;
+        film_until(&camera, watching.until(has_a_picture)).await;
+        watching.phone.hang_up();
+        watching.until(|phone| phone.outbox.is_empty()).await;
+
+        let rests = watched.wait_for(|watched| *watched != HIGH);
+        let rests = timeout(Duration::from_millis(500), rests).await;
+        assert!(rests.is_err(), "it stopped with the phone");
+    }
+
+    #[tokio::test]
+    async fn a_phone_goes_on_watching_when_the_filming_ends() {
+        let camera = broadcast::Sender::new(2);
+        let fake = FakeCamera::new(&camera);
+        let mut watched = fake.watched.subscribe();
+        let viewers = serve(fake).await;
+        hears(&mut watched, NOTHING, 1).await;
+        viewers.film(MINUTE).await.unwrap();
+        hears(&mut watched, HIGH, 1).await;
+        let mut watching = Watching::start(&viewers).await;
+        film_until(&camera, watching.until(has_a_picture)).await;
+
+        viewers.film(Duration::from_millis(100)).await.unwrap();
+
+        let rests = watched.wait_for(|watched| *watched != HIGH);
+        let rests = timeout(Duration::from_millis(500), rests).await;
+        assert!(rests.is_err(), "it stopped although a phone watches");
+        let seen_before = watching.phone.pictures.len();
+        let sees_more = watching.until(|phone| phone.pictures.len() > seen_before);
+        film_until(&camera, sees_more).await;
+    }
+
+    /// Checks that the camera films for `time` from now, and no longer.
+    async fn rests_after(watched: &mut watch::Receiver<Watched>, time: Duration) {
+        let started = tokio::time::Instant::now();
+        hears(watched, NOTHING, 2 * time.as_secs()).await;
+        assert_eq!(started.elapsed().as_secs(), time.as_secs());
+    }
+
     async fn hears(watched: &mut watch::Receiver<Watched>, expected: Watched, seconds: u64) {
         let heard = watched.wait_for(|watched| *watched == expected);
         timeout(Duration::from_secs(seconds), heard)
@@ -598,6 +684,8 @@ mod tests {
         let stopped = timeout(Duration::from_secs(1), viewers.stopped());
         stopped.await.expect("the service must hear of it");
         let refused = viewers.watch(&offer, Quality::High, Pass::new()).await;
+        assert_eq!(refused, Err(CannotWatch::CameraStopped));
+        let refused = viewers.film(MINUTE).await;
         assert_eq!(refused, Err(CannotWatch::CameraStopped));
     }
 

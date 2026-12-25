@@ -9,6 +9,7 @@ pub mod cats;
 pub mod command_camera;
 mod command_socket;
 pub mod domain_name;
+pub mod film_command;
 pub mod gstreamer_camera;
 mod h264;
 mod headers;

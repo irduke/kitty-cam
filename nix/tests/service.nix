@@ -160,6 +160,16 @@ pkgs.testers.runNixOSTest {
         for sender in ["reporter", "root"]:
             pi.succeed(f"journalctl -u kittycam | grep '{sender} sent \"Cat spotted\"'")
 
+    with subtest("a notifier can start the camera without a phone"):
+        socket = pi.succeed("stat -c '%U %G %a' /run/kittycam/film.sock").strip()
+        assert socket == "kittycam kittycam 660", socket
+        pi.wait_until_fails(camera, timeout=90)
+        film = "kittycam film --minutes 1"
+        reply = pi.succeed(f'su reporter -c "{film}"').strip()
+        assert reply == "Filming for 1 min.", reply
+        pi.wait_until_succeeds(camera, timeout=30)
+        pi.succeed("journalctl -u kittycam | grep 'reporter .*1 min'")
+
     with subtest("a notifier can do nothing else, and another user cannot even do that"):
         assert set(pi.succeed("id -nG reporter").split()) == {"users", "kittycam"}
         for user, command in [
@@ -170,6 +180,7 @@ pkgs.testers.runNixOSTest {
             ("reporter", "cat /var/lib/kittycam/phones.json"),
             ("reporter", "touch /run/kittycam/other.sock"),
             ("visitor", notify),
+            ("visitor", film),
         ]:
             problem = pi.fail(f'su {user} -c "{command}" 2>&1')
             assert "Permission denied" in problem, f"{user}, {command}: {problem}"

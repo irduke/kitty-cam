@@ -1,0 +1,82 @@
+//! What whoever may use the socket for filming can ask for, and is told.
+
+use std::{future::pending, sync::Arc, time::Duration};
+
+use kittycam::{
+    camera::{Camera, LiveCamera},
+    film_command::{Request, answer},
+    viewers::Viewers,
+};
+use tokio::{
+    sync::watch,
+    time::{Instant, timeout},
+};
+
+const CLAUDE: u32 = 1000;
+const HOUR: Duration = Duration::from_secs(60 * 60);
+
+/// A camera at rest, and whether it has to film in high quality.
+async fn resting_camera() -> (Viewers, watch::Receiver<bool>) {
+    let mut watched = None;
+    let camera = LiveCamera::start(|frames, heard| {
+        watched = Some(heard.high);
+        async move {
+            let _still_works = frames;
+            pending().await
+        }
+    });
+    let mut watched = watched.unwrap();
+    let viewers = serve(camera).await;
+    hears(&mut watched, false).await;
+    (viewers, watched)
+}
+
+async fn serve(camera: impl Camera) -> Viewers {
+    let (_, no_cats) = watch::channel(vec![]);
+    let address = "127.0.0.1:0".parse().unwrap();
+    let viewers = Viewers::bind(address, Arc::new(camera), no_cats).await;
+    viewers.unwrap()
+}
+
+async fn hears(watched: &mut watch::Receiver<bool>, expected: bool) {
+    let heard = timeout(HOUR, watched.wait_for(|watched| *watched == expected)).await;
+    heard.expect("the camera is told").unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn it_films_for_as_many_minutes_as_asked() {
+    let (viewers, mut watched) = resting_camera().await;
+    for (minutes, reply) in [
+        (1, "Filming for 1 min."),
+        (3, "Filming for 3 min."),
+        (10, "Filming for 10 min."),
+    ] {
+        let asked = Instant::now();
+        let answer = answer(&viewers, CLAUDE, Request { minutes }).await;
+        assert_eq!(answer.as_deref(), Ok(reply));
+        hears(&mut watched, true).await;
+        hears(&mut watched, false).await;
+        assert_eq!(asked.elapsed().as_secs(), u64::from(minutes) * 60);
+    }
+}
+
+/// Whoever may open the socket can write to it without our command line.
+#[tokio::test(start_paused = true)]
+async fn the_service_refuses_other_times_too() {
+    let (viewers, mut watched) = resting_camera().await;
+    for minutes in [0, 11, u8::MAX] {
+        let answer = answer(&viewers, CLAUDE, Request { minutes }).await;
+        assert!(answer.is_err(), "{minutes}: {answer:?}");
+        let films = timeout(HOUR, watched.wait_for(|watched| *watched)).await;
+        assert!(films.is_err(), "it films anyway: {minutes}");
+    }
+}
+
+#[tokio::test]
+async fn a_camera_that_has_stopped_is_an_error() {
+    let viewers = serve(LiveCamera::start(async |_frames, _watched| {})).await;
+    viewers.stopped().await;
+    let answer = answer(&viewers, CLAUDE, Request { minutes: 1 }).await;
+    let problem = answer.expect_err("it cannot film");
+    assert!(problem.contains("camera"), "{problem}");
+}
