@@ -94,6 +94,54 @@ test('it can be added to the Home Screen as an app', async ({ pi, page, request 
   }
 });
 
+/**
+ * In a Home Screen app, iOS blurs the top of the page, clock included, unless WebKit finds a colour for
+ * the status bar: in what is fixed 4 px below the middle of the top edge, also if taps pass through it.
+ * With `black-translucent` it always blurs. Neither happens in Chromium, so this checks what WebKit needs.
+ */
+test('iOS finds the colour of its status bar, so that it does not blur the clock', async ({ phone: { page } }) => {
+  await expect(page.locator('#live')).toHaveText(/^Live \d/);
+  await expect(page.getByRole('main')).toHaveCSS('opacity', '0');
+  await expect(page.locator('meta[name="apple-mobile-web-app-status-bar-style"][content="black-translucent"]'))
+    .toHaveCount(0);
+
+  const top = await page.evaluateHandle(() => {
+    const all = [...document.body.querySelectorAll<HTMLElement>('*')];
+    const before = all.map(({ style }) => style.cssText);
+    for (const { style } of all) style.setProperty('pointer-events', 'auto', 'important');
+    const top = document.elementFromPoint(innerWidth / 2, 4) as HTMLElement;
+    all.forEach(({ style }, index) => { style.cssText = before[index]!; });
+    return top;
+  });
+  const found = await top.evaluate((top) => {
+    const { position, opacity, visibility, backdropFilter, backgroundColor } = getComputedStyle(top);
+    const { width, height } = top.getBoundingClientRect();
+    return {
+      style: { position, opacity, visibility, backdropFilter, backgroundColor },
+      isWide: width === innerWidth,
+      isHigherThan10px: height > 10,
+    };
+  });
+  const ground = await page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor);
+  expect(found).toEqual({
+    style: { position: 'fixed', opacity: '1', visibility: 'visible', backdropFilter: 'none', backgroundColor: ground },
+    isWide: true,
+    isHigherThan10px: true,
+  });
+
+  // It must not be seen, as it lies on the video in landscape. Here it is alone on white.
+  await top.evaluate((top) => {
+    document.documentElement.style.background = 'white';
+    for (const { style } of document.body.querySelectorAll<HTMLElement>('*')) {
+      style.setProperty('visibility', 'hidden', 'important');
+    }
+    top.style.setProperty('visibility', 'visible', 'important');
+  });
+  const withIt = await page.screenshot();
+  await top.evaluate((top) => top.style.setProperty('visibility', 'hidden', 'important'));
+  expect(withIt.equals(await page.screenshot()), 'nothing of it is seen').toBe(true);
+});
+
 test('nothing breaks the security policy', async ({ pi, newPhone }) => {
   const problems: string[] = [];
   newPhone.page.on('console', (message) => {
