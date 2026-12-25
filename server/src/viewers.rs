@@ -20,7 +20,7 @@ use std::{
 
 use tokio::{
     sync::{broadcast::error::RecvError, mpsc, oneshot, watch},
-    time::sleep_until,
+    time::{self, sleep_until},
 };
 
 use self::{audience::Audience, socket::Socket, viewer::Viewer};
@@ -59,6 +59,8 @@ pub struct Viewers {
     address: SocketAddr,
     public_ip: watch::Sender<Option<IpAddr>>,
     joining: mpsc::Sender<Newcomer>,
+    /// The camera films until then, whether anyone watches or not.
+    film_until: watch::Sender<time::Instant>,
 }
 
 struct Newcomer {
@@ -79,11 +81,13 @@ impl Viewers {
         let socket = Socket::bind(addr).await?;
         let address = socket.address();
         let (joining, newcomers) = mpsc::channel(MAX_WAITING_TO_JOIN);
-        tokio::spawn(serve(socket, camera, cats, newcomers));
+        let (film_until, filming) = watch::channel(time::Instant::now());
+        tokio::spawn(serve(socket, camera, cats, newcomers, filming));
         Ok(Self {
             address,
             public_ip: watch::Sender::default(),
             joining,
+            film_until,
         })
     }
 
@@ -123,9 +127,12 @@ impl Viewers {
         Ok(answer)
     }
 
-    /// Stub: does nothing yet.
-    pub async fn film(&self, _duration: Duration) -> Result<(), CannotWatch> {
-        Ok(())
+    /// Films the high quality for `duration` from now, in place of any time still left, without
+    /// showing it to anyone new.
+    pub async fn film(&self, duration: Duration) -> Result<(), CannotWatch> {
+        let until = time::Instant::now() + duration;
+        let sent = self.film_until.send(until);
+        sent.map_err(|_| CannotWatch::CameraStopped)
     }
 }
 
@@ -135,14 +142,18 @@ async fn serve(
     camera: Arc<dyn Camera>,
     mut cats: watch::Receiver<Vec<Cat>>,
     mut newcomers: mpsc::Receiver<Newcomer>,
+    mut film_until: watch::Receiver<time::Instant>,
 ) {
     let mut high = camera.watch(Quality::High);
     let mut low = camera.watch(Quality::Low);
     let mut audience = Audience::default();
 
     loop {
+        let until = *film_until.borrow_and_update();
+        let filming = (time::Instant::now() < until).then_some(until);
         for quality in [Quality::High, Quality::Low] {
-            camera.set_watched(quality, audience.watches(quality));
+            let asked_for = quality == Quality::High && filming.is_some();
+            camera.set_watched(quality, asked_for || audience.watches(quality));
         }
         tokio::select! {
             // In this order, so that nobody joins once the camera has stopped, and everybody
@@ -166,7 +177,9 @@ async fn serve(
             // Once nothing looks for cats any more, this fails and the others are waited for.
             Ok(()) = cats.changed() => audience.show_cats(&cats.borrow_and_update()),
             Ok((from, packet)) = socket.receive() => audience.receive(from, packet, Instant::now()),
-            () = reach(audience.wake_at()) => {}
+            Ok(()) = film_until.changed() => {}
+            () = reach(filming) => {}
+            () = reach(audience.wake_at().map(Into::into)) => {}
         }
 
         for packet in audience.advance(Instant::now()) {
@@ -191,9 +204,9 @@ fn show(
 }
 
 /// Waits until `time`, or forever if there is none.
-async fn reach(time: Option<Instant>) {
+async fn reach(time: Option<time::Instant>) {
     match time {
-        Some(time) => sleep_until(time.into()).await,
+        Some(time) => sleep_until(time).await,
         None => pending().await,
     }
 }

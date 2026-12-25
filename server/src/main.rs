@@ -15,6 +15,7 @@ use kittycam::{
     admin::{self, Command},
     camera::Camera,
     cats::{Cat, yolox::Yolox},
+    film_command,
     gstreamer_camera::{self, Rotation, Source},
     notifications::Notifier,
     notify_command,
@@ -74,6 +75,15 @@ enum Task {
         /// Without a sound.
         #[arg(long)]
         silent: bool,
+    },
+    /// Start the camera for a while, without watching it.
+    Film {
+        /// 1 to 10.
+        #[arg(
+            long,
+            value_parser = clap::value_parser!(u8).range(1..=i64::from(film_command::MOST_MINUTES))
+        )]
+        minutes: u8,
     },
 }
 
@@ -177,6 +187,10 @@ fn main() -> ExitCode {
             };
             tell(notify_command::send(&data_dir, &request))
         }
+        Task::Film { minutes } => {
+            let request = film_command::Request { minutes };
+            tell(film_command::send(&data_dir, &request))
+        }
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -223,6 +237,7 @@ async fn serve(
     };
     let certificate = remote.as_ref().map(Remote::certificate);
     notify_command::listen(data_dir, notifier.clone())?;
+    film_command::listen(data_dir, viewers.clone())?;
     admin::listen(data_dir, access.clone(), certificate)?;
     println!("kitty-cam listening on {}://{addr}", origin.scheme());
     let app = router(find_asset, viewers.clone(), access.clone(), notifier);

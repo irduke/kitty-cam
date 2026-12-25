@@ -77,8 +77,9 @@ in
       default = [ ];
       example = [ "claude" ];
       description = ''
-        Users who may send notifications to the phones with `kittycam notify`, a few each hour. They
-        may not pair, list or revoke phones. Root may do all of it.
+        Users who may send notifications to the phones with `kittycam notify`, a few each hour, and
+        start the camera for up to 10 minutes with `kittycam film`, which gives them no picture.
+        They may not pair, list or revoke phones. Root may do all of it.
       '';
     };
 

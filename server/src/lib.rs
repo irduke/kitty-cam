@@ -24,6 +24,7 @@ pub mod quality;
 pub mod remote;
 pub mod router_ports;
 pub mod serving;
+mod shared_socket;
 mod source;
 pub mod test_pattern;
 pub mod upnp;

@@ -90,7 +90,8 @@ sudo kittycam notify --title "Cat spotted" --body "In the kitchen"
 The title can have 60 characters and the text 200. With `--silent` there is no sound. A tap always
 opens kitty-cam.
 
-To let another user of the Pi send them, without letting it do anything else, add it to the module:
+To let another user of the Pi send them and start the camera (below), without letting it do
+anything else, add it to the module:
 
 ```nix
 services.kitty-cam.notifiers = [ "USER" ];
@@ -100,6 +101,15 @@ That user runs `kittycam notify` without `sudo`, 10 times at once and then once 
 together with all other such users. A program that was already running only gets this right once it
 starts again, so restart it, or the Pi.
 
+The camera films only while someone watches, or for a time that was asked for:
+
+```
+sudo kittycam film --minutes 3
+```
+
+It films for 1 to 10 minutes and gives no picture to whoever asked. A new request replaces the time
+left. The users in `notifiers` may run it without `sudo`.
+
 ## Every day
 | To | Run on the Pi |
 |---|---|
@@ -107,6 +117,7 @@ starts again, so restart it, or the Pi.
 | See paired phones | `sudo kittycam phones` |
 | Lock out a lost phone | `sudo kittycam revoke "My iPhone"` |
 | Send a notification | `sudo kittycam notify --title "Cat spotted"` |
+| Start the camera for a while | `sudo kittycam film --minutes 3` |
 | See what is going on | `journalctl -u kittycam -e` |
 
 At least ten phones can watch at once, if your upload allows it: each takes about 3 Mbit/s, or 0.6
