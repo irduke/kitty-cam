@@ -135,6 +135,74 @@ paths:
           description: The passkey was not accepted.
         '410':
           description: The attempt is unknown, expired or already finished. Start another.
+  /api/notifications/key:
+    get:
+      summary: The key that a phone needs to subscribe to notifications from this Pi
+      description: It stays the same for as long as the Pi keeps its data.
+      responses:
+        '200':
+          description: >
+            The public VAPID key (RFC 8292), an uncompressed P-256 point in base64url without padding,
+            as `applicationServerKey` of `pushManager.subscribe` takes it.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [publicKey]
+                properties:
+                  publicKey: { type: string }
+        '401':
+          description: The phone is not logged in.
+  /api/notifications/subscription:
+    put:
+      summary: Send notifications to this phone
+      description: >
+        Takes the browser's `PushSubscription` as it is in JSON form, see examples/subscription.json,
+        which both test suites use. Members that the Pi does not know are ignored. Sending the same
+        endpoint again replaces what was there. The subscription ends when the phone is revoked.
+
+
+        What the Pi then sends through the push service is a Declarative Web Push message, encrypted
+        for this phone (RFC 8291). See examples/notification.json. A tap opens the address in
+        `navigate`, which is always this app.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [endpoint, keys]
+              properties:
+                endpoint: { type: string, description: An address of Apple's push service. }
+                keys:
+                  type: object
+                  required: [p256dh, auth]
+                  properties:
+                    p256dh: { type: string }
+                    auth: { type: string }
+      responses:
+        '204':
+          description: Saved.
+        '400':
+          description: The endpoint is not one of Apple's, or a key is broken.
+        '401':
+          description: The phone is not logged in.
+    delete:
+      summary: Send this phone no more notifications
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [endpoint]
+              properties:
+                endpoint: { type: string }
+      responses:
+        '204':
+          description: Gone, or it was not there.
+        '401':
+          description: The phone is not logged in.
 components:
   schemas:
     Cats:

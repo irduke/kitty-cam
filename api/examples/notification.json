@@ -1,0 +1,9 @@
+{
+  "web_push": 8030,
+  "notification": {
+    "title": "Cat spotted",
+    "body": "In the kitchen",
+    "navigate": "https://cam.example.com/",
+    "silent": false
+  }
+}
