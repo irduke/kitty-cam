@@ -54,7 +54,8 @@ between phone and Pi, and no cloud software handles it.
   so a slow or broken detector never holds up the video. The model knows cats that are the right
   way up: until it finds one, it looks at every second picture upside down, and then stays with the
   way that found it. A box appears at a score of 0.3 (0.5 upside down), stays from 0.1 while it
-  overlaps the box shown, and survives 0.8 seconds unseen.
+  overlaps the box shown, and survives 0.8 seconds unseen. The box of a cat that runs moves along
+  with it. If the detector crashes, it stays off until the service restarts, and the video goes on.
 
 ## Slices
 | # | Slice | First failing test | State |
@@ -79,6 +80,8 @@ between phone and Pi, and no cloud software handles it.
 - After a long power cut, a login that has expired works until the Pi hears the right time.
 - A paired phone with its own software can send on thousands of raw data stream numbers without opening
   channels. `str0m` neither reports nor limits these, and each makes video cost the Pi more time.
+- While it sees a cat, or something it takes for one, the right way up, it does not look for one that
+  lies upside down.
 
 ## Checked by hand
 Real iPhone Safari, the physical camera, the router, and cellular viewing. The list is in
