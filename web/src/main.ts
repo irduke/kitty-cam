@@ -41,7 +41,10 @@ const quality = createQualityChoice({
 createDataSaver(find('#data-saver'), quality);
 // TypeScript's types do not know yet that the window has a push manager, without a service worker.
 const { pushManager } = window as Window & { pushManager?: Push };
-const bell = createBell(find('#notifications'), find('#bell-notice'), pushManager, fetcher);
+// An ordinary tab on iOS, where notifications cannot arrive. Only iOS has `standalone`.
+const isIosTab = (navigator as Navigator & { standalone?: boolean }).standalone === false;
+const push = isIosTab ? undefined : pushManager;
+const bell = createBell(find('#notifications'), find('#bell-notice'), push, fetcher);
 const screen = createScreen(find('main'), player, notice, refreshPill, find('#hint'));
 
 function ask(

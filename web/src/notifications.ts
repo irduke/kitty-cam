@@ -89,15 +89,22 @@ export function createBell(
   }
 
   async function look(push: Push) {
-    await fetchKey();
+    // What the phone knows shows first, as the Pi may not answer.
     const subscription = await push.getSubscription();
-    if (!subscription) return show(false);
-    if (keyOf(subscription) !== key) {
-      await subscription.unsubscribe();
-      return show(false);
+    const isBlocked = subscription && (await push.permissionState(VISIBLE)) === 'denied';
+    show(Boolean(subscription) && !isBlocked);
+
+    await fetchKey();
+    if (!subscription) return;
+    // Kept on the phone, so that the bell comes back on once notifications are allowed again.
+    if (isBlocked) {
+      await tellPi('DELETE', { endpoint: subscription.endpoint });
+      return;
     }
-    if ((await push.permissionState(VISIBLE)) === 'denied') return show(false);
-    if ((await tellPi('PUT', subscription)).ok) show(true);
+    // Nothing would arrive with another key than the Pi's, or with what the Pi refuses.
+    if (keyOf(subscription) === key && (await tellPi('PUT', subscription)).status !== 400) return;
+    await subscription.unsubscribe();
+    show(false);
   }
 
   toggle.addEventListener('click', () => {
