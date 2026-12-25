@@ -75,6 +75,15 @@ pub enum RevokeError {
 }
 
 #[derive(Debug)]
+pub(crate) enum SubscribeError {
+    /// No phone has this pass.
+    NoSuchPhone,
+    /// This phone changed its subscription too often of late.
+    TooOften,
+    NotSaved(io::Error),
+}
+
+#[derive(Debug)]
 pub enum PairingError {
     /// The code or the passkey was not accepted.
     Refused,
@@ -295,13 +304,23 @@ impl Access {
     }
 
     /// Sends notifications for the phone with this pass to `subscription`, and no longer to any
-    /// other phone. Returns false if no phone has the pass.
-    pub(crate) fn subscribe(&self, pass: &Pass, subscription: Subscription) -> io::Result<bool> {
+    /// other phone.
+    pub(crate) fn subscribe(
+        &self,
+        pass: &Pass,
+        subscription: Subscription,
+    ) -> Result<(), SubscribeError> {
         let mut state = self.state();
-        let Some(index) = state.phones.iter().position(|phone| phone.holds(pass)) else {
-            return Ok(false);
-        };
-        state.change_subscriptions(|phones| {
+        let index = state.phones.iter().position(|phone| phone.holds(pass));
+        let index = index.ok_or(SubscribeError::NoSuchPhone)?;
+        let phone = &mut state.phones[index];
+        if phone.subscriptions.contains(&subscription) {
+            return Ok(());
+        }
+        // Each change is written to the SD card, while others wait to log in.
+        let allowed = phone.changes.try_take();
+        allowed.map_err(|_| SubscribeError::TooOften)?;
+        let saved = state.change_subscriptions(|phones| {
             for (other, phone) in phones.iter_mut().enumerate() {
                 if other != index {
                     let endpoint = &subscription.endpoint;
@@ -309,8 +328,8 @@ impl Access {
                 }
             }
             phones[index].subscribe(subscription);
-        })?;
-        Ok(true)
+        });
+        saved.map_err(SubscribeError::NotSaved)
     }
 
     pub(crate) fn unsubscribe(&self, pass: &Pass, endpoint: &str) -> io::Result<()> {

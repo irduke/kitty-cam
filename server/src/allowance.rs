@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use tokio::time::{Instant, sleep};
 
+#[derive(Clone)]
 pub struct Allowance {
     at_once: u32,
     one_more_after: Duration,

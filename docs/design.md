@@ -62,7 +62,8 @@ between phone and Pi, and no cloud software handles it.
   phone, signs it with a key of its own and sends it only to Apple's push service. `kittycam notify`
   uses a second socket, which understands only a notification. Root may use it, and so may the
   users in the module's `notifiers`, who share a limit of 10 at once and then one every 3 minutes.
-  The camera does not film for it.
+  A phone may change its subscription 10 times at once and then once a minute. Without a usable key
+  only notifications stop, and the camera goes on. The camera does not film for them.
 
 ## Slices
 | # | Slice | First failing test | State |
@@ -96,6 +97,8 @@ between phone and Pi, and no cloud software handles it.
   but not the text.
 - Right after a power cut the Pi's clock may be wrong, and Apple then refuses notifications.
 - A user in `notifiers` can send any text, within the limit. The log says who sent what.
+- A user in `notifiers` can keep others, root included, from sending notifications, but not from
+  `pair` and `revoke`. The limit starts anew when the service restarts.
 
 ## Checked by hand
 Real iPhone Safari, the physical camera, the router, and cellular viewing. The list is in

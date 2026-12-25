@@ -11,6 +11,8 @@ use crate::serving::is_this_machine;
 const APPLE: &str = ".push.apple.com";
 /// The length of a point on the curve, uncompressed.
 const POINT_LENGTH: usize = 65;
+/// Apple's endpoints are far shorter, and each one is kept on the SD card.
+const LONGEST_ENDPOINT: usize = 1024;
 
 /// A browser's `PushSubscription`, in its JSON form.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -35,7 +37,8 @@ impl Subscription {
     /// lead into the home network.
     pub fn address(&self, app: &Url) -> Option<Url> {
         let address = Url::parse(&self.endpoint).ok()?;
-        let is_allowed = address.username().is_empty()
+        let is_allowed = self.endpoint.len() <= LONGEST_ENDPOINT
+            && address.username().is_empty()
             && address.password().is_none()
             && (is_apples(&address) || is_for_tests(&address, app));
         is_allowed.then_some(address)

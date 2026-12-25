@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use webauthn_rs::prelude::{Passkey, Uuid};
 
 use super::secret::{SecretHash, new_secret};
-use crate::{notifications::Subscription, pass::Pass};
+use crate::{allowance::Allowance, notifications::Subscription, pass::Pass};
 
 pub const SESSION_LIFETIME: Duration = Duration::from_secs(24 * 60 * 60);
 const MAX_NAME_LENGTH: usize = 40;
@@ -14,6 +14,9 @@ const MAX_NAME_LENGTH: usize = 40;
 const MAX_SESSIONS: usize = 4;
 /// Subscribing again usually means that the last subscription is gone.
 const MAX_SUBSCRIPTIONS: usize = 4;
+/// A phone needs a new subscription only now and then.
+const CHANGES_AT_ONCE: u32 = 10;
+const ONE_MORE_CHANGE_AFTER: Duration = Duration::from_secs(60);
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Phone {
@@ -24,6 +27,9 @@ pub struct Phone {
     /// Where this phone gets notifications, oldest first.
     #[serde(default)]
     pub subscriptions: Vec<Subscription>,
+    /// Limits how often the phone may change them.
+    #[serde(skip, default = "allowance_for_changes")]
+    pub changes: Allowance,
     /// Lets the phone watch. Every copy of the phone has the same one.
     #[serde(skip)]
     pass: Pass,
@@ -43,6 +49,7 @@ impl Phone {
             passkey,
             sessions: vec![],
             subscriptions: vec![],
+            changes: allowance_for_changes(),
             pass: Pass::new(),
         }
     }
@@ -75,9 +82,6 @@ impl Phone {
 
     /// Replaces a subscription for the same endpoint. Only the newest few are kept.
     pub fn subscribe(&mut self, new: Subscription) {
-        if self.subscriptions.contains(&new) {
-            return;
-        }
         self.subscriptions
             .retain(|old| old.endpoint != new.endpoint);
         let excess = (self.subscriptions.len() + 1).saturating_sub(MAX_SUBSCRIPTIONS);
@@ -89,6 +93,10 @@ impl Phone {
     pub fn lock_out(self) {
         self.pass.revoke();
     }
+}
+
+fn allowance_for_changes() -> Allowance {
+    Allowance::new(CHANGES_AT_ONCE, ONE_MORE_CHANGE_AFTER)
 }
 
 /// Tidies a name that someone typed, or returns nothing if it cannot be used. Names are

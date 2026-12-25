@@ -1,12 +1,23 @@
 //! Logs a problem when it starts or changes, and not every time that it comes back.
 
+use std::{
+    fmt::Display,
+    io::{self, Write},
+};
+
+/// Writes a line to the log. Unlike `println!`, this does not panic when nobody reads it anymore.
+pub fn write_line(mut log: impl Write, line: impl Display) {
+    // There is nowhere left to say that it failed.
+    let _ = writeln!(log, "{line}");
+}
+
 #[derive(Default)]
 pub struct ProblemLog(Option<String>);
 
 impl ProblemLog {
     pub fn log(&mut self, problem: String) {
         if self.is_news(&problem) {
-            eprintln!("{problem}");
+            write_line(io::stderr(), problem);
         }
     }
 

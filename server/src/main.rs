@@ -66,10 +66,10 @@ enum Task {
     /// Send a notification to every phone that has them on.
     Notify {
         /// At most 60 characters.
-        #[arg(long)]
+        #[arg(long, allow_hyphen_values = true)]
         title: String,
         /// At most 200 characters.
-        #[arg(long, default_value = "")]
+        #[arg(long, default_value = "", allow_hyphen_values = true)]
         body: String,
         /// Without a sound.
         #[arg(long)]

@@ -20,6 +20,7 @@ use crate::{
     allowance::Allowance,
     command_socket::{self, Reply},
     notifications::{Delivery, Notification, Notifier},
+    problem_log::write_line,
 };
 
 const SOCKET: &str = "notify.sock";
@@ -89,12 +90,17 @@ impl Desk {
             silent,
         } = request;
         let notification = Notification::new(&title, &body, silent)?;
+        if let Some(problem) = self.notifier.problem() {
+            return Err(problem.to_owned());
+        }
         if uid != ROOT {
             self.allow_one_more()?;
         }
         let deliveries = self.notifier.send(&notification).await;
         let summary = summary(&deliveries);
-        println!("{} sent {title:?}: {summary}", user_name(uid));
+        let sender = user_name(uid);
+        let line = format_args!("{sender} sent {title:?}: {summary}");
+        write_line(io::stdout(), line);
         let reply = format!("{title:?}: {summary}");
         // Others may not list the phones, so they only learn how many there are.
         Ok(match uid {

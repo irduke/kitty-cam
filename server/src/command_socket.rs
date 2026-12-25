@@ -8,6 +8,7 @@ use std::{
         fs::{DirBuilderExt, PermissionsExt},
         net::{UnixListener, UnixStream},
     },
+    panic::{AssertUnwindSafe, catch_unwind},
     path::Path,
     thread,
     time::{Duration, Instant},
@@ -15,7 +16,7 @@ use std::{
 
 use serde::{Serialize, de::DeserializeOwned};
 
-use crate::private_files::unless_missing;
+use crate::{private_files::unless_missing, problem_log::ProblemLog};
 
 const MAX_COMMAND_SIZE: u64 = 4096;
 const PATIENCE: Duration = Duration::from_secs(5);
@@ -46,11 +47,14 @@ pub fn listen<Command: DeserializeOwned>(
     obey: impl Fn(Command, &UnixStream) -> io::Result<Reply> + Send + 'static,
 ) -> io::Result<()> {
     let listener = new_socket(socket, mode)?;
+    let name = socket.display().to_string();
     thread::spawn(move || {
+        // Never solved, or whoever may open the socket could fill the log by taking turns.
+        let mut log = ProblemLog::default();
         for sender in listener.incoming() {
-            let answered = sender.and_then(|sender| answer(&sender, &obey));
+            let answered = sender.and_then(|sender| answer_whatever_happens(&sender, &obey));
             if let Err(error) = answered {
-                eprintln!("A command failed: {error}");
+                log.log(format!("A command on {name} failed: {error}"));
                 // Some errors, such as too many open files, would only repeat at once.
                 thread::sleep(Duration::from_millis(100));
             }
@@ -76,15 +80,32 @@ fn new_socket(socket: &Path, mode: u32) -> io::Result<UnixListener> {
     Ok(listener)
 }
 
+/// One command that panics must not end the socket for all that follow.
+fn answer_whatever_happens<Command: DeserializeOwned>(
+    sender: &UnixStream,
+    obey: impl Fn(Command, &UnixStream) -> io::Result<Reply>,
+) -> io::Result<()> {
+    let answered = catch_unwind(AssertUnwindSafe(|| answer(sender, obey)));
+    answered.unwrap_or_else(|_| Err(io::Error::other("it panicked")))
+}
+
 fn answer<Command: DeserializeOwned>(
     sender: &UnixStream,
     obey: impl Fn(Command, &UnixStream) -> io::Result<Reply>,
 ) -> io::Result<()> {
     sender.set_write_timeout(Some(PATIENCE))?;
     let command = Hurried::new(sender, PATIENCE).take(MAX_COMMAND_SIZE);
-    let command = serde_json::from_reader(BufReader::new(command))?;
+    let command = serde_json::from_reader(BufReader::new(command)).map_err(without_its_text)?;
     serde_json::to_writer(sender, &obey(command, sender)?)?;
     Ok(())
+}
+
+/// The parser may quote what was sent, and the log must not.
+fn without_its_text(error: serde_json::Error) -> io::Error {
+    match error.is_io() {
+        true => error.into(),
+        false => io::Error::new(ErrorKind::InvalidData, "it was not understood"),
+    }
 }
 
 /// Reads until a deadline, however slowly the bytes come.

@@ -2,7 +2,7 @@
 
 use std::{
     collections::HashMap,
-    io::{self, ErrorKind},
+    io,
     path::Path,
     sync::{Mutex, PoisonError},
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -45,8 +45,12 @@ impl Token {
 }
 
 impl Signer {
-    /// Loads the key from `data_dir`, or makes it.
-    pub fn open(data_dir: &Path) -> io::Result<Self> {
+    /// Loads the key from `data_dir`, or makes it. A key that cannot be used stays as it is.
+    pub fn open(data_dir: &Path) -> Result<Self, String> {
+        Self::load(data_dir).map_err(|error| format!("{KEY_FILE} cannot be used: {error}"))
+    }
+
+    fn load(data_dir: &Path) -> io::Result<Self> {
         let files = PrivateFiles::in_directory(data_dir)?;
         let saved = match files.read(KEY_FILE)? {
             Some(saved) => saved,
@@ -57,10 +61,7 @@ impl Signer {
             }
         };
         let key = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &saved);
-        let key = key.map_err(|error| {
-            let message = format!("The key in {KEY_FILE} is damaged: {error}");
-            io::Error::new(ErrorKind::InvalidData, message)
-        })?;
+        let key = key.map_err(io::Error::other)?;
         Ok(Self {
             key,
             tokens: Mutex::default(),

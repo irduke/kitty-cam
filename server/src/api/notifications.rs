@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 use super::{not_saved, unblocked};
 use crate::{
-    access::Access,
+    access::{Access, SubscribeError},
     notifications::{Notifier, Subscription},
     pass::Pass,
 };
@@ -17,8 +17,10 @@ pub struct Unwanted {
 }
 
 /// The pass comes first here too, though the key is no secret.
-pub async fn key(_: Pass, State(notifier): State<Notifier>) -> Json<Value> {
-    Json(json!({ "publicKey": notifier.public_key() }))
+pub async fn key(_: Pass, State(notifier): State<Notifier>) -> Result<Json<Value>, StatusCode> {
+    let key = notifier.public_key();
+    let key = key.ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
+    Ok(Json(json!({ "publicKey": key })))
 }
 
 pub async fn subscribe(
@@ -29,11 +31,18 @@ pub async fn subscribe(
     if !subscription.is_usable(access.origin()) {
         return Err(StatusCode::BAD_REQUEST);
     }
-    let saved = unblocked(move || access.subscribe(&pass, subscription)).await?;
-    match saved.map_err(|error| not_saved(&error))? {
-        true => Ok(StatusCode::NO_CONTENT),
-        // Revoked a moment ago.
-        false => Err(StatusCode::UNAUTHORIZED),
+    unblocked(move || access.subscribe(&pass, subscription)).await??;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+impl From<SubscribeError> for StatusCode {
+    fn from(error: SubscribeError) -> Self {
+        match error {
+            // Revoked a moment ago.
+            SubscribeError::NoSuchPhone => Self::UNAUTHORIZED,
+            SubscribeError::TooOften => Self::TOO_MANY_REQUESTS,
+            SubscribeError::NotSaved(error) => not_saved(&error),
+        }
     }
 }
 

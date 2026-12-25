@@ -1,6 +1,9 @@
 //! Gets one message to one subscription.
 
-use std::time::{Duration, SystemTime};
+use std::{
+    ops::Range,
+    time::{Duration, SystemTime},
+};
 
 use axum::http::{StatusCode, Uri, header::AUTHORIZATION};
 use bytes::Bytes;
@@ -19,6 +22,11 @@ const KEPT_FOR: Duration = Duration::from_secs(60 * 60);
 /// Apple's reasons take a few dozen bytes.
 const LONGEST_ANSWER: usize = 1024;
 const LONGEST_REASON: usize = 100;
+/// RFC 8291 section 4 wants the record size to be greater than the only record, but
+/// web-push-native writes exactly its length. Every push service takes 4096.
+const RECORD_SIZE: u32 = 4096;
+/// Where the header has it, after the salt.
+const RECORD_SIZE_AT: Range<usize> = 16..20;
 
 /// Why a message was not taken, in a few plain words.
 pub enum Failure {
@@ -70,7 +78,10 @@ async fn post(
     headers.insert("urgency", "high".parse()?);
     let authorization = signer.authorization(&address, app, now)?;
     headers.insert(AUTHORIZATION, authorization.parse()?);
-    let request = request.map(|body| Full::new(Bytes::from(body)));
+    let request = request.map(|mut body| {
+        body[RECORD_SIZE_AT].copy_from_slice(&RECORD_SIZE.to_be_bytes());
+        Full::new(Bytes::from(body))
+    });
 
     let response = outgoing::send(HttpConnector::new(), request).await?;
     let status = response.status();

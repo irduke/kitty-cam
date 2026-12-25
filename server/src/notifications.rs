@@ -4,7 +4,7 @@ mod delivery;
 mod subscription;
 mod vapid;
 
-use std::{path::Path, sync::Arc};
+use std::{io, path::Path, sync::Arc};
 
 use futures_util::future::join_all;
 use serde_json::json;
@@ -13,7 +13,7 @@ use url::Url;
 
 pub(crate) use self::subscription::Subscription;
 use self::{delivery::Failure, vapid::Signer};
-use crate::access::Access;
+use crate::{access::Access, problem_log::write_line};
 
 const LONGEST_TITLE: usize = 60;
 const LONGEST_BODY: usize = 200;
@@ -76,30 +76,44 @@ pub struct Delivery {
 #[derive(Clone)]
 pub struct Notifier {
     access: Access,
-    signer: Arc<Signer>,
+    /// Or why there is no key to sign with, so nothing can be sent.
+    signer: Result<Arc<Signer>, String>,
 }
 
 impl Notifier {
-    /// Loads the key that phones know this Pi by from `data_dir`, or makes it.
+    /// Loads the key that phones know this Pi by from `data_dir`, or makes it. Without a usable
+    /// key, only notifications stop working.
     pub fn open(data_dir: &Path, access: Access) -> Self {
-        let signer = Signer::open(data_dir).expect("the key is usable");
-        let signer = Arc::new(signer);
+        let signer = Signer::open(data_dir).map(Arc::new);
+        let signer = signer.map_err(|problem| format!("Notifications do not work: {problem}"));
+        if let Err(problem) = &signer {
+            write_line(io::stderr(), problem);
+        }
         Self { access, signer }
     }
 
-    /// The key that a phone needs to subscribe.
-    pub fn public_key(&self) -> String {
-        self.signer.public_key()
+    /// Why nothing can be sent, if so.
+    pub fn problem(&self) -> Option<&str> {
+        self.signer.as_ref().err().map(String::as_str)
     }
 
-    /// Sends to every phone that asked for notifications, all at once.
+    /// The key that a phone needs to subscribe, if there is one.
+    pub fn public_key(&self) -> Option<String> {
+        self.signer.as_ref().ok().map(|signer| signer.public_key())
+    }
+
+    /// Sends to every phone that asked for notifications, all at once. Sends nothing if there is
+    /// a `problem`.
     pub async fn send(&self, notification: &Notification) -> Vec<Delivery> {
+        let Ok(signer) = &self.signer else {
+            return vec![];
+        };
         let access = self.access.clone();
         let phones = spawn_blocking(move || access.subscribers()).await;
         let message = notification.message(self.access.origin());
         let sends = phones.unwrap_or_default().into_iter();
-        let sends =
-            sends.map(|(phone, subscriptions)| self.send_to(phone, subscriptions, &message));
+        let sends = sends
+            .map(|(phone, subscriptions)| self.send_to(signer, phone, subscriptions, &message));
         let (deliveries, gone): (Vec<_>, Vec<_>) = join_all(sends).await.into_iter().unzip();
         self.forget(gone.concat()).await;
         deliveries
@@ -108,13 +122,14 @@ impl Notifier {
     /// Also returns the subscriptions that no longer exist.
     async fn send_to(
         &self,
+        signer: &Signer,
         phone: String,
         subscriptions: Vec<Subscription>,
         message: &[u8],
     ) -> (Delivery, Vec<Subscription>) {
         let sends = subscriptions.iter().map(|subscription| {
             let (app, date) = (self.access.origin(), self.access.now().date);
-            delivery::deliver(subscription, message, app, &self.signer, date)
+            delivery::deliver(subscription, message, app, signer, date)
         });
         let outcomes = join_all(sends).await;
         let mut result = Err(String::new());
@@ -128,7 +143,9 @@ impl Notifier {
                 gone.push(subscription);
             }
             let (Failure::Gone(reason) | Failure::Other(reason)) = failure;
-            eprintln!("A notification did not reach {phone:?}: {reason}");
+            // Some who may not list the phones can read the log.
+            let problem = format_args!("A notification did not reach a phone: {reason}");
+            write_line(io::stderr(), problem);
             result = result.map_err(|_| reason);
         }
         (Delivery { phone, result }, gone)
@@ -137,7 +154,8 @@ impl Notifier {
     async fn forget(&self, gone: Vec<Subscription>) {
         let access = self.access.clone();
         if let Ok(Err(error)) = spawn_blocking(move || access.forget(&gone)).await {
-            eprintln!("The paired phones could not be saved: {error}");
+            let problem = format_args!("The paired phones could not be saved: {error}");
+            write_line(io::stderr(), problem);
         }
     }
 }
