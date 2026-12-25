@@ -95,7 +95,7 @@ impl Cell {
     /// and by the logarithm of its width and height, in cells.
     fn sighting(&self, numbers: &[f32]) -> Option<Sighting> {
         let score = numbers[4] * numbers[5 + CAT];
-        if score < LOWEST_SCORE {
+        if score.is_nan() || score < LOWEST_SCORE {
             return None;
         }
         let size = self.size as f32;
@@ -223,6 +223,15 @@ mod tests {
         }
         let faint = output(&[(700, anywhere, 0.4, CAT, 0.3)]);
         assert_eq!(sightings(&faint).len(), 1, "it may be on show already");
+    }
+
+    #[test]
+    fn a_score_that_is_not_a_number_is_no_cat() {
+        let anywhere = [0.0, 0.0, 1.0, 1.0];
+        for (something, likeness) in [(f32::NAN, 0.9), (0.9, f32::NAN)] {
+            let output = output(&[(700, anywhere, something, CAT, likeness)]);
+            assert_eq!(sightings(&output), [], "{something} {likeness}");
+        }
     }
 
     #[test]
