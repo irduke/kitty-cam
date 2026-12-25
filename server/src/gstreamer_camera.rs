@@ -7,7 +7,7 @@ use tokio::sync::watch;
 
 use crate::{
     camera::LiveCamera,
-    cats::{Cat, Detector},
+    cats::{Cat, Detector, PICTURE_SIZE},
     command_camera,
     quality::Quality,
 };
@@ -58,12 +58,29 @@ pub fn start_with_cats(
     command_camera::start_with_cats(command, detector, found)
 }
 
-fn command(source: Source, rotation: Rotation, frame_rate: u32, _with_cats: bool) -> Vec<String> {
+/// The start of a branch from the `tee`, which keeps only the newest picture.
+const BRANCH: &str =
+    "both. ! queue leaky=downstream max-size-buffers=1 max-size-bytes=0 max-size-time=0";
+
+fn command(source: Source, rotation: Rotation, frame_rate: u32, with_cats: bool) -> Vec<String> {
     let mut command = vec!["gst-launch-1.0".to_owned(), "-q".to_owned()];
     command.extend(source.0);
     let rest = both_qualities(rotation, frame_rate);
     command.extend(rest.split_whitespace().map(str::to_owned));
+    if with_cats {
+        command.extend(small_pictures().split_whitespace().map(str::to_owned));
+    }
     command
+}
+
+/// One more branch, for the pictures that cats are looked for in, five a second at most.
+fn small_pictures() -> String {
+    let (width, height) = PICTURE_SIZE;
+    format!(
+        "{BRANCH} ! videorate drop-only=true max-rate=5 ! videoscale ! videoconvert \
+         ! video/x-raw,format=BGR,width={width},height={height},pixel-aspect-ratio=1/1 \
+         ! fdsink fd=3"
+    )
 }
 
 /// The rest of the pipeline, which makes both videos from the source's pictures. A video that is
@@ -89,13 +106,11 @@ fn both_qualities(rotation: Rotation, frame_rate: u32) -> String {
              ! fdsink fd={descriptor}"
         )
     };
-    let branch =
-        "both. ! queue leaky=downstream max-size-buffers=1 max-size-bytes=0 max-size-time=0";
     format!(
         "! videorate ! videoconvert ! videoscale ! videoflip method={method} \
          ! {large} ! tee name=both \
-         {branch} ! {high} \
-         {branch} ! videoscale ! {small} ! {low}",
+         {BRANCH} ! {high} \
+         {BRANCH} ! videoscale ! {small} ! {low}",
         large = shape(Quality::High),
         small = shape(Quality::Low),
         high = encoded(Quality::High, 1),

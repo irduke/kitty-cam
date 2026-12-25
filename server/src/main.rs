@@ -14,7 +14,7 @@ use kittycam::{
     access::{Access, Moment},
     admin::{self, Command},
     camera::Camera,
-    cats::Cat,
+    cats::{Cat, yolox::Yolox},
     gstreamer_camera::{self, Rotation, Source},
     remote::{self, Remote},
     router, test_pattern,
@@ -81,7 +81,7 @@ struct CameraOptions {
         value_parser = clap::value_parser!(u32).range(1..=30)
     )]
     camera_frame_rate: u32,
-    /// Look for cats, and show phones where they are. Only the test pattern can do this yet.
+    /// Look for cats, and show phones where they are. The test pattern always has one.
     #[arg(long, env = "KITTYCAM_DETECT_CATS")]
     detect_cats: bool,
 }
@@ -89,12 +89,25 @@ struct CameraOptions {
 impl CameraOptions {
     /// Returns the camera and where it sees cats, which stays silent unless asked to look.
     fn open(self) -> (Arc<dyn Camera>, watch::Receiver<Vec<Cat>>) {
-        let no_cats = || watch::channel(vec![]).1;
         match self.camera {
             Some(source) => {
                 let (rotation, frame_rate) = (self.camera_rotation, self.camera_frame_rate);
-                let camera = gstreamer_camera::start(source, rotation, frame_rate);
-                (Arc::new(camera), no_cats())
+                // Without the detector there is still the video, which matters more.
+                let detector = self.detect_cats.then(Yolox::load).and_then(|loaded| {
+                    loaded
+                        .inspect_err(|problem| eprintln!("cannot look for cats: {problem}"))
+                        .ok()
+                });
+                if let Some(detector) = detector {
+                    let (found, cats) = watch::channel(vec![]);
+                    let camera = gstreamer_camera::start_with_cats(
+                        source, rotation, frame_rate, detector, found,
+                    );
+                    (Arc::new(camera), cats)
+                } else {
+                    let camera = gstreamer_camera::start(source, rotation, frame_rate);
+                    (Arc::new(camera), no_cats())
+                }
             }
             None => {
                 let cats = if self.detect_cats {
@@ -106,6 +119,11 @@ impl CameraOptions {
             }
         }
     }
+}
+
+/// For a camera that nobody looks for cats in.
+fn no_cats() -> watch::Receiver<Vec<Cat>> {
+    watch::channel(vec![]).1
 }
 
 /// The compiled web app, built into the program by `make build`.

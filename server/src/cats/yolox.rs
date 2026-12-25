@@ -1,43 +1,135 @@
 //! Finds cats with the YOLOX-Nano model, on one processor core.
 
-use std::error::Error;
+use std::{error::Error, sync::Arc};
 
-use tract_onnx::prelude::{Tensor, TractResult};
+use tract_onnx::prelude::*;
 
-use super::{Detector, Sighting};
+use super::{Cat, Detector, PICTURE_SIZE, Sighting};
 
+const MODEL: &[u8] = include_bytes!("../../assets/yolox-nano-416x256.onnx");
+/// Width and height of the model's input. A picture fills its top, and padding the rest.
+const INPUT_SIZE: (usize, usize) = (416, 256);
+const INPUT_SHAPE: [usize; 4] = [1, 3, INPUT_SIZE.1, INPUT_SIZE.0];
+const PADDING: f32 = 114.0;
+/// The model divides its input into square cells of these sizes, one grid after the other.
+const CELL_SIZES: [usize; 3] = [8, 16, 32];
 /// For each cell: the box, whether anything is there, and how much it is like each of 80 things.
 const NUMBERS: usize = 85;
 /// The cat among those things.
 const CAT: usize = 15;
+/// Less likely ones are not worth following.
+const LOWEST_SCORE: f32 = 0.1;
+/// Of two boxes that overlap more than this, only the likelier one is kept.
+const MOST_OVERLAP: f32 = 0.45;
 
-pub struct Yolox;
+pub struct Yolox(Arc<TypedRunnableModel>);
 
 impl Yolox {
     /// Prepares the model that is part of the program, which takes a moment.
     pub fn load() -> TractResult<Self> {
-        Ok(Self)
+        tract_onnx::onnx()
+            .model_for_read(&mut &*MODEL)?
+            .with_input_fact(0, f32::fact(INPUT_SHAPE).into())?
+            .into_optimized()?
+            .into_runnable()
+            .map(Self)
     }
 
-    fn run(&self, _picture: &[u8]) -> TractResult<Tensor> {
-        Ok(Tensor::from(0.0_f32))
+    fn run(&self, picture: &[u8]) -> TractResult<Tensor> {
+        let input = Tensor::from_shape(&INPUT_SHAPE, &input(picture))?;
+        let mut outputs = self.0.run(tvec!(input.into()))?;
+        Ok(outputs.remove(0).into_tensor())
     }
 }
 
 impl Detector for Yolox {
-    fn sightings(&mut self, _picture: &[u8]) -> Result<Vec<Sighting>, Box<dyn Error>> {
-        Ok(vec![])
+    fn sightings(&mut self, picture: &[u8]) -> Result<Vec<Sighting>, Box<dyn Error>> {
+        let output = self.run(picture)?;
+        let output = output.to_plain_array_view::<f32>()?;
+        let numbers = output.as_slice().ok_or("the model's output has gaps")?;
+        Ok(sightings(numbers))
     }
 }
 
 /// The picture as the model wants it, at the top left, with all of the blue first.
-fn input(_picture: &[u8]) -> Vec<f32> {
-    vec![]
+fn input(picture: &[u8]) -> Vec<f32> {
+    let plane = INPUT_SIZE.0 * INPUT_SIZE.1;
+    let mut input = vec![PADDING; 3 * plane];
+    for (row, pixels) in picture.chunks_exact(PICTURE_SIZE.0 * 3).enumerate() {
+        for (column, pixel) in pixels.chunks_exact(3).enumerate() {
+            for (colour, &value) in pixel.iter().enumerate() {
+                input[colour * plane + row * INPUT_SIZE.0 + column] = f32::from(value);
+            }
+        }
+    }
+    input
 }
 
 /// Reads the model's output, `NUMBERS` for each cell. Each cat is there once.
-fn sightings(_output: &[f32]) -> Vec<Sighting> {
-    vec![]
+fn sightings(output: &[f32]) -> Vec<Sighting> {
+    let found = cells()
+        .zip(output.chunks_exact(NUMBERS))
+        .filter_map(|(cell, numbers)| cell.sighting(numbers))
+        .collect();
+    without_repeats(found)
+}
+
+/// A square of the input, by its place in the grid of cells of its size.
+struct Cell {
+    column: usize,
+    row: usize,
+    size: usize,
+}
+
+/// All cells, in the order of the model's output.
+fn cells() -> impl Iterator<Item = Cell> {
+    CELL_SIZES.into_iter().flat_map(|size| {
+        let (columns, rows) = (INPUT_SIZE.0 / size, INPUT_SIZE.1 / size);
+        (0..rows).flat_map(move |row| (0..columns).map(move |column| Cell { column, row, size }))
+    })
+}
+
+impl Cell {
+    /// The cat that the model's numbers for this cell stand for, if it is likely enough and in
+    /// the picture. The box is given by how far its centre is from the cell's corner, in cells,
+    /// and by the logarithm of its width and height, in cells.
+    fn sighting(&self, numbers: &[f32]) -> Option<Sighting> {
+        let score = numbers[4] * numbers[5 + CAT];
+        if score < LOWEST_SCORE {
+            return None;
+        }
+        let size = self.size as f32;
+        // Where the box starts and how long it is, in shares of the picture's side.
+        let side = |cell: usize, offset: f32, log_length: f32, picture_side: usize| {
+            let centre = (cell as f32 + offset) * size;
+            let half = log_length.exp() * size / 2.0;
+            let share = |pixel: f32| (pixel / picture_side as f32).clamp(0.0, 1.0);
+            let start = share(centre - half);
+            (start, share(centre + half) - start)
+        };
+        let (x, width) = side(self.column, numbers[0], numbers[2], PICTURE_SIZE.0);
+        let (y, height) = side(self.row, numbers[1], numbers[3], PICTURE_SIZE.1);
+        let cat = Cat {
+            x,
+            y,
+            width,
+            height,
+        };
+        (width > 0.0 && height > 0.0).then_some(Sighting { cat, score })
+    }
+}
+
+/// Neighbouring cells see the same cat. Keeps the likeliest box of each, likeliest first.
+fn without_repeats(mut found: Vec<Sighting>) -> Vec<Sighting> {
+    found.sort_by(|a, b| b.score.total_cmp(&a.score));
+    let mut kept: Vec<Sighting> = vec![];
+    for sighting in found {
+        let is_new = |better: &Sighting| better.cat.overlap(&sighting.cat) <= MOST_OVERLAP;
+        if kept.iter().all(is_new) {
+            kept.push(sighting);
+        }
+    }
+    kept
 }
 
 #[cfg(test)]

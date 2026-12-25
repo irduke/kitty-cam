@@ -2,22 +2,80 @@
 
 use std::time::Instant;
 
-use super::{Cat, Detector};
+use super::{Cat, Detector, Sighting, steady::Steady};
+use crate::problem_log::ProblemLog;
+
+/// The score at which a cat appears.
+const APPEARS_AT: f32 = 0.3;
+/// Higher in a turned picture, where most of what looks a little like a cat is none.
+const APPEARS_AT_WHEN_TURNED: f32 = 0.5;
 
 /// A detector that keeps looking the way that last found a cat. After a look that finds none, it
 /// looks at the next picture the other way round.
 pub struct Lookout<D> {
     detector: D,
+    turned: bool,
+    boxes: Steady,
+    problems: ProblemLog,
 }
 
 impl<D: Detector> Lookout<D> {
     pub fn new(detector: D) -> Self {
-        Self { detector }
+        Self {
+            detector,
+            turned: false,
+            boxes: Steady::default(),
+            problems: ProblemLog::default(),
+        }
     }
 
     /// The boxes to show after this picture. A detector that fails has seen nothing.
-    pub fn look(&mut self, _picture: &[u8], _now: Instant) -> Vec<Cat> {
-        vec![]
+    pub fn look(&mut self, picture: &[u8], now: Instant) -> Vec<Cat> {
+        let (seen, appears_at) = if self.turned {
+            let seen = self.sightings(&turn_picture(picture));
+            (
+                seen.into_iter().map(turn_back).collect(),
+                APPEARS_AT_WHEN_TURNED,
+            )
+        } else {
+            (self.sightings(picture), APPEARS_AT)
+        };
+        if !self.boxes.update(&seen, appears_at, now) {
+            self.turned = !self.turned;
+        }
+        self.boxes.cats()
+    }
+
+    fn sightings(&mut self, picture: &[u8]) -> Vec<Sighting> {
+        match self.detector.sightings(picture) {
+            Ok(seen) => {
+                self.problems.solved();
+                seen
+            }
+            Err(problem) => {
+                self.problems
+                    .log(format!("cannot look for cats: {problem}"));
+                vec![]
+            }
+        }
+    }
+}
+
+/// Turns a picture by 180 degrees: its pixels in reverse order, each as it was.
+fn turn_picture(picture: &[u8]) -> Vec<u8> {
+    picture.rchunks_exact(3).flatten().copied().collect()
+}
+
+/// Where the camera sees what was found in a turned picture.
+fn turn_back(sighting: Sighting) -> Sighting {
+    let cat = sighting.cat;
+    Sighting {
+        cat: Cat {
+            x: 1.0 - cat.x - cat.width,
+            y: 1.0 - cat.y - cat.height,
+            ..cat
+        },
+        ..sighting
     }
 }
 

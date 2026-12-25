@@ -66,6 +66,12 @@ in
       description = "Address that phones open the app at. Passkeys only work there.";
     };
 
+    detectCats = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = "Look for cats while filming, and draw boxes around them on the phones.";
+    };
+
     camera = {
       source = lib.mkOption {
         type = lib.types.str;
@@ -121,6 +127,7 @@ in
         KITTYCAM_CAMERA = lib.replaceStrings [ "%" ] [ "%%" ] cfg.camera.source;
         KITTYCAM_CAMERA_ROTATION = toString cfg.camera.rotation;
         KITTYCAM_CAMERA_FRAME_RATE = toString cfg.camera.frameRate;
+        KITTYCAM_DETECT_CATS = lib.boolToString cfg.detectCats;
       }
       // gstreamerEnvironment;
       path = [ gst.gstreamer ];

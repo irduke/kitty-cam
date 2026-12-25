@@ -9,6 +9,7 @@ use std::{
     time::Duration,
 };
 
+use command_fds::{CommandFdExt, FdMapping};
 use futures_util::FutureExt;
 use rustix::process::{Pid, Signal, kill_process_group, test_kill_process_group};
 use tokio::{
@@ -21,10 +22,12 @@ use tokio::{
 
 use crate::{
     camera::{Feeds, Frame, LiveCamera},
-    cats::{Cat, Detector},
+    cats::{Cat, Detector, Watching},
     h264::{Picture, Pictures},
 };
 
+/// Where a command writes the pictures that cats are looked for in.
+const PICTURES_DESCRIPTOR: i32 = 3;
 const READ_SIZE: usize = 16 * 1024;
 /// Far more than any real picture, so whatever is arriving is not video.
 const LARGEST_PICTURE: usize = 4 * 1024 * 1024;
@@ -43,7 +46,7 @@ const LONGEST_FAREWELL: Duration = Duration::from_secs(1);
 /// can be any pipe. Both need regular IDR keyframes, where new viewers start, and no B-frames.
 /// Must be called within a Tokio runtime.
 pub fn start(command: Vec<String>) -> LiveCamera {
-    LiveCamera::start(|frames, watched| keep_running(command, frames, watched))
+    LiveCamera::start(|frames, watched| keep_running(command, None, frames, watched))
 }
 
 /// Like `start`, for a command that also writes pictures to file descriptor 3, for `detector` to
@@ -52,14 +55,16 @@ pub fn start(command: Vec<String>) -> LiveCamera {
 /// does, and whether or not there are pictures.
 pub fn start_with_cats(
     command: Vec<String>,
-    _detector: impl Detector,
-    _found: watch::Sender<Vec<Cat>>,
+    detector: impl Detector,
+    found: watch::Sender<Vec<Cat>>,
 ) -> LiveCamera {
-    start(command)
+    let watching = Watching::start(detector, found);
+    LiveCamera::start(|frames, watched| keep_running(command, Some(watching), frames, watched))
 }
 
 async fn keep_running(
     words: Vec<String>,
+    watching: Option<Watching>,
     frames: Feeds<broadcast::Sender<Frame>>,
     watched: Feeds<watch::Receiver<bool>>,
 ) {
@@ -68,7 +73,7 @@ async fn keep_running(
 
     loop {
         let started = Instant::now();
-        if let Some(problem) = run(&words, &frames, &watched, &clock).await {
+        if let Some(problem) = run(&words, watching.as_ref(), &frames, &watched, &clock).await {
             let pause = patience.pause_after(started.elapsed());
             let program = words.first().map_or("", String::as_str);
             eprintln!("camera command {program:?}: {problem}, trying again in {pause:?}");
@@ -95,11 +100,12 @@ async fn keep_running(
 /// any more. By then the command and everything it started have ended.
 async fn run(
     words: &[String],
+    watching: Option<&Watching>,
     frames: &Feeds<broadcast::Sender<Frame>>,
     watched: &Feeds<watch::Receiver<bool>>,
     clock: &Mutex<Clock>,
 ) -> Option<Error> {
-    let (mut group, low) = match Group::start(words) {
+    let (mut group, low, pictures) = match Group::start(words, watching.is_some()) {
         Ok(started) => started,
         Err(problem) => return Some(problem),
     };
@@ -116,11 +122,18 @@ async fn run(
             linger(&watched.low, &wanted.low)
         )
     };
+    let looking = async {
+        match watching.zip(pictures) {
+            Some((watching, pictures)) => watching.watch(pictures).await,
+            None => pending().await,
+        }
+    };
     let problem = tokio::select! {
         problem = film_while_wanted(high, &frames.high, clock, wanted.high.subscribe()) => Some(problem),
         problem = film_while_wanted(low, &frames.low, clock, wanted.low.subscribe()) => Some(problem),
         () = neither(wanted.high.subscribe(), wanted.low.subscribe()) => None,
         (never, _) = lingering => match never {},
+        never = looking => match never {},
     };
     group.end().await;
     problem
@@ -198,22 +211,31 @@ struct Group {
 }
 
 impl Group {
-    /// Also returns the reading end of the pipe that is the command's standard input.
-    fn start(words: &[String]) -> Result<(Self, pipe::Receiver)> {
+    /// Also returns the reading end of the pipe that is the command's standard input and, if
+    /// `with_pictures`, of one for pictures.
+    fn start(
+        words: &[String],
+        with_pictures: bool,
+    ) -> Result<(Self, pipe::Receiver, Option<pipe::Receiver>)> {
         let (input, low) = pipe::pipe()?;
         let mut words = words.iter();
         let program = words.next().map_or("", String::as_str);
-        // The `Command` is dropped at once, or the pipe would never end.
-        let leader = Command::new(program)
+        let mut command = Command::new(program);
+        command
             .args(words)
             .stdin(Stdio::from(input.into_blocking_fd()?))
             .stdout(Stdio::piped())
             .process_group(0)
-            .kill_on_drop(true)
-            .spawn()?;
+            .kill_on_drop(true);
+        let pictures = with_pictures
+            .then(|| pipe_to(&mut command, PICTURES_DESCRIPTOR))
+            .transpose()?;
+        let leader = command.spawn()?;
+        // It holds the writing ends, and the pipes would never end.
+        drop(command);
         let id = leader.id().and_then(|id| i32::try_from(id).ok());
         let id = id.and_then(Pid::from_raw);
-        Ok((Self { leader, id }, low))
+        Ok((Self { leader, id }, low, pictures))
     }
 
     /// Kills them all and waits until they have gone, so that the camera is free again.
@@ -244,6 +266,19 @@ impl Drop for Group {
     fn drop(&mut self) {
         self.kill();
     }
+}
+
+/// Gives the command a pipe to write to at `descriptor`, and returns the end to read it from.
+fn pipe_to(command: &mut Command, descriptor: i32) -> Result<pipe::Receiver> {
+    let (writer, reader) = pipe::pipe()?;
+    let mapping = FdMapping {
+        parent_fd: writer.into_blocking_fd()?,
+        child_fd: descriptor,
+    };
+    command
+        .fd_mappings(vec![mapping])
+        .expect("one mapping cannot collide with itself");
+    Ok(reader)
 }
 
 /// Sends every picture in `output` as it arrives, from the first keyframe on, until there is a

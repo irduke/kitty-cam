@@ -47,7 +47,14 @@ between phone and Pi, and no cloud software handles it.
 - **Boxes around cats (9).** With `--detect-cats`, the Pi sends every phone the full list of cats
   in the picture after each look, over a WebRTC data channel, and the phone draws the boxes. The
   video itself is not touched. A list that is lost is not sent again, and a phone that falls behind
-  gets none until it has caught up. So far only the test pattern has a cat to find.
+  gets none until it has caught up. The test pattern has a pretend cat.
+- **Real cats (10).** GStreamer adds a third output, 416x234 pictures at most 5 times a second, only
+  when cats are looked for. YOLOX-Nano ([Apache 2.0](../server/assets/yolox-nano-416x256.txt)),
+  built into the program and run by `tract`, looks at the newest one on its own low-priority thread,
+  so a slow or broken detector never holds up the video. The model knows cats that are the right
+  way up: until it finds one, it looks at every second picture upside down, and then stays with the
+  way that found it. A box appears at a score of 0.3 (0.5 upside down), stays from 0.1 while it
+  overlaps the box shown, and survives 0.8 seconds unseen.
 
 ## Slices
 | # | Slice | First failing test | State |
@@ -62,6 +69,7 @@ between phone and Pi, and no cloud software handles it.
 | 7 | Remote access | Ports stay closed until the owner starts pairing | Done |
 | 8 | Polish | Snapshot, quality and Home Screen install | Done |
 | 9 | Boxes around cats | The test pattern's cat has a box on the phone | Done |
+| 10 | Real cats | The camera's pictures reach a detector that cannot disturb the video | Done |
 
 ## Known limits
 - A paired phone, or someone on the network path who repeats a packet they saw, can make the Pi send

@@ -1,22 +1,60 @@
 //! Keeps the boxes around cats from flickering.
 
-use std::time::Instant;
+use std::{
+    mem,
+    time::{Duration, Instant},
+};
 
 use super::{Cat, Sighting};
 
+/// The score that keeps a box on show, where a cat is likely still to be.
+const STAYS_AT: f32 = 0.1;
+/// Boxes that overlap this much are taken to be around the same cat.
+const SAME_CAT: f32 = 0.3;
+/// How long a box stays without being seen. A missed look, one the other way round and the next
+/// one take 0.6 seconds.
+const PATIENCE: Duration = Duration::from_millis(800);
+
+struct Shown {
+    cat: Cat,
+    last_seen: Instant,
+}
+
 /// The boxes on show.
 #[derive(Default)]
-pub struct Steady {}
+pub struct Steady {
+    shown: Vec<Shown>,
+}
 
 impl Steady {
     /// Takes in what one look saw. A new cat needs a score of `appears_at`, and one on show much
     /// less. Returns whether the look found any cat, new or on show.
-    pub fn update(&mut self, _seen: &[Sighting], _appears_at: f32, _now: Instant) -> bool {
-        false
+    pub fn update(&mut self, seen: &[Sighting], appears_at: f32, now: Instant) -> bool {
+        let mut unseen = mem::take(&mut self.shown);
+        unseen.retain(|shown| now - shown.last_seen <= PATIENCE);
+        for sighting in seen {
+            let same = unseen
+                .iter()
+                .position(|shown| shown.cat.overlap(&sighting.cat) >= SAME_CAT);
+            let needed = if same.is_some() { STAYS_AT } else { appears_at };
+            if sighting.score < needed {
+                continue;
+            }
+            if let Some(index) = same {
+                unseen.remove(index);
+            }
+            self.shown.push(Shown {
+                cat: sighting.cat,
+                last_seen: now,
+            });
+        }
+        let found = !self.shown.is_empty();
+        self.shown.append(&mut unseen);
+        found
     }
 
     pub fn cats(&self) -> Vec<Cat> {
-        vec![]
+        self.shown.iter().map(|shown| shown.cat).collect()
     }
 }
 

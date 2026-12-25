@@ -1,15 +1,15 @@
 //! Cats in the camera's picture.
 
-#[cfg_attr(not(test), expect(dead_code))] // Not built yet.
 mod lookout;
-#[cfg_attr(not(test), expect(dead_code))] // Not built yet.
 mod steady;
-#[cfg_attr(not(test), expect(dead_code))] // Not built yet.
+mod watching;
 pub mod yolox;
 
 use std::error::Error;
 
 use serde::Serialize;
+
+pub(crate) use watching::Watching;
 
 /// Width and height of the pictures that cats are looked for in, in pixels.
 pub const PICTURE_SIZE: (usize, usize) = (416, 234);
@@ -23,6 +23,18 @@ pub struct Cat {
     pub y: f32,
     pub width: f32,
     pub height: f32,
+}
+
+impl Cat {
+    /// The area that both boxes cover, as a share of the area that either covers.
+    fn overlap(&self, other: &Self) -> f32 {
+        let shared = |start: f32, length: f32, other_start: f32, other_length: f32| {
+            ((start + length).min(other_start + other_length) - start.max(other_start)).max(0.0)
+        };
+        let both = shared(self.x, self.width, other.x, other.width)
+            * shared(self.y, self.height, other.y, other.height);
+        both / (self.width * self.height + other.width * other.height - both)
+    }
 }
 
 /// What may be a cat.

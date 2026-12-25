@@ -46,6 +46,9 @@ user of the Pi can read it, so put no password in it.
 camera.source = "rtspsrc location=rtsp://CAMERA/stream protocols=tcp latency=200 ! rtph264depay ! avdec_h264";
 ```
 
+To have boxes drawn around cats, add `services.kitty-cam.detectCats = true;`. It takes processor
+time while the camera films.
+
 After rebuilding, put the secret link that keeps your name up to date in
 `/var/lib/kittycam/environment`, which stays out of the Nix store. Create it as root, for example
 with `sudo nano /var/lib/kittycam/environment`:
