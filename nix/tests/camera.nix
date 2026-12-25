@@ -60,6 +60,7 @@ assert
     "camera"
     "detectCats"
     "enable"
+    "notifiers"
     "origin"
   ];
 assert
