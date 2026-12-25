@@ -12,6 +12,11 @@ const test = base.extend<{ pushService: PushService }>({
 });
 
 const bell = (page: Page) => page.getByRole('switch', { name: 'Notifications' });
+/** Whether a tap on the place of the bell's message would land on it, and not on what is below. */
+const messageTakesTaps = (page: Page) => page.locator('#bell-notice').evaluate((message) => {
+  const { x, y, width, height } = message.getBoundingClientRect();
+  return document.elementFromPoint(x + width / 2, y + height / 2) === message;
+});
 const notify = ['notify', '--title', 'Cat spotted', '--body', 'In the kitchen'];
 
 test('a notification reaches exactly the phones with the bell on', async ({ pi, newPhone, browser, pushService }) => {
@@ -77,11 +82,17 @@ test('the bell follows the settings of the phone, also on a small one, while the
     expect(Math.min(across, high), 'pixels for a finger').toBeGreaterThanOrEqual(44);
     await expect(bell(page)).not.toBeChecked();
   }
+  expect(await messageTakesTaps(page)).toBe(true);
+  const controls = page.locator('#controls');
+  await controls.evaluate((row) => { row.hidden = true; }); // As when the login form takes their place.
+  expect(await messageTakesTaps(page), 'without the controls').toBe(false);
+  await controls.evaluate((row) => { row.hidden = false; });
 
   await changesSettings(page, 'granted');
   await bell(page).click();
   await expect(bell(page)).toBeChecked();
   await expect(words).toBeHidden();
+  expect(await messageTakesTaps(page), 'without words').toBe(false);
   await changesSettings(page, 'denied');
   await expect(bell(page)).not.toBeChecked();
 
@@ -90,8 +101,13 @@ test('the bell follows the settings of the phone, also on a small one, while the
   expect(longestStill, 'milliseconds without a new picture').toBeLessThan(1000);
 });
 
-test('there is no bell where the browser cannot receive notifications', async ({ phone: { page } }) => {
-  await expect(page.getByRole('switch', { name: 'Data saver' })).toBeVisible();
-  await expect(page.locator('#notifications')).toBeAttached();
-  await expect(page.locator('#notifications')).toBeHidden();
-});
+for (const place of ['a browser without notifications', 'a tab of an iPhone, which gets none']) {
+  test(`there is no bell in ${place}`, async ({ pi, newPhone }) => {
+    const { page } = newPhone;
+    if (place.includes('tab')) await canReceivePush(page, 'http://localhost:9/phone', false);
+    await newPhone.pair(pi, 'My iPhone');
+    await expect(page.getByRole('switch', { name: 'Data saver' })).toBeVisible();
+    await expect(page.locator('#notifications')).toBeAttached();
+    await expect(page.locator('#notifications')).toBeHidden();
+  });
+}

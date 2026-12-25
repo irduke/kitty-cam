@@ -29,10 +29,10 @@ export type PushService = Awaited<ReturnType<typeof startPushService>>;
 
 /**
  * From the next page on, `window.pushManager` works as on an iPhone, which Chromium does not have.
- * Its memory is `localStorage`, so that it lasts when the page is loaded again.
+ * The page is an app on the Home Screen, or else open in a tab of the browser. The memory is `localStorage`, so that it lasts when the page is loaded again.
  */
-export async function canReceivePush(page: Page, endpoint: string) {
-  await page.addInitScript((endpoint) => {
+export async function canReceivePush(page: Page, endpoint: string, isOnHomeScreen = true) {
+  await page.addInitScript(({ endpoint, isOnHomeScreen }) => {
     const permission = () => localStorage.getItem('push-permission') ?? 'granted';
     const inBytes = (key: string) =>
       Uint8Array.from(atob(key.replaceAll('-', '+').replaceAll('_', '/')), (letter) => letter.charCodeAt(0));
@@ -66,7 +66,8 @@ export async function canReceivePush(page: Page, endpoint: string) {
       },
     };
     Object.defineProperty(window, 'pushManager', { value: pushManager });
-  }, endpoint);
+    Object.defineProperty(navigator, 'standalone', { value: isOnHomeScreen });
+  }, { endpoint, isOnHomeScreen });
 }
 
 /** Allows or blocks notifications in the phone's settings, and comes back to the app. */
