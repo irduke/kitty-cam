@@ -207,6 +207,8 @@ form:not([hidden]) ~ #hint { display: none; }
   color: inherit;
 }
 
+#controls [hidden] { display: none; }
+
 #controls button:active { background: rgb(244 244 245 / 0.2); }
 
 #controls [aria-checked='true'] {
@@ -222,6 +224,29 @@ form:not([hidden]) ~ #hint { display: none; }
   stroke-linecap: round;
   stroke-linejoin: round;
 }
+
+/* Why the bell did not do as asked, above the controls. */
+#bell-notice {
+  position: fixed;
+  bottom: calc(env(safe-area-inset-bottom) + 76px);
+  left: max(12px, env(safe-area-inset-left));
+  right: max(12px, env(safe-area-inset-right));
+  width: fit-content;
+  max-width: 20rem;
+  margin-inline: auto;
+  padding: 0.5em 1em;
+  border-radius: 16px;
+  background: var(--glass);
+  backdrop-filter: blur(12px);
+  font-size: min(0.9375rem, 22px);
+  font-weight: 500;
+  text-align: center;
+  text-wrap: balance;
+}
+
+/* Not `display: none`, after which screen readers may miss the next words. */
+#bell-notice:empty,
+#controls[hidden] + #bell-notice { opacity: 0; }
 
 /* The clock takes the place of the status while there is a picture. */
 [role='status'],
