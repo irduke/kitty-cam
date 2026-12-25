@@ -175,6 +175,10 @@ impl Viewer {
         self.drain();
     }
 
+    /// Sends `cats`, a list in JSON, if the phone wants to know and can take it in right now.
+    #[cfg_attr(not(test), expect(dead_code))]
+    pub fn show_cats(&mut self, _cats: &str) {}
+
     /// Shows nothing more until a keyframe, because pictures were missed.
     pub fn skip_to_keyframe(&mut self) {
         if self.stage == Stage::Watching {
@@ -259,6 +263,7 @@ mod tests {
     const SERVER: &str = "192.0.2.1:8080";
     const SERVER_ON_ANOTHER_NETWORK: &str = "198.51.100.1:8080";
     const PHONE: &str = "192.0.2.2:5000";
+    const CATS: &str = include_str!("../../../api/examples/cats.json").trim_ascii();
 
     /// A viewer and its phone, joined by a perfect network with its own clocks.
     struct Call {
@@ -270,8 +275,12 @@ mod tests {
 
     impl Call {
         fn start() -> Self {
+            Self::start_from(Phone::new)
+        }
+
+        fn start_from(phone: fn(SocketAddr, Instant) -> (Phone, String)) -> Self {
             let now = Instant::now();
-            let (mut phone, offer) = Phone::new(PHONE.parse().unwrap(), now);
+            let (mut phone, offer) = phone(PHONE.parse().unwrap(), now);
             let addresses = [SERVER_ON_ANOTHER_NETWORK, SERVER].map(|a| a.parse().unwrap());
             let (viewer, answer) = Viewer::from_offer(&offer, &addresses, now).unwrap();
             phone.accept(&answer);
@@ -287,6 +296,19 @@ mod tests {
             let mut call = Self::start();
             call.run_for(Duration::from_secs(1));
             call
+        }
+
+        fn with_boxes() -> Self {
+            let mut call = Self::start_from(Phone::with_boxes);
+            call.run_for(Duration::from_secs(1));
+            call
+        }
+
+        /// Returns what the phone hears.
+        fn show_cats(&mut self, cats: &str) -> Vec<String> {
+            self.viewer.show_cats(cats);
+            self.run_for(Duration::from_millis(200));
+            mem::take(&mut self.phone.cats)
         }
 
         fn run_for(&mut self, time: Duration) {
@@ -384,6 +406,69 @@ mod tests {
 
         let expected = [0, 33, 5 * 33].map(|ms| rtp_time(first + Duration::from_millis(ms)));
         assert_eq!(call.phone.rtp_times(), expected);
+    }
+
+    #[test]
+    fn a_phone_that_wants_boxes_hears_where_the_cats_are_and_gets_video() {
+        let mut call = Call::with_boxes();
+        for cats in [CATS, "[]", "[]", CATS] {
+            assert_eq!(call.show_cats(cats), [cats]);
+        }
+        call.show(keyframe(0));
+        assert_eq!(call.phone.keyframes_seen(), [true]);
+    }
+
+    #[test]
+    fn a_phone_that_wants_no_boxes_only_gets_video() {
+        let mut call = Call::connected();
+        assert!(call.show_cats(CATS).is_empty());
+        call.show(keyframe(0));
+        assert_eq!(call.phone.keyframes_seen(), [true]);
+    }
+
+    #[test]
+    fn a_phone_never_hears_where_the_cats_were_before_it_connected() {
+        let mut call = Call::start_from(Phone::with_boxes);
+        call.viewer.show_cats("[]");
+        call.run_for(Duration::from_secs(1));
+        assert_eq!(call.show_cats(CATS), [CATS]);
+    }
+
+    /// The phone checks that nothing comes through its second channel.
+    #[test]
+    fn only_the_channel_for_cats_is_used_and_nothing_that_the_phone_says_matters() {
+        let mut call = Call::start_from(|address, now| {
+            Phone::offering_with(&["cats", "dogs"], &[Direction::RecvOnly], address, now)
+        });
+        call.run_for(Duration::from_secs(1));
+        assert_eq!(call.show_cats(CATS), [CATS]);
+        for text in ["", "[]", "stop"] {
+            call.phone.say(text);
+            assert_eq!(call.show_cats(CATS), [CATS]);
+        }
+        call.show(keyframe(0));
+        assert_eq!(call.phone.keyframes_seen(), [true]);
+    }
+
+    #[test]
+    fn old_cats_do_not_pile_up_for_a_phone_that_takes_nothing_in() {
+        let mut call = Call::with_boxes();
+        let old = |index| CATS.replace("0.1", &format!("0.{index}"));
+        for index in 0..20_000 {
+            call.viewer.show_cats(&old(index));
+        }
+        let packets = call.viewer.take_packets(); // All lost.
+        assert!(packets.len() < 100, "{} packets", packets.len());
+
+        call.show(keyframe(0));
+        assert_eq!(call.phone.keyframes_seen(), [true], "video does not wait");
+        let mut heard = vec![];
+        for _ in 0..25 {
+            heard.extend(call.show_cats(CATS));
+        }
+        let old = heard.iter().filter(|cats| *cats != CATS).count();
+        assert!(old < 100, "{old} old lists");
+        assert!(heard.ends_with(&[CATS.to_owned()]), "it goes on");
     }
 
     #[test]

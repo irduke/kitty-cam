@@ -9,8 +9,9 @@ export async function connect(
   peer: RTCPeerConnection,
   fetcher: Fetcher,
   quality: Quality,
+  showCats: (message: unknown) => void,
 ): Promise<Stream> {
-  const video = await openStream(peer, fetcher, quality);
+  const video = await openStream(peer, fetcher, quality, showCats);
   const close = () => peer.close();
   try {
     await untilArriving(peer);

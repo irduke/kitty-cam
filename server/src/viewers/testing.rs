@@ -9,6 +9,7 @@ use bytes::Bytes;
 use str0m::{
     Candidate, Event, Input, Output, Rtc,
     change::{SdpAnswer, SdpPendingOffer},
+    channel::{ChannelConfig, ChannelId, Reliability},
     media::{Direction, MediaData, MediaKind},
     net::{Protocol, Receive, Transmit},
 };
@@ -19,34 +20,64 @@ use crate::camera::Frame;
 pub struct Phone {
     pub address: SocketAddr,
     pub pictures: Vec<MediaData>,
+    /// Every message about cats, as it came.
+    pub cats: Vec<String>,
     pub outbox: Vec<Transmit>,
     pub has_been_hung_up_on: bool,
     rtc: Rtc,
     pending: Option<SdpPendingOffer>,
+    channels: Vec<ChannelId>,
 }
 
 impl Phone {
-    /// Returns the phone and its offer.
+    /// Returns the phone and its offer. It only wants video, like a page from before there were
+    /// boxes around cats.
     pub fn new(address: SocketAddr, now: Instant) -> (Self, String) {
         Self::offering(&[Direction::RecvOnly], address, now)
     }
 
+    /// Wants to know where the cats are, too.
+    pub fn with_boxes(address: SocketAddr, now: Instant) -> (Self, String) {
+        Self::offering_with(&["cats"], &[Direction::RecvOnly], address, now)
+    }
+
     /// Offers one video in each of the given directions.
     pub fn offering(directions: &[Direction], address: SocketAddr, now: Instant) -> (Self, String) {
+        Self::offering_with(&[], directions, address, now)
+    }
+
+    /// Offers channels with the given labels, too.
+    pub fn offering_with(
+        labels: &[&str],
+        directions: &[Direction],
+        address: SocketAddr,
+        now: Instant,
+    ) -> (Self, String) {
         let mut rtc = Rtc::builder().clear_codecs().enable_h264(true).build(now);
         let mut change = rtc.sdp_api();
         for direction in directions {
             change.add_media(MediaKind::Video, *direction, None, None, None);
         }
+        let channels = labels.iter().map(|label| {
+            change.add_channel_with_config(ChannelConfig {
+                label: (*label).to_owned(),
+                ordered: false,
+                reliability: Reliability::MaxRetransmits { retransmits: 0 },
+                ..ChannelConfig::default()
+            })
+        });
+        let channels = channels.collect();
         let (offer, pending) = change.apply().unwrap();
         rtc.add_local_candidate(Candidate::host(address, "udp").unwrap());
         let phone = Self {
             address,
             pictures: vec![],
+            cats: vec![],
             outbox: vec![],
             has_been_hung_up_on: false,
             rtc,
             pending: Some(pending),
+            channels,
         };
         (phone, offer.to_sdp_string())
     }
@@ -81,6 +112,13 @@ impl Phone {
         self.drain();
     }
 
+    /// Sends `text` through its first channel, which must be open.
+    pub fn say(&mut self, text: &str) {
+        let mut channel = self.rtc.channel(self.channels[0]).expect("it is open");
+        assert!(channel.write(false, text.as_bytes()).unwrap());
+        self.drain();
+    }
+
     /// Whether each picture received so far was a keyframe.
     pub fn keyframes_seen(&self) -> Vec<bool> {
         self.pictures.iter().map(MediaData::is_keyframe).collect()
@@ -97,6 +135,11 @@ impl Phone {
             match self.rtc.poll_output().unwrap() {
                 Output::Transmit(packet) => self.outbox.push(packet),
                 Output::Event(Event::MediaData(picture)) => self.pictures.push(picture),
+                Output::Event(Event::ChannelData(message)) => {
+                    assert!(!message.binary, "it is text");
+                    assert_eq!(message.id, self.channels[0], "the channel for cats");
+                    self.cats.push(String::from_utf8(message.data).unwrap());
+                }
                 Output::Event(Event::Closed) => self.has_been_hung_up_on = true,
                 Output::Event(_) => {}
                 Output::Timeout(_) => return,

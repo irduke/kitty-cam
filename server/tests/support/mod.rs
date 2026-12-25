@@ -29,6 +29,7 @@ use passkey::{
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
+use tokio::sync::watch;
 use tower::ServiceExt;
 
 pub const OFFER: &str = include_str!("../../../api/examples/offer.sdp");
@@ -80,7 +81,8 @@ impl Pi {
         )
         .unwrap();
         let camera = Arc::new(test_pattern::start());
-        let viewers = Viewers::bind("127.0.0.1:0".parse().unwrap(), camera)
+        let (_, no_cats) = watch::channel(vec![]);
+        let viewers = Viewers::bind("127.0.0.1:0".parse().unwrap(), camera, no_cats)
             .await
             .unwrap();
         let app = router(fake_asset, viewers, access.clone());

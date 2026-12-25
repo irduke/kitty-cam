@@ -16,6 +16,7 @@ use kittycam::{
 };
 use support::Pi;
 use tempfile::TempDir;
+use tokio::sync::watch;
 use tower::ServiceExt;
 
 fn asset(path: &str) -> Option<Asset> {
@@ -33,7 +34,8 @@ async fn headers(origin: &str, method: Method, path: &str) -> HeaderMap {
     let access = Access::open(data.path(), &origin.parse().unwrap(), clock).unwrap();
     let camera = Arc::new(test_pattern::start());
     let address = "127.0.0.1:0".parse().unwrap();
-    let viewers = Viewers::bind(address, camera).await.unwrap();
+    let (_, no_cats) = watch::channel(vec![]);
+    let viewers = Viewers::bind(address, camera, no_cats).await.unwrap();
     let request = Request::builder().method(method).uri(path);
     let request = request.body(Body::empty()).unwrap();
     let response = router(asset, viewers, access).oneshot(request).await;

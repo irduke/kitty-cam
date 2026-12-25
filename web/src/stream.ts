@@ -4,11 +4,15 @@ import type { Quality } from './quality';
 /** The Pi will not send video until this phone logs in. */
 export class LoginNeeded extends Error {}
 
-/** Connects to the Pi and resolves with its live video. */
+/**
+ * Connects to the Pi and resolves with its live video. `showCats` gets each message that says where
+ * the cats are.
+ */
 export async function openStream(
   peer: RTCPeerConnection,
   fetcher: Fetcher,
   quality: Quality,
+  _showCats: (message: unknown) => void,
 ): Promise<MediaStream> {
   const received: MediaStream[] = [];
   peer.addEventListener('track', ({ streams }) => received.push(...streams));

@@ -4,6 +4,7 @@ use std::{net::SocketAddr, sync::Arc, time::Duration};
 
 use tokio::{
     net::UdpSocket,
+    sync::watch,
     time::{Instant, sleep, timeout},
 };
 
@@ -37,7 +38,8 @@ impl HomeRouter {
 #[tokio::test]
 async fn a_phone_away_from_home_can_watch() {
     let camera = Arc::new(test_pattern::start());
-    let viewers = Viewers::bind("127.0.0.1:0".parse().unwrap(), camera)
+    let (_, no_cats) = watch::channel(vec![]);
+    let viewers = Viewers::bind("127.0.0.1:0".parse().unwrap(), camera, no_cats)
         .await
         .unwrap();
     let public_ip = PUBLIC_IP.parse().unwrap();

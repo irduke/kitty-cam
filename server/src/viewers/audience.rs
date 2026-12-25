@@ -9,7 +9,7 @@ use std::{
 use str0m::net::Transmit;
 
 use super::{CannotWatch, viewer::Viewer};
-use crate::{camera::Frame, pass::Pass, quality::Quality};
+use crate::{camera::Frame, cats::Cat, pass::Pass, quality::Quality};
 
 /// Enough for ten people, each of whom takes two places for a moment when reloading or changing
 /// quality, and few enough for a Raspberry Pi to serve them all smoothly.
@@ -80,6 +80,10 @@ impl Audience {
         }
     }
 
+    /// Tells every phone that wants to know where the cats are now.
+    #[cfg_attr(not(test), expect(dead_code))]
+    pub fn show_cats(&mut self, _cats: &[Cat]) {}
+
     pub fn skip_to_keyframe(&mut self, quality: Quality) {
         for viewer in self.viewers_of(quality) {
             viewer.skip_to_keyframe();
@@ -141,6 +145,7 @@ mod tests {
 
     /// An audience and the phones that ever joined it, on a perfect network.
     struct Party {
+        phone: fn(SocketAddr, Instant) -> (Phone, String),
         audience: Audience,
         phones: Vec<Phone>,
         now: Instant,
@@ -149,7 +154,12 @@ mod tests {
 
     impl Party {
         fn new() -> Self {
+            Self::of(Phone::new)
+        }
+
+        fn of(phone: fn(SocketAddr, Instant) -> (Phone, String)) -> Self {
             Self {
+                phone,
                 audience: Audience::default(),
                 phones: vec![],
                 now: Instant::now(),
@@ -183,7 +193,7 @@ mod tests {
         }
 
         fn call_from(&self, address: SocketAddr) -> (Phone, Viewer) {
-            let (mut phone, offer) = Phone::new(address, self.now);
+            let (mut phone, offer) = (self.phone)(address, self.now);
             let addresses = [SERVER.parse().unwrap()];
             let (viewer, answer) = Viewer::from_offer(&offer, &addresses, self.now).unwrap();
             phone.accept(&answer);
@@ -219,6 +229,22 @@ mod tests {
                 let from = SERVER.parse().unwrap();
                 phone.unwrap().receive(from, &packet.contents, self.now);
             }
+        }
+
+        /// Which phones hear where the cats are now, exactly as in the example.
+        fn who_hears_of_cats(&mut self) -> Vec<usize> {
+            let cat = Cat {
+                x: 0.1,
+                y: 0.2,
+                width: 0.3,
+                height: 0.4,
+            };
+            let example = include_str!("../../../api/examples/cats.json").trim();
+            self.audience.show_cats(&[cat]);
+            self.run_for(Duration::from_millis(33));
+            (0..self.phones.len())
+                .filter(|index| mem::take(&mut self.phones[*index].cats) == [example])
+                .collect()
         }
 
         /// Which phones get the next picture.
@@ -270,6 +296,20 @@ mod tests {
         assert_eq!(party.who_sees_in(Quality::High, change(2)), [high]);
         assert!(party.who_sees_in(Quality::Low, change(3)).is_empty());
         assert_eq!(party.who_sees_in(Quality::Low, keyframe(4)), [low]);
+    }
+
+    #[test]
+    fn every_phone_hears_of_the_cats_until_its_pass_is_revoked() {
+        let mut party = Party::of(Phone::with_boxes);
+        let lost = Pass::new();
+        let high = party.watch(&Pass::new());
+        let low = party.invite_to(Quality::Low, &Pass::new()).unwrap();
+        let revoked = party.watch(&lost);
+        assert_eq!(party.who_hears_of_cats(), [high, low, revoked]);
+
+        lost.revoke();
+
+        assert_eq!(party.who_hears_of_cats(), [high, low]);
     }
 
     #[test]

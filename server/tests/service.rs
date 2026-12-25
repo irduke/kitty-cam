@@ -145,6 +145,19 @@ fn unusable_camera_settings_are_refused() {
 }
 
 #[test]
+fn detecting_cats_is_an_option_that_the_environment_can_also_turn_off() {
+    let dir = TempDir::new().unwrap();
+    let mut asked = service(dir.path());
+    asked.arg("--detect-cats");
+    stop(&mut start(&mut asked));
+    for answer in ["true", "false"] {
+        let mut asked = service(dir.path());
+        asked.env("KITTYCAM_DETECT_CATS", answer);
+        stop(&mut start(&mut asked));
+    }
+}
+
+#[test]
 fn says_which_directory_it_cannot_use() {
     let output = service(Path::new("/proc/kittycam")).output().unwrap();
     assert!(!output.status.success());

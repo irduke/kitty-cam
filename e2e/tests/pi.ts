@@ -15,6 +15,7 @@ export class Pi {
   constructor(
     private readonly dataDir: string,
     private readonly port: number,
+    private readonly detectsCats: boolean,
   ) {}
 
   get origin() {
@@ -25,7 +26,10 @@ export class Pi {
     this.process = spawn(program, [
       '--data-dir', this.dataDir,
       'serve', '--addr', `127.0.0.1:${this.port}`, '--origin', this.origin,
-    ], { stdio: 'inherit' });
+    ], {
+      stdio: 'inherit',
+      env: { ...process.env, KITTYCAM_DETECT_CATS: String(this.detectsCats) },
+    });
     await expect(async () => {
       expect(this.process!.exitCode, 'another program may be using the port').toBeNull();
       expect((await fetch(`http://127.0.0.1:${this.port}/api/status`)).ok).toBe(true);
@@ -92,6 +96,8 @@ export class Phone {
 }
 
 interface Fixtures {
+  /** Whether the Pi looks for cats. Its test pattern always holds one. */
+  detectsCats: boolean;
   pi: Pi;
   /** A phone that has never been paired. */
   newPhone: Phone;
@@ -100,9 +106,10 @@ interface Fixtures {
 }
 
 export const test = base.extend<Fixtures>({
-  pi: async ({}, use, testInfo) => {
+  detectsCats: [false, { option: true }],
+  pi: async ({ detectsCats }, use, testInfo) => {
     const dataDir = await mkdtemp(join(tmpdir(), 'kittycam-'));
-    const pi = new Pi(dataDir, 18080 + testInfo.parallelIndex);
+    const pi = new Pi(dataDir, 18080 + testInfo.parallelIndex, detectsCats);
     await pi.switchOn();
     await use(pi);
     await pi.switchOff();

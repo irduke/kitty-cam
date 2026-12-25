@@ -9,6 +9,7 @@ use tokio::{
 
 use crate::{
     camera::{Feeds, Frame, LiveCamera},
+    cats::Cat,
     h264::{Picture, Pictures},
     quality::Quality,
 };
@@ -23,9 +24,22 @@ const HIGH_CLIP: &[u8] = include_bytes!("../assets/test-pattern.h264");
 const LOW_CLIP: &[u8] = include_bytes!("../assets/test-pattern-low.h264");
 const FRAMES_PER_SECOND: u32 = 30;
 
+/// The cat that is always in the picture, for trying things out without one.
+pub const CAT: Cat = Cat {
+    x: 0.5,
+    y: 0.25,
+    width: 0.375,
+    height: 0.5,
+};
+
 /// Starts the clip. Must be called within a Tokio runtime.
 pub fn start() -> LiveCamera {
     LiveCamera::start(play)
+}
+
+/// Reports the pretend cat five times a second. Must be called within a Tokio runtime.
+pub fn cats() -> watch::Receiver<Vec<Cat>> {
+    watch::channel(vec![]).1
 }
 
 /// Loops both clips in real time. They cost next to nothing, so it never rests.
@@ -65,7 +79,10 @@ fn looped(quality: Quality) -> impl Iterator<Item = Picture> {
 mod tests {
     use super::*;
     use crate::camera::Camera;
-    use tokio::{sync::broadcast::error::RecvError, time::timeout};
+    use tokio::{
+        sync::broadcast::error::RecvError,
+        time::{Instant, timeout, timeout_at},
+    };
 
     #[test]
     fn splits_the_clip_into_every_picture_without_losing_a_byte() {
@@ -86,6 +103,19 @@ mod tests {
                 .collect();
             assert_eq!(keyframes, [0, 15, 30, 45]);
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn reports_its_pretend_cat_five_times_a_second() {
+        let mut cats = cats();
+        let end = Instant::now() + Duration::from_secs(2);
+        let mut reports = 0;
+        while let Ok(report) = timeout_at(end, cats.changed()).await {
+            report.expect("it goes on");
+            assert_eq!(*cats.borrow_and_update(), [CAT]);
+            reports += 1;
+        }
+        assert!((9..=11).contains(&reports), "{reports} in two seconds");
     }
 
     #[tokio::test]

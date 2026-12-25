@@ -26,6 +26,7 @@ use tokio::{
 use self::{audience::Audience, socket::Socket, viewer::Viewer};
 use crate::{
     camera::{Camera, Frame},
+    cats::Cat,
     pass::Pass,
     quality::Quality,
 };
@@ -67,8 +68,13 @@ struct Newcomer {
 }
 
 impl Viewers {
-    /// Starts serving `camera` on the UDP address `addr`.
-    pub async fn bind(addr: SocketAddr, camera: Arc<dyn Camera>) -> io::Result<Self> {
+    /// Starts serving `camera` on the UDP address `addr`. Phones that ask for it also get each new
+    /// value of `cats`, for as long as there are any.
+    pub async fn bind(
+        addr: SocketAddr,
+        camera: Arc<dyn Camera>,
+        _cats: watch::Receiver<Vec<Cat>>,
+    ) -> io::Result<Self> {
         let socket = Socket::bind(addr).await?;
         let address = socket.address();
         let (joining, newcomers) = mpsc::channel(MAX_WAITING_TO_JOIN);
@@ -185,7 +191,11 @@ async fn reach(time: Option<Instant>) {
 
 #[cfg(test)]
 mod tests {
-    use std::{net::IpAddr, time::Duration};
+    use std::{
+        net::IpAddr,
+        sync::atomic::{AtomicUsize, Ordering},
+        time::Duration,
+    };
 
     use tokio::{
         net::UdpSocket,
@@ -204,6 +214,8 @@ mod tests {
         film: broadcast::WeakSender<Frame>,
         low_film: broadcast::Sender<Frame>,
         watched: watch::Sender<Watched>,
+        /// How often it was told whether a quality is watched.
+        times_told: Arc<AtomicUsize>,
     }
 
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -235,6 +247,7 @@ mod tests {
                 film: film.downgrade(),
                 low_film: broadcast::Sender::new(2),
                 watched: watch::Sender::new(BOTH),
+                times_told: Arc::default(),
             }
         }
     }
@@ -251,6 +264,7 @@ mod tests {
         }
 
         fn set_watched(&self, quality: Quality, watched: bool) {
+            self.times_told.fetch_add(1, Ordering::Relaxed);
             self.watched.send_modify(|feeds| match quality {
                 Quality::High => feeds.high = watched,
                 Quality::Low => feeds.low = watched,
@@ -280,7 +294,23 @@ mod tests {
         async fn start_at(viewers: &Viewers, ip: IpAddr, quality: Quality, pass: Pass) -> Self {
             let socket = UdpSocket::bind((ip, 0)).await.unwrap();
             let address = socket.local_addr().unwrap();
-            let (mut phone, offer) = Phone::new(address, Instant::now());
+            let call = Phone::new(address, Instant::now());
+            Self::join(viewers, socket, call, quality, pass).await
+        }
+
+        async fn start_with_boxes(viewers: &Viewers) -> Self {
+            let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+            let call = Phone::with_boxes(socket.local_addr().unwrap(), Instant::now());
+            Self::join(viewers, socket, call, Quality::High, Pass::new()).await
+        }
+
+        async fn join(
+            viewers: &Viewers,
+            socket: UdpSocket,
+            (mut phone, offer): (Phone, String),
+            quality: Quality,
+            pass: Pass,
+        ) -> Self {
             let answer = viewers.watch(&offer, quality, pass).await;
             phone.accept(&answer.unwrap());
             Self { phone, socket }
@@ -313,8 +343,13 @@ mod tests {
     }
 
     async fn serve(camera: impl Camera) -> Viewers {
+        serve_with(camera, watch::channel(vec![]).1).await
+    }
+
+    async fn serve_with(camera: impl Camera, cats: watch::Receiver<Vec<Cat>>) -> Viewers {
         let address = "127.0.0.1:0".parse().unwrap();
-        Viewers::bind(address, Arc::new(camera)).await.unwrap()
+        let viewers = Viewers::bind(address, Arc::new(camera), cats).await;
+        viewers.unwrap()
     }
 
     #[tokio::test]
@@ -391,6 +426,58 @@ mod tests {
             .await;
         let seen = watching.phone.keyframes_seen();
         assert!(seen.iter().all(|is_keyframe| *is_keyframe), "{seen:?}");
+    }
+
+    #[tokio::test]
+    async fn every_report_of_the_detector_reaches_the_phone_also_when_nothing_changed() {
+        let (detector, cats) = watch::channel(vec![]);
+        let camera = broadcast::Sender::new(2);
+        let viewers = serve_with(FakeCamera::new(&camera), cats).await;
+        let mut watching = Watching::start_with_boxes(&viewers).await;
+        film_until(&camera, watching.until(has_a_picture)).await;
+        // The channel for cats opens a moment after the video.
+        let report = async {
+            loop {
+                detector.send(vec![]).unwrap();
+                sleep(Duration::from_millis(100)).await;
+            }
+        };
+        tokio::select! {
+            () = watching.until(|phone| !phone.cats.is_empty()) => {}
+            () = report => {}
+        }
+        let leftovers = watching.keep_going(|_| false);
+        let _ = timeout(Duration::from_millis(200), leftovers).await;
+
+        for cats in [
+            vec![test_pattern::CAT],
+            vec![test_pattern::CAT],
+            vec![],
+            vec![],
+        ] {
+            let expected = serde_json::to_string(&cats).unwrap();
+            watching.phone.cats.clear();
+            detector.send(cats).unwrap();
+            watching.until(|phone| !phone.cats.is_empty()).await;
+            assert_eq!(watching.phone.cats, [expected]);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_detector_that_stops_leaves_the_video_running_and_the_service_at_rest() {
+        let (detector, cats) = watch::channel(vec![]);
+        let camera = broadcast::Sender::new(2);
+        let fake = FakeCamera::new(&camera);
+        let times_told = Arc::clone(&fake.times_told);
+        let viewers = serve_with(fake, cats).await;
+
+        drop(detector);
+
+        sleep(Duration::from_millis(300)).await;
+        let times_told = times_told.load(Ordering::Relaxed);
+        assert!(times_told < 20, "it is busy: {times_told}");
+        let mut watching = Watching::start_with_boxes(&viewers).await;
+        film_until(&camera, watching.until(has_a_picture)).await;
     }
 
     #[tokio::test]
@@ -518,7 +605,8 @@ mod tests {
             return;
         }
         let camera = Arc::new(test_pattern::start());
-        let viewers = Viewers::bind(everywhere, camera).await.unwrap();
+        let (_, no_cats) = watch::channel(vec![]);
+        let viewers = Viewers::bind(everywhere, camera, no_cats).await.unwrap();
         let addresses = addresses::reachable(viewers.address);
         let ipv4 = addresses.iter().find(|address| address.is_ipv4());
         let nearby = ipv4.expect("this machine has an IPv4 network").ip();

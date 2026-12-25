@@ -26,6 +26,7 @@ use tokio::{
         ctrl_c,
         unix::{SignalKind, signal},
     },
+    sync::watch,
 };
 use url::Url;
 
@@ -152,7 +153,8 @@ async fn serve(
     let listener = TcpListener::bind(addr).await?;
     let addr = listener.local_addr()?;
     let access = Access::open(data_dir, origin, Arc::new(Moment::now))?;
-    let viewers = Viewers::bind(addr, camera.open()).await?;
+    let (_, no_cats) = watch::channel(vec![]);
+    let viewers = Viewers::bind(addr, camera.open(), no_cats).await?;
     let stopped = async {
         tokio::select! {
             _ = terminated.recv() => Ok(()),

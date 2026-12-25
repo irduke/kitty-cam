@@ -10,7 +10,9 @@ afterEach(() => { vi.useRealTimers(); });
 class FakePeer extends EventTarget {
   private readonly opened = Date.now();
   localDescription = { type: 'offer', sdp: 'the offer' };
+  channel = new EventTarget();
   addTransceiver = vi.fn();
+  createDataChannel = vi.fn(() => this.channel);
   close = vi.fn();
   setLocalDescription = vi.fn();
 
@@ -27,10 +29,10 @@ class FakePeer extends EventTarget {
 }
 
 function connectTo(peer: FakePeer) {
-  const [connected, failed] = [vi.fn(), vi.fn()];
+  const [connected, failed, showCats] = [vi.fn(), vi.fn(), vi.fn()];
   const accepts = vi.fn(async (_url: string) => new Response('the answer', { status: 201 }));
-  void connect(peer as unknown as RTCPeerConnection, accepts, 'low').then(connected, failed);
-  return { accepts, connected, failed };
+  void connect(peer as unknown as RTCPeerConnection, accepts, 'low', showCats).then(connected, failed);
+  return { accepts, connected, failed, showCats };
 }
 
 test('is connected once video arrives, not before', async () => {
@@ -52,4 +54,13 @@ test('gives up and closes the connection when no video arrives within eight seco
   await vi.advanceTimersByTimeAsync(200);
   expect(failed).toHaveBeenCalledOnce();
   expect(peer.close).toHaveBeenCalledOnce();
+});
+
+test('passes on where the cats are, for as long as the video lasts', async () => {
+  const peer = new FakePeer(0);
+  const { connected, showCats } = connectTo(peer);
+  await vi.advanceTimersByTimeAsync(200);
+  expect(connected).toHaveBeenCalledOnce();
+  for (const data of ['[]', 'more']) peer.channel.dispatchEvent(new MessageEvent('message', { data }));
+  expect(showCats.mock.calls).toEqual([['[]'], ['more']]);
 });

@@ -6,12 +6,17 @@ use kittycam::{
     test_pattern,
     viewers::{CannotWatch, Viewers},
 };
+use tokio::sync::watch;
 
 const OFFER: &str = include_str!("../../api/examples/offer.sdp");
+const OFFER_WITH_CATS: &str = include_str!("../../api/examples/offer-with-cats.sdp");
 
 async fn answer_from(addr: &str, offer: &str) -> Result<String, CannotWatch> {
     let camera = Arc::new(test_pattern::start());
-    let viewers = Viewers::bind(addr.parse().unwrap(), camera).await.unwrap();
+    let (_, no_cats) = watch::channel(vec![]);
+    let viewers = Viewers::bind(addr.parse().unwrap(), camera, no_cats)
+        .await
+        .unwrap();
     viewers.watch(offer, Quality::High, Pass::new()).await
 }
 
@@ -62,6 +67,37 @@ async fn unusable_offers_are_refused() {
     }
 }
 
+#[tokio::test]
+async fn an_offer_holds_one_video_and_perhaps_one_channel_for_cats() {
+    let (start, channel) = OFFER_WITH_CATS.split_once("m=application").unwrap();
+    let (session, video) = start.split_once("m=video").unwrap();
+    let video = |mid| format!("m=video{video}").replace("a=mid:0", &format!("a=mid:{mid}"));
+    let audio = |mid| video(mid).replace("m=video", "m=audio");
+    let channel =
+        |mid| format!("m=application{channel}").replace("a=mid:1", &format!("a=mid:{mid}"));
+    let offer = |sections: &[String]| {
+        let mids: String = (0..sections.len()).map(|mid| format!(" {mid}")).collect();
+        session.replace("BUNDLE 0 1", &format!("BUNDLE{mids}")) + &sections.concat()
+    };
+
+    for usable in [offer(&[video(0)]), offer(&[video(0), channel(1)])] {
+        let answer = answer_from("127.0.0.1:0", &usable).await;
+        let answer = answer.unwrap_or_else(|_| panic!("refused: {usable}"));
+        let kinds = |sdp: &str| sdp.matches("\nm=application").count();
+        assert_eq!(kinds(&answer), kinds(&usable), "{answer}");
+    }
+    for unusable in [
+        offer(&[channel(0)]),
+        offer(&[video(0), video(1)]),
+        offer(&[video(0), audio(1)]),
+        offer(&[video(0), channel(1), channel(2)]),
+        offer(&[video(0), video(1), channel(2)]),
+    ] {
+        let answer = answer_from("127.0.0.1:0", &unusable).await;
+        assert_eq!(answer, Err(CannotWatch::UnusableOffer), "{unusable}");
+    }
+}
+
 /// The IP address and port of each candidate in an SDP answer.
 fn candidate_addresses(sdp: &str) -> Vec<(String, String)> {
     sdp.lines()
@@ -76,7 +112,8 @@ fn candidate_addresses(sdp: &str) -> Vec<(String, String)> {
 #[tokio::test]
 async fn the_answer_includes_the_public_address_once_known() {
     let camera = Arc::new(test_pattern::start());
-    let viewers = Viewers::bind("127.0.0.1:0".parse().unwrap(), camera)
+    let (_, no_cats) = watch::channel(vec![]);
+    let viewers = Viewers::bind("127.0.0.1:0".parse().unwrap(), camera, no_cats)
         .await
         .unwrap();
     let home = candidate_addresses(

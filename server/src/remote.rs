@@ -163,7 +163,7 @@ mod tests {
     use std::{future::pending, sync::Mutex, time::Instant};
 
     use tempfile::TempDir;
-    use tokio::time::sleep;
+    use tokio::{sync::watch, time::sleep};
 
     use super::*;
     use crate::{access::Moment, pass::Pass, quality::Quality, test_pattern, upnp::fake_gateway};
@@ -192,7 +192,8 @@ mod tests {
         let clock = Arc::new(move || *clock.lock().unwrap());
         let access = Access::open(data.path(), &origin, clock).unwrap();
         let here = "127.0.0.1:0".parse().unwrap();
-        let viewers = Viewers::bind(here, Arc::new(test_pattern::start()));
+        let (_, no_cats) = watch::channel(vec![]);
+        let viewers = Viewers::bind(here, Arc::new(test_pattern::start()), no_cats);
         let viewers = viewers.await.unwrap();
         let remote = Remote {
             https: https::Settings {

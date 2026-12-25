@@ -5,11 +5,14 @@ import type { Quality } from './quality';
 import { LoginNeeded, openStream } from './stream';
 
 const offer = readFileSync('../api/examples/offer.sdp', 'utf8');
+const cats = readFileSync('../api/examples/cats.json', 'utf8');
 const live = { id: 'live' } as MediaStream;
 
 /** A peer connection that receives `live` once it is given an answer. */
 class FakePeer extends EventTarget {
+  channel = new EventTarget();
   addTransceiver = vi.fn();
+  createDataChannel = vi.fn(() => this.channel);
   close = vi.fn();
   setLocalDescription = vi.fn(async () => {
     this.localDescription = { type: 'offer', sdp: offer };
@@ -20,8 +23,8 @@ class FakePeer extends EventTarget {
   localDescription: RTCSessionDescriptionInit | null = null;
 }
 
-const open = (peer: FakePeer, fetcher: Fetcher, quality: Quality = 'high') =>
-  openStream(peer as unknown as RTCPeerConnection, fetcher, quality);
+const open = (peer: FakePeer, fetcher: Fetcher, quality: Quality = 'high', showCats = vi.fn()) =>
+  openStream(peer as unknown as RTCPeerConnection, fetcher, quality, showCats);
 
 const answers = async () => new Response('the answer', { status: 201 });
 
@@ -35,6 +38,19 @@ test('asks only to receive video', async () => {
   const peer = new FakePeer();
   await open(peer, answers);
   expect(peer.addTransceiver.mock.calls).toEqual([['video', { direction: 'recvonly' }]]);
+});
+
+test('offers a channel for cats that drops what comes late, and passes on its messages', async () => {
+  const peer = new FakePeer();
+  const showCats = vi.fn();
+  await open(peer, answers, 'low', showCats);
+  expect(peer.createDataChannel.mock.calls).toEqual([['cats', { ordered: false, maxRetransmits: 0 }]]);
+  const [offered, described] = [peer.createDataChannel, peer.setLocalDescription];
+  expect(offered.mock.invocationCallOrder[0]).toBeLessThan(described.mock.invocationCallOrder[0]!);
+
+  expect(showCats).not.toHaveBeenCalled();
+  peer.channel.dispatchEvent(new MessageEvent('message', { data: cats }));
+  expect(showCats.mock.calls).toEqual([[cats]]);
 });
 
 test.each(['high', 'low'] as const)('offers to watch in %s quality and accepts the answer', async (quality) => {

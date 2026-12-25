@@ -24,6 +24,15 @@ paths:
         every address the phone needs, so neither side sends candidates later. Video uses UDP on
         the same port number as this API. The size stays the same for the whole call, so a phone
         that wants the other one makes another call.
+
+
+        The offer may also hold one data channel, and nothing else. The Pi sends on the channel
+        labelled `cats`, which should be unordered and without retransmits, whenever it has looked
+        for cats, in either quality. Each message is text: the full list of cats in the picture now,
+        as JSON, so an empty list when there are none. See examples/cats.json, which both test suites
+        use, and components/schemas/Cats. Nothing is sent while the Pi does not look for cats, and
+        the Pi ignores what the phone sends. examples/offer.sdp holds only video, and
+        examples/offer-with-cats.sdp also the channel.
       parameters:
         - name: quality
           in: query
@@ -41,7 +50,9 @@ paths:
             application/sdp:
               schema: { type: string }
         '400':
-          description: The offer is not valid SDP or does not accept H.264 video, or there is no such quality.
+          description: >
+            The offer is not valid SDP, does not accept H.264 video or holds more than one video and
+            one channel, or there is no such quality.
         '401':
           description: The phone is not logged in.
         '415':
@@ -124,3 +135,16 @@ paths:
           description: The passkey was not accepted.
         '410':
           description: The attempt is unknown, expired or already finished. Start another.
+components:
+  schemas:
+    Cats:
+      description: Where each cat is, in shares of the picture's width and height, from its top left corner.
+      type: array
+      items:
+        type: object
+        required: [x, y, width, height]
+        properties:
+          x: { type: number }
+          y: { type: number }
+          width: { type: number }
+          height: { type: number }

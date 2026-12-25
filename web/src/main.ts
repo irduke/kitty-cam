@@ -76,7 +76,7 @@ const pairingProblem = pairingCode ? await askToPair(pairingCode) : '';
 
 function connectToPi() {
   screen.connecting();
-  return connect(new RTCPeerConnection(), fetcher, quality.current);
+  return connect(new RTCPeerConnection(), fetcher, quality.current, () => {});
 }
 
 const openVideo = videoOpener(connectToPi, askToLogIn, pairingProblem);
