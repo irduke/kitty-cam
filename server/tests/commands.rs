@@ -3,10 +3,13 @@
 mod support;
 
 use std::{
+    io::{Read, Write},
+    net::Shutdown,
+    os::unix::net::UnixStream,
     path::Path,
     process::{Child, Command, Output, Stdio},
     thread::sleep,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use support::mode;
@@ -88,7 +91,12 @@ fn unknown_phones_cannot_be_revoked() {
 #[test]
 fn commands_say_when_the_service_is_not_running() {
     let data = TempDir::new().unwrap();
-    for command in [&["pair"][..], &["phones"], &["revoke", "Nobody"]] {
+    for command in [
+        &["pair"][..],
+        &["phones"],
+        &["revoke", "Nobody"],
+        &["notify", "--title", "Cat spotted"],
+    ] {
         let output = kittycam(data.path(), command);
         assert!(!output.status.success());
         let text = String::from_utf8(output.stderr).unwrap();
@@ -101,10 +109,63 @@ fn only_the_service_user_can_give_commands_and_a_crash_does_not_block_restarting
     let data = TempDir::new().unwrap();
     drop(Service::start(data.path())); // killed, so it cannot tidy up
     let _service = Service::start(data.path());
+    // Others may be let in to where this one is, but nobody else gets into the data directory.
+    let for_others = data.path().join("notify.sock");
+    assert_eq!(mode(&for_others), 0o660);
+    assert_eq!(mode(data.path()), 0o700);
+    assert!(data.path().join("notifications.key").exists());
     for file in data.path().read_dir().unwrap() {
         let path = file.unwrap().path();
-        assert_eq!(mode(&path), 0o600, "{path:?}");
+        if path != for_others {
+            assert_eq!(mode(&path), 0o600, "{path:?}");
+        }
     }
+}
+
+/// Sends raw bytes to the socket for notifications, and returns the raw answer.
+fn send_to_notify_socket(data_dir: &Path, request: &str) -> String {
+    let mut socket = UnixStream::connect(data_dir.join("notify.sock")).unwrap();
+    socket.write_all(request.as_bytes()).unwrap();
+    socket.shutdown(Shutdown::Write).unwrap();
+    let mut answer = String::new();
+    socket.read_to_string(&mut answer).unwrap();
+    answer
+}
+
+#[test]
+fn the_socket_for_notifications_understands_nothing_else() {
+    let data = TempDir::new().unwrap();
+    let _service = Service::start(data.path());
+    let text = ["--title", "Cat spotted", "--body", "In the kitchen"];
+    let output = kittycam(
+        data.path(),
+        &[&["notify"], &text[..], &["--silent"]].concat(),
+    );
+    let problem = String::from_utf8(output.stderr).unwrap();
+    assert!(output.status.success(), "{problem}");
+
+    for command in [
+        r#""Pair""#,
+        r#""Phones""#,
+        r#"{"Pair":null}"#,
+        r#"{"Revoke":{"name":"Nobody"}}"#,
+    ] {
+        let answer = send_to_notify_socket(data.path(), command);
+        // What the commands for the owner answer.
+        for secret in ["Ok", "#pair=", "No phone is called"] {
+            assert!(!answer.contains(secret), "{command}: {answer}");
+        }
+    }
+}
+
+#[test]
+fn whoever_blocks_the_socket_for_notifications_does_not_delay_the_owner() {
+    let data = TempDir::new().unwrap();
+    let _service = Service::start(data.path());
+    let _says_nothing = UnixStream::connect(data.path().join("notify.sock")).unwrap();
+    let asked = Instant::now();
+    assert!(kittycam(data.path(), &["phones"]).status.success());
+    assert!(asked.elapsed() < Duration::from_secs(2));
 }
 
 #[test]

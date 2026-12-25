@@ -72,6 +72,16 @@ in
       description = "Look for cats while filming, and draw boxes around them on the phones.";
     };
 
+    notifiers = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = [ ];
+      example = [ "claude" ];
+      description = ''
+        Users who may send notifications to the phones with `kittycam notify`, a few each hour. They
+        may not pair, list or revoke phones. Root may do all of it.
+      '';
+    };
+
     camera = {
       source = lib.mkOption {
         type = lib.types.str;

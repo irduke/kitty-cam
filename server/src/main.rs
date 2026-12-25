@@ -16,6 +16,8 @@ use kittycam::{
     camera::Camera,
     cats::{Cat, yolox::Yolox},
     gstreamer_camera::{self, Rotation, Source},
+    notifications::Notifier,
+    notify_command,
     remote::{self, Remote},
     router, test_pattern,
     viewers::Viewers,
@@ -61,6 +63,18 @@ enum Task {
     Phones,
     /// Lock out a lost phone at once.
     Revoke { name: String },
+    /// Send a notification to every phone that has them on.
+    Notify {
+        /// At most 60 characters.
+        #[arg(long)]
+        title: String,
+        /// At most 200 characters.
+        #[arg(long, default_value = "")]
+        body: String,
+        /// Without a sound.
+        #[arg(long)]
+        silent: bool,
+    },
 }
 
 #[derive(clap::Args)]
@@ -148,9 +162,21 @@ fn main() -> ExitCode {
             camera,
             remote,
         } => serve(&data_dir, addr, &origin, camera, remote),
-        Task::Pair => command(&data_dir, &Command::Pair),
-        Task::Phones => command(&data_dir, &Command::Phones),
-        Task::Revoke { name } => command(&data_dir, &Command::Revoke { name }),
+        Task::Pair => tell(admin::send(&data_dir, &Command::Pair)),
+        Task::Phones => tell(admin::send(&data_dir, &Command::Phones)),
+        Task::Revoke { name } => tell(admin::send(&data_dir, &Command::Revoke { name })),
+        Task::Notify {
+            title,
+            body,
+            silent,
+        } => {
+            let request = notify_command::Request {
+                title,
+                body,
+                silent,
+            };
+            tell(notify_command::send(&data_dir, &request))
+        }
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -161,8 +187,8 @@ fn main() -> ExitCode {
     }
 }
 
-fn command(data_dir: &Path, command: &Command) -> io::Result<()> {
-    let reply = admin::send(data_dir, command)?;
+fn tell(reply: io::Result<String>) -> io::Result<()> {
+    let reply = reply?;
     if !reply.is_empty() {
         writeln!(io::stdout(), "{reply}")?;
     }
@@ -184,6 +210,7 @@ async fn serve(
     let listener = TcpListener::bind(addr).await?;
     let addr = listener.local_addr()?;
     let access = Access::open(data_dir, origin, Arc::new(Moment::now))?;
+    let notifier = Notifier::open(data_dir, access.clone())?;
     let (camera, cats) = camera.open();
     let viewers = Viewers::bind(addr, camera, cats).await?;
     let stopped = async {
@@ -195,9 +222,10 @@ async fn serve(
         }
     };
     let certificate = remote.as_ref().map(Remote::certificate);
+    notify_command::listen(data_dir, notifier.clone())?;
     admin::listen(data_dir, access.clone(), certificate)?;
     println!("kitty-cam listening on {}://{addr}", origin.scheme());
-    let app = router(find_asset, viewers.clone(), access.clone());
+    let app = router(find_asset, viewers.clone(), access.clone(), notifier);
     match remote {
         Some(remote) => {
             remote

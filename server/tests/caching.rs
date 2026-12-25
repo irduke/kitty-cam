@@ -11,6 +11,7 @@ use axum::{
 use kittycam::{
     Asset,
     access::{Access, Moment},
+    notifications::Notifier,
     router, test_pattern,
     viewers::Viewers,
 };
@@ -32,13 +33,16 @@ async fn headers(origin: &str, method: Method, path: &str) -> HeaderMap {
     let data = TempDir::new().unwrap();
     let clock = Arc::new(Moment::now);
     let access = Access::open(data.path(), &origin.parse().unwrap(), clock).unwrap();
+    let notifier = Notifier::open(data.path(), access.clone()).unwrap();
     let camera = Arc::new(test_pattern::start());
     let address = "127.0.0.1:0".parse().unwrap();
     let (_, no_cats) = watch::channel(vec![]);
     let viewers = Viewers::bind(address, camera, no_cats).await.unwrap();
     let request = Request::builder().method(method).uri(path);
     let request = request.body(Body::empty()).unwrap();
-    let response = router(asset, viewers, access).oneshot(request).await;
+    let response = router(asset, viewers, access, notifier)
+        .oneshot(request)
+        .await;
     response.unwrap().headers().clone()
 }
 

@@ -13,14 +13,14 @@ use std::{
 use axum::{
     body::Body,
     extract::ConnectInfo,
-    http::{Request, StatusCode},
+    http::{Method, Request, StatusCode},
 };
 use kittycam::{
     access::{Access, NoSuchPhone, RevokeError},
     pass::Pass,
 };
 use serde_json::{Value, json};
-use support::{ORIGIN, Phone, Pi, Response};
+use support::{ORIGIN, Phone, Pi, Response, push_service::Browser};
 
 const HOUR: Duration = Duration::from_secs(60 * 60);
 
@@ -73,6 +73,44 @@ async fn a_login_that_cannot_be_saved_fails() {
     let response = without_a_disk(&pi, phone.log_in(&pi)).await;
     assert_eq!(response.code, StatusCode::INTERNAL_SERVER_ERROR);
     assert_eq!(response.session(), None);
+}
+
+#[tokio::test]
+async fn notifications_that_cannot_be_saved_are_not_on() {
+    let pi = Pi::start().await;
+    let (_, session) = Phone::paired(&pi, "Mine").await;
+    let subscription = Browser::new().subscription("http://127.0.0.1:9/mine");
+    let path = "/api/notifications/subscription";
+    let turn_on = pi.send_json(Method::PUT, path, Some(&session), &subscription);
+    let response = without_a_disk(&pi, turn_on).await;
+    assert_eq!(response.code, StatusCode::INTERNAL_SERVER_ERROR);
+}
+
+/// The app sends its subscription each time it opens, and an SD card wears out.
+#[tokio::test]
+async fn a_subscription_is_only_saved_when_it_changes() {
+    let pi = Pi::start().await;
+    let (_, session) = Phone::paired(&pi, "Mine").await;
+    let endpoint = "http://127.0.0.1:9/mine";
+    let subscription = Browser::new().subscription(endpoint);
+    let with_new_keys = Browser::new().subscription(endpoint);
+    let turn_on = async |subscription| {
+        let path = "/api/notifications/subscription";
+        let turn_on = pi.send_json(Method::PUT, path, Some(&session), subscription);
+        turn_on.await.code
+    };
+    assert_eq!(turn_on(&subscription).await, StatusCode::NO_CONTENT);
+    without_a_disk(&pi, async {
+        let unchanged = turn_on(&subscription).await;
+        assert_eq!(
+            unchanged,
+            StatusCode::NO_CONTENT,
+            "there is nothing to save"
+        );
+        let changed = turn_on(&with_new_keys).await;
+        assert_eq!(changed, StatusCode::INTERNAL_SERVER_ERROR);
+    })
+    .await;
 }
 
 #[tokio::test]

@@ -1108,6 +1108,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "ece-native"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7240b2239b94d41a3364cc048b741b48518c45f2ba5373821da4a12e6c90a91e"
+dependencies = [
+ "aes-gcm",
+ "hkdf",
+ "sha2",
+]
+
+[[package]]
 name = "ed25519"
 version = "3.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2036,7 +2047,9 @@ name = "kittycam"
 version = "0.0.0"
 dependencies = [
  "async-trait",
+ "aws-lc-rs",
  "axum",
+ "base64ct",
  "bytes",
  "clap",
  "command-fds",
@@ -2066,6 +2079,7 @@ dependencies = [
  "tower",
  "tract-onnx",
  "url",
+ "web-push-native",
  "webauthn-rs",
  "webauthn-rs-proto",
  "webpki-roots",
@@ -4261,6 +4275,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3b1f9c3798725016c6ee5f2f57869ec0831e8bbc0ab0310a86e787e97f41389e"
 dependencies = [
  "unicode-ident",
+]
+
+[[package]]
+name = "web-push-native"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "29ca841e0070b3f3927e00923ddcec641f947fbdfb7305fae6526947093733de"
+dependencies = [
+ "ece-native",
+ "hkdf",
+ "http",
+ "p256",
+ "sha2",
 ]
 
 [[package]]

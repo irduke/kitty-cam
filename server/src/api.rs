@@ -18,6 +18,7 @@ use tokio::task::spawn_blocking;
 
 use crate::{
     access::Access,
+    notifications::Notifier,
     pass::Pass,
     quality::Quality,
     source::Source,
@@ -33,9 +34,10 @@ const MAX_BODY_SIZE: usize = 32 * 1024;
 struct Service {
     viewers: Viewers,
     access: Access,
+    notifier: Notifier,
 }
 
-pub fn routes(viewers: Viewers, access: Access) -> Router {
+pub fn routes(viewers: Viewers, access: Access, notifier: Notifier) -> Router {
     Router::new()
         .route("/api/status", get(status))
         .route("/api/stream", post(stream))
@@ -44,7 +46,11 @@ pub fn routes(viewers: Viewers, access: Access) -> Router {
         .route("/api/login/start", post(passkeys::start_login))
         .route("/api/login/finish", post(passkeys::finish_login))
         .layer(DefaultBodyLimit::max(MAX_BODY_SIZE))
-        .with_state(Service { viewers, access })
+        .with_state(Service {
+            viewers,
+            access,
+            notifier,
+        })
 }
 
 async fn status() -> impl IntoResponse {

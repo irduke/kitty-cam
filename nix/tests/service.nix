@@ -19,6 +19,8 @@ let
     SupplementaryGroups=video render
     StateDirectory=kittycam
     StateDirectoryMode=0700
+    RuntimeDirectory=kittycam
+    RuntimeDirectoryMode=0750
     UMask=0077
     KillMode=mixed
     Restart=always
@@ -65,8 +67,10 @@ pkgs.testers.runNixOSTest {
       origin = "http://localhost:443";
       # systemd reads a % itself, and links to network cameras have them.
       camera.source = "videotestsrc is-live=true ${oddName} ! video/x-raw,width=1280,height=720";
+      notifiers = [ "reporter" ];
     };
     users.users.visitor.isNormalUser = true;
+    users.users.reporter.isNormalUser = true;
     # The secret link may be put in place before the service has ever run, by root.
     systemd.tmpfiles.rules = [
       "d /var/lib/kittycam 0755 root root"
@@ -146,6 +150,30 @@ pkgs.testers.runNixOSTest {
         assert state == "kittycam 700", state
         pi.fail("su visitor -c 'cat /var/lib/kittycam/environment'")
         pi.fail("su visitor -c 'kittycam pair'")
+
+    with subtest("a notifier can send notifications, within a limit that root does not have"):
+        notify = "kittycam notify --title 'Cat spotted'"
+        for _ in range(10):
+            pi.succeed(f'su reporter -c "{notify}"')
+        pi.fail(f'su reporter -c "{notify}"')
+        pi.succeed(notify)
+        for sender in ["reporter", "root"]:
+            pi.succeed(f"journalctl -u kittycam | grep '{sender} sent \"Cat spotted\"'")
+
+    with subtest("a notifier can do nothing else, and another user cannot even do that"):
+        assert set(pi.succeed("id -nG reporter").split()) == {"users", "kittycam"}
+        for user, command in [
+            ("reporter", "kittycam pair"),
+            ("reporter", "kittycam phones"),
+            ("reporter", "kittycam revoke 'My iPhone'"),
+            ("reporter", "ls /var/lib/kittycam"),
+            ("reporter", "cat /var/lib/kittycam/phones.json"),
+            ("reporter", "touch /run/kittycam/other.sock"),
+            ("visitor", notify),
+        ]:
+            problem = pi.fail(f'su {user} -c "{command}" 2>&1')
+            assert "Permission denied" in problem, f"{user}, {command}: {problem}"
+        pi.succeed("kittycam phones | grep 'My iPhone'")
 
     with subtest("a fresh install starts without a secret link"):
         pi.succeed("systemctl stop kittycam", "rm -r /var/lib/kittycam", "systemctl start kittycam")

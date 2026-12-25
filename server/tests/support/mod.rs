@@ -1,6 +1,8 @@
 //! A Pi and a phone for tests, connected without a network.
 #![allow(dead_code)] // Each test file uses only some of this.
 
+pub mod push_service;
+
 use std::{
     path::Path,
     sync::{Arc, Mutex},
@@ -10,11 +12,12 @@ use std::{
 use axum::{
     Router,
     body::{Body, to_bytes},
-    http::{HeaderMap, Request, StatusCode},
+    http::{HeaderMap, Method, Request, StatusCode},
 };
 use kittycam::{
     Asset,
     access::{Access, Moment},
+    notifications::Notifier,
     router, test_pattern,
     viewers::Viewers,
 };
@@ -31,6 +34,7 @@ use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::sync::watch;
 use tower::ServiceExt;
+use url::Url;
 
 pub const OFFER: &str = include_str!("../../../api/examples/offer.sdp");
 pub const ORIGIN: &str = "http://localhost:8080";
@@ -55,6 +59,7 @@ impl Response {
 
 pub struct Pi {
     pub access: Access,
+    pub notifier: Notifier,
     pub data_dir: TempDir,
     now: Arc<Mutex<Moment>>,
     app: Router,
@@ -62,36 +67,45 @@ pub struct Pi {
 
 impl Pi {
     pub async fn start() -> Self {
-        Self::start_with(TempDir::new().unwrap(), Moment::now()).await
+        Self::start_at(ORIGIN).await
+    }
+
+    /// A Pi that phones open at another address than usual.
+    pub async fn start_at(origin: &str) -> Self {
+        let origin = origin.parse().unwrap();
+        Self::start_with(&origin, TempDir::new().unwrap(), Moment::now()).await
     }
 
     /// Switches the Pi off and on again.
     pub async fn restart(self) -> Self {
-        let now = *self.now.lock().unwrap();
-        Self::start_with(self.data_dir, now).await
+        let now = self.now();
+        Self::start_with(self.access.origin(), self.data_dir, now).await
     }
 
-    async fn start_with(data_dir: TempDir, now: Moment) -> Self {
+    async fn start_with(origin: &Url, data_dir: TempDir, now: Moment) -> Self {
         let now = Arc::new(Mutex::new(now));
         let clock = Arc::clone(&now);
-        let access = Access::open(
-            &data_dir.path().join("data"),
-            &ORIGIN.parse().unwrap(),
-            Arc::new(move || *clock.lock().unwrap()),
-        )
-        .unwrap();
+        let data = data_dir.path().join("data");
+        let clock = Arc::new(move || *clock.lock().unwrap());
+        let access = Access::open(&data, origin, clock).unwrap();
+        let notifier = Notifier::open(&data, access.clone()).unwrap();
         let camera = Arc::new(test_pattern::start());
         let (_, no_cats) = watch::channel(vec![]);
         let viewers = Viewers::bind("127.0.0.1:0".parse().unwrap(), camera, no_cats)
             .await
             .unwrap();
-        let app = router(fake_asset, viewers, access.clone());
+        let app = router(fake_asset, viewers, access.clone(), notifier.clone());
         Self {
             access,
+            notifier,
             data_dir,
             now,
             app,
         }
+    }
+
+    pub fn now(&self) -> Moment {
+        *self.now.lock().unwrap()
     }
 
     pub fn wait(&self, time: Duration) {
@@ -124,6 +138,23 @@ impl Pi {
 
     pub async fn post_json(&self, path: &str, body: &Value) -> Response {
         let request = Request::post(path).header("content-type", "application/json");
+        self.send(request.body(Body::from(body.to_string())).unwrap())
+            .await
+    }
+
+    /// Sends JSON as a phone with the given session cookie.
+    pub async fn send_json(
+        &self,
+        method: Method,
+        path: &str,
+        session: Option<&str>,
+        body: &Value,
+    ) -> Response {
+        let mut request = Request::builder().method(method).uri(path);
+        if let Some(session) = session {
+            request = request.header("cookie", session);
+        }
+        let request = request.header("content-type", "application/json");
         self.send(request.body(Body::from(body.to_string())).unwrap())
             .await
     }
@@ -170,13 +201,20 @@ fn fake_asset(path: &str) -> Option<Asset> {
 pub struct Phone {
     /// Without it, the phone still answers, but admits that it checked nobody's face.
     pub has_face_id: bool,
+    /// The address that the browser shows.
+    origin: Url,
     passkey: Option<Passkey>,
 }
 
 impl Phone {
     pub fn new() -> Self {
+        Self::at(&ORIGIN.parse().unwrap())
+    }
+
+    fn at(origin: &Url) -> Self {
         Self {
             has_face_id: true,
+            origin: origin.clone(),
             passkey: None,
         }
     }
@@ -211,7 +249,7 @@ impl Phone {
         let options = serde_json::from_value(options).unwrap();
         let mut browser = Client::new(self.secure_enclave()).allows_insecure_localhost(true);
         let credential = browser
-            .register(&ORIGIN.parse().unwrap(), options, DefaultClientData)
+            .register(&self.origin, options, DefaultClientData)
             .await;
         self.passkey = browser.authenticator().store().clone();
         serde_json::to_value(credential.unwrap()).unwrap()
@@ -222,7 +260,7 @@ impl Phone {
         let options = serde_json::from_value(options).unwrap();
         let mut browser = Client::new(self.secure_enclave()).allows_insecure_localhost(true);
         let credential = browser
-            .authenticate(&ORIGIN.parse().unwrap(), options, DefaultClientData)
+            .authenticate(&self.origin, options, DefaultClientData)
             .await;
         self.passkey = browser.authenticator().store().clone();
         serde_json::to_value(credential.unwrap()).unwrap()
@@ -239,7 +277,7 @@ impl Phone {
 
     /// Pairs with a new code, and returns the session.
     pub async fn paired(pi: &Pi, name: &str) -> (Self, String) {
-        let mut phone = Self::new();
+        let mut phone = Self::at(pi.access.origin());
         let response = phone.pair(pi, &pi.access.new_pairing_code(), name).await;
         assert_eq!(response.code, StatusCode::NO_CONTENT);
         let session = response.session().expect("pairing logs in");

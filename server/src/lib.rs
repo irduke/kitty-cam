@@ -11,6 +11,8 @@ pub mod gstreamer_camera;
 mod h264;
 mod headers;
 pub mod https;
+pub mod notifications;
+pub mod notify_command;
 pub mod pass;
 mod private_files;
 mod problem_log;
@@ -28,14 +30,19 @@ mod web_app;
 use axum::{Router, extract::Path, http::StatusCode, middleware::map_response, routing::get};
 
 pub use crate::web_app::Asset;
-use crate::{access::Access, viewers::Viewers};
+use crate::{access::Access, notifications::Notifier, viewers::Viewers};
 
 /// Builds the service. `find_asset` looks up a web app file by path, such as `index.html`.
-pub fn router(find_asset: fn(&str) -> Option<Asset>, viewers: Viewers, access: Access) -> Router {
+pub fn router(
+    find_asset: fn(&str) -> Option<Asset>,
+    viewers: Viewers,
+    access: Access,
+    notifier: Notifier,
+) -> Router {
     let is_https = access.origin().scheme() == "https";
     let serve = move |path: &str| web_app::serve(find_asset, path).ok_or(StatusCode::NOT_FOUND);
 
-    api::routes(viewers, access)
+    api::routes(viewers, access, notifier)
         .route("/", get(move || async move { serve("index.html") }))
         .route(
             "/{*path}",
