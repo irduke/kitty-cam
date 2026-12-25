@@ -28,12 +28,17 @@ const MOST_ADDRESSES: usize = 32;
 /// cats is only worth something while it is new, so it must not queue up.
 const MOST_UNACKNOWLEDGED: usize = 4096;
 
+/// How many data channels a phone may open during one call. Each makes every packet cost more time
+/// in the task that serves all phones.
+const MOST_CHANNELS: usize = 16;
+
 pub struct Viewer {
     rtc: Rtc,
     video: Mid,
     format: Pt,
     /// The open channel that the phone wants to hear about cats on.
     cats: Option<ChannelId>,
+    channels_opened: usize,
     addresses: Vec<SocketAddr>,
     phone_addresses: Vec<SocketAddr>,
     stage: Stage,
@@ -78,6 +83,7 @@ impl Viewer {
             video,
             format,
             cats: None,
+            channels_opened: 0,
             addresses: addresses.to_vec(),
             phone_addresses: vec![],
             stage: Stage::Connecting {
@@ -233,12 +239,21 @@ impl Viewer {
     fn react_to(&mut self, event: &Event) {
         match event {
             Event::Connected => self.stage = Stage::WaitingForKeyframe,
-            Event::ChannelOpen(id, label) if label == "cats" => self.cats = Some(*id),
+            Event::ChannelOpen(id, label) => self.note_channel(*id, label),
             Event::ChannelClose(id) if self.cats == Some(*id) => self.cats = None,
             Event::IceConnectionStateChange(IceConnectionState::Disconnected) => {
                 self.rtc.disconnect();
             }
             _ => {}
+        }
+    }
+
+    fn note_channel(&mut self, id: ChannelId, label: &str) {
+        self.channels_opened += 1;
+        if self.channels_opened > MOST_CHANNELS {
+            self.rtc.disconnect();
+        } else if label == "cats" {
+            self.cats.get_or_insert(id);
         }
     }
 }
