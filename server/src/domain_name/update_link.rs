@@ -1,20 +1,17 @@
 //! Calls a domain provider's update link. The link holds a secret, so no error may quote it.
 
-use std::{error::Error, net::Ipv4Addr, time::Duration};
+use std::{net::Ipv4Addr, time::Duration};
 
-use axum::http::{Request, header::USER_AGENT};
+use axum::http::Request;
 use bytes::Bytes;
-use http_body_util::{BodyExt, Empty, Limited};
-use hyper_rustls::HttpsConnectorBuilder;
-use hyper_util::{
-    client::legacy::{Client, connect::HttpConnector},
-    rt::TokioExecutor,
-};
-use rustls::crypto::aws_lc_rs;
-use tokio::time::timeout;
+use http_body_util::Empty;
+use hyper_util::client::legacy::connect::HttpConnector;
 use url::Url;
 
-use crate::serving::is_this_machine;
+use crate::{
+    outgoing::{self, Failure},
+    serving::is_this_machine,
+};
 
 const PATIENCE: Duration = Duration::from_secs(30);
 const LONGEST_ANSWER: usize = 64 * 1024;
@@ -42,10 +39,7 @@ pub fn parse(typed: &str) -> Result<Url, String> {
 
 /// Asks the provider to point the name at whoever is calling.
 pub async fn call(link: &Url) -> Result<(), String> {
-    let answer = timeout(PATIENCE, fetch(link))
-        .await
-        .map_err(|_| "no answer".to_owned())?
-        .map_err(|error| root_cause(&*error))?;
+    let answer = outgoing::within(PATIENCE, fetch(link)).await?;
     match is_refusal(&answer) {
         true => Err("the provider refused the update link".into()),
         false => Ok(()),
@@ -58,36 +52,16 @@ fn is_refusal(answer: &[u8]) -> bool {
     first_word.is_some_and(|word| REFUSALS.contains(&word))
 }
 
-async fn fetch(link: &Url) -> Result<Bytes, Box<dyn Error + Send + Sync>> {
+async fn fetch(link: &Url) -> Result<Bytes, Failure> {
     let mut tcp = HttpConnector::new();
-    tcp.enforce_http(false);
     // The provider must see the IPv4 address, because that is the one the router passes on.
     tcp.set_local_address(Some(Ipv4Addr::UNSPECIFIED.into()));
-    let connector = HttpsConnectorBuilder::new()
-        .with_provider_and_webpki_roots(aws_lc_rs::default_provider())?
-        .https_or_http()
-        .enable_http1()
-        .wrap_connector(tcp);
-    let client = Client::builder(TokioExecutor::new()).build(connector);
-
-    let request = Request::get(link.as_str())
-        .header(USER_AGENT, env!("CARGO_PKG_NAME"))
-        .body(Empty::<Bytes>::new())?;
-    let response = client.request(request).await?;
+    let request = Request::get(link.as_str()).body(Empty::<Bytes>::new())?;
+    let response = outgoing::send(tcp, request).await?;
     if !response.status().is_success() {
         return Err(response.status().to_string().into());
     }
-    let body = Limited::new(response.into_body(), LONGEST_ANSWER);
-    Ok(body.collect().await?.to_bytes())
-}
-
-/// The error behind an error, which says more than "client error".
-fn root_cause(error: &(dyn Error + 'static)) -> String {
-    let mut cause = error;
-    while let Some(deeper) = cause.source() {
-        cause = deeper;
-    }
-    cause.to_string()
+    outgoing::read(response, LONGEST_ANSWER).await
 }
 
 #[cfg(test)]
@@ -96,7 +70,7 @@ mod tests {
 
     use axum::{Router, http::StatusCode, routing::get};
     use rcgen::{CertifiedKey, generate_simple_self_signed};
-    use rustls::{ServerConfig, pki_types::PrivateKeyDer};
+    use rustls::{ServerConfig, crypto::aws_lc_rs, pki_types::PrivateKeyDer};
     use tokio::net::TcpListener;
     use tokio_rustls::TlsAcceptor;
 

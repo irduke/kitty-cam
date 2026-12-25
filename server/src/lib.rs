@@ -14,6 +14,7 @@ mod headers;
 pub mod https;
 pub mod notifications;
 pub mod notify_command;
+mod outgoing;
 pub mod pass;
 mod private_files;
 mod problem_log;
