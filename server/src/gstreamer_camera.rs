@@ -3,8 +3,14 @@
 use std::str::FromStr;
 
 use clap::ValueEnum;
+use tokio::sync::watch;
 
-use crate::{camera::LiveCamera, command_camera, quality::Quality};
+use crate::{
+    camera::LiveCamera,
+    cats::{Cat, Detector},
+    command_camera,
+    quality::Quality,
+};
 
 /// The start of a GStreamer pipeline, up to where it gives raw video.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -36,11 +42,28 @@ pub enum Rotation {
 /// Films with `gst-launch-1.0`, at `frame_rate` pictures a second. Must be called within a Tokio
 /// runtime.
 pub fn start(source: Source, rotation: Rotation, frame_rate: u32) -> LiveCamera {
+    command_camera::start(command(source, rotation, frame_rate, false))
+}
+
+/// Like `start`, and has `detector` look for cats while it films. `found` hears after every look
+/// which ones to show, and that there are none when the camera rests.
+pub fn start_with_cats(
+    source: Source,
+    rotation: Rotation,
+    frame_rate: u32,
+    detector: impl Detector,
+    found: watch::Sender<Vec<Cat>>,
+) -> LiveCamera {
+    let command = command(source, rotation, frame_rate, true);
+    command_camera::start_with_cats(command, detector, found)
+}
+
+fn command(source: Source, rotation: Rotation, frame_rate: u32, _with_cats: bool) -> Vec<String> {
     let mut command = vec!["gst-launch-1.0".to_owned(), "-q".to_owned()];
     command.extend(source.0);
     let rest = both_qualities(rotation, frame_rate);
     command.extend(rest.split_whitespace().map(str::to_owned));
-    command_camera::start(command)
+    command
 }
 
 /// The rest of the pipeline, which makes both videos from the source's pictures. A video that is
@@ -79,4 +102,25 @@ fn both_qualities(rotation: Rotation, frame_rate: u32) -> String {
         // Standard input, the other pipe to kitty-cam.
         low = encoded(Quality::Low, 0),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn looking_for_cats_only_adds_to_the_command() {
+        let command = |with_cats| {
+            let source = "videotestsrc is-live=true".parse().unwrap();
+            command(source, Rotation::Half, 30, with_cats)
+        };
+        let outputs = |command: &[String]| -> Vec<String> {
+            let outputs = command.iter().filter(|word| word.starts_with("fd="));
+            outputs.cloned().collect()
+        };
+        let (plain, with_cats) = (command(false), command(true));
+        assert_eq!(outputs(&plain), ["fd=1", "fd=0"]);
+        assert_eq!(outputs(&with_cats), ["fd=1", "fd=0", "fd=3"]);
+        assert!(with_cats.starts_with(&plain));
+    }
 }

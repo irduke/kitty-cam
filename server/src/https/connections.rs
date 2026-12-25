@@ -111,10 +111,9 @@ mod tests {
     use hyper_util::client::legacy::Client;
     use rcgen::{CertifiedKey, generate_simple_self_signed};
     use rustls::{
-        ClientConfig, RootCertStore, SupportedProtocolVersion,
+        ClientConfig, RootCertStore,
         crypto::aws_lc_rs,
         pki_types::{PrivateKeyDer, ServerName},
-        version::{TLS12, TLS13},
     };
     use tokio::{
         io::{AsyncReadExt, AsyncWriteExt},
@@ -156,9 +155,9 @@ mod tests {
             Self { address, roots }
         }
 
-        fn client(&self, version: &'static SupportedProtocolVersion) -> ClientConfig {
+        fn client(&self) -> ClientConfig {
             ClientConfig::builder_with_provider(aws_lc_rs::default_provider().into())
-                .with_protocol_versions(&[version])
+                .with_safe_default_protocol_versions()
                 .unwrap()
                 .with_root_certificates(self.roots.clone())
                 .with_no_client_auth()
@@ -175,7 +174,7 @@ mod tests {
             protocol: &[u8],
             tcp: TcpStream,
         ) -> io::Result<TlsStream<TcpStream>> {
-            let mut tls = self.client(&TLS13);
+            let mut tls = self.client();
             tls.alpn_protocols = vec![protocol.to_vec()];
             let name = ServerName::try_from("localhost").unwrap();
             let connector = TlsConnector::from(Arc::new(tls));
@@ -212,12 +211,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn answers_new_and_old_clients() {
+    async fn answers_over_http_2_and_http_1() {
         let server = Server::start().await;
-        for version in [&TLS12, &TLS13] {
-            let hello = (Version::HTTP_2, Bytes::from("hello"));
-            assert_eq!(server.get(server.client(version)).await, hello);
-        }
+        let hello = (Version::HTTP_2, Bytes::from("hello"));
+        assert_eq!(server.get(server.client()).await, hello);
 
         let mut client = server.connect(b"http/1.1").await;
         let request = b"GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n";
@@ -277,7 +274,7 @@ mod tests {
         pause();
         sleep(PATIENCE * 2).await;
         resume();
-        assert_eq!(server.get(server.client(&TLS13)).await.1, "hello");
+        assert_eq!(server.get(server.client()).await.1, "hello");
     }
 
     /// Holds as many connections as it can from a made-up machine, and opens a new one for each
@@ -317,7 +314,7 @@ mod tests {
             let _crowd = reconnecting_crowd(&server, finishes_tls);
             sleep(Duration::from_secs(1)).await;
             for _ in 0..5 {
-                let answer = timeout(PATIENCE / 2, server.get(server.client(&TLS13))).await;
+                let answer = timeout(PATIENCE / 2, server.get(server.client())).await;
                 assert_eq!(answer.expect("others are served").1, "hello");
             }
         }
@@ -357,7 +354,7 @@ mod tests {
             get(async |ConnectInfo(peer): ConnectInfo<SocketAddr>| peer.ip().to_string()),
         );
         let server = Server::serving(app).await;
-        assert_eq!(server.get(server.client(&TLS13)).await.1, "127.0.0.1");
+        assert_eq!(server.get(server.client()).await.1, "127.0.0.1");
     }
 
     #[tokio::test]

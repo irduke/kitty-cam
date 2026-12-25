@@ -1,0 +1,9 @@
+yolox-nano-416x256.onnx is a changed copy of yolox_nano.onnx from YOLOX 0.1.1rc0, by Megvii:
+https://github.com/Megvii-BaseDetection/YOLOX/releases/tag/0.1.1rc0
+Its licence, Apache 2.0, is in yolox-nano-416x256.LICENSE.
+
+What changed: the input is 256 instead of 416 pixels high, because the camera's picture is wide. The
+shapes noted for the old height are gone, and the weights are no longer listed as inputs. The
+weights themselves are the same.
+
+Input: 1x3x256x416, blue, green, red, from 0 to 255. Output: 1x2184x85.

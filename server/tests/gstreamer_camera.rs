@@ -1,16 +1,23 @@
 //! What GStreamer makes of a source, in both qualities. It behaves like a camera in other tests.
 
 mod video;
+mod watcher;
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use kittycam::{
     camera::{Camera, Frame},
+    cats::{Cat, Sighting},
     gstreamer_camera::{self, Rotation, Source},
     quality::Quality,
 };
-use tokio::join;
+use tokio::{
+    join,
+    sync::{mpsc, watch},
+    time::timeout,
+};
 use video::{brightness, next, probe, size};
+use watcher::Watcher;
 
 /// Colour bars, brightest at the top left. Camera links often have a & or a $ in them too.
 const BARS: &str =
@@ -101,6 +108,76 @@ async fn a_narrow_picture_is_not_stretched() {
         let expected = [false, true, true, true, true, true, true, false];
         assert_eq!(bright, expected, "{size}");
     }
+}
+
+/// Films what the source gives, and returns the first small pictures from it and when they came.
+async fn small_pictures(
+    source: &str,
+    rotation: Rotation,
+    frame_rate: u32,
+) -> Vec<(Instant, Vec<u8>)> {
+    let (send, mut pictures) = mpsc::unbounded_channel();
+    let detector = Watcher(move |picture: &[u8]| {
+        let _ = send.send((Instant::now(), picture.to_vec()));
+        // Seeing something, it never tries to turn the picture.
+        Ok(vec![Sighting {
+            cat: SOMEWHERE,
+            score: 1.0,
+        }])
+    });
+    let source = source.parse().unwrap();
+    let found = watch::Sender::new(vec![]);
+    let _camera = gstreamer_camera::start_with_cats(source, rotation, frame_rate, detector, found);
+    let mut first = vec![];
+    while first.len() < 6 {
+        let picture = timeout(Duration::from_secs(30), pictures.recv()).await;
+        first.push(picture.expect("a picture in time").unwrap());
+    }
+    first
+}
+
+const SOMEWHERE: Cat = Cat {
+    x: 0.4,
+    y: 0.4,
+    width: 0.2,
+    height: 0.2,
+};
+
+#[tokio::test]
+async fn cats_are_looked_for_in_small_pictures_that_are_the_right_way_up() {
+    for (_, picture) in small_pictures(BARS, Rotation::Half, 30).await {
+        assert_eq!(picture.len(), 416 * 234 * 3);
+        // Near the top left of the bars, which is now at the bottom right.
+        let row = &picture[220 * 416 * 3..][..416 * 3];
+        let bars = [0, 1, 2, 3, 4, 5, 6].map(|bar| {
+            let middle = &row[(bar * 2 + 1) * 416 / 14 * 3..][..3];
+            [0, 1, 2].map(|colour| middle[colour] > 100)
+        });
+        let [blue, green, red] = [
+            [true, false, false],
+            [false, true, false],
+            [false, false, true],
+        ];
+        let [magenta, cyan, yellow] = [
+            [true, false, true],
+            [true, true, false],
+            [false, true, true],
+        ];
+        let grey = [true; 3];
+        assert_eq!(bars, [blue, red, magenta, green, cyan, yellow, grey]);
+    }
+}
+
+#[tokio::test]
+async fn cats_are_looked_for_about_five_times_a_second() {
+    // A camera that films only twice a second gives all it has.
+    let (pictures, _slow) = join!(
+        small_pictures(BARS, Rotation::None, 30),
+        small_pictures(BARS, Rotation::None, 2)
+    );
+    // Without the first, which may come late. A busy machine may catch up a little.
+    let lasted = pictures[5].0 - pictures[1].0;
+    assert!(lasted > Duration::from_millis(400), "{lasted:?}");
 }
 
 #[test]

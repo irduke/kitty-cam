@@ -3,17 +3,18 @@
 let
   inherit (pkgs) lib;
 
-  machine =
-    camera:
+  machineWith =
+    settings:
     pkgs.nixos {
       imports = [ module ];
       services.kitty-cam = {
         enable = true;
         origin = "https://cam.example.com";
-        inherit camera;
-      };
+      }
+      // settings;
       system.stateVersion = "26.11";
     };
+  machine = camera: machineWith { inherit camera; };
 
   service = camera: (machine camera).config.systemd.services.kittycam;
 
@@ -25,6 +26,10 @@ let
       rotation = 180;
       frameRate = 15;
     }).environment;
+
+  looksForCats =
+    settings:
+    (machineWith settings).config.systemd.services.kittycam.environment.KITTYCAM_DETECT_CATS;
 
   sourceCheck =
     source:
@@ -53,6 +58,7 @@ in
 assert
   lib.attrNames options == [
     "camera"
+    "detectCats"
     "enable"
     "origin"
   ];
@@ -76,6 +82,8 @@ assert !evaluates { frameRate = 0; };
 assert chosen.KITTYCAM_CAMERA == lib.replaceStrings [ "%" ] [ "%%" ] link;
 assert chosen.KITTYCAM_CAMERA_ROTATION == "180";
 assert chosen.KITTYCAM_CAMERA_FRAME_RATE == "15";
+assert looksForCats { } == "false";
+assert looksForCats { detectCats = true; } == "true";
 pkgs.runCommand "camera-test"
   {
     accepted = map sourceCheck accepted;
