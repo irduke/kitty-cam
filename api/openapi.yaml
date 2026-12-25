@@ -153,6 +153,8 @@ paths:
                   publicKey: { type: string }
         '401':
           description: The phone is not logged in.
+        '503':
+          description: The Pi's key is damaged or could not be saved, so notifications do not work.
   /api/notifications/subscription:
     put:
       summary: Send notifications to this phone
