@@ -58,12 +58,15 @@ class FakePush {
 const keyOf = ({ options }: PushSubscription) =>
   Buffer.from(options.applicationServerKey!).toString('base64url');
 
+/** Out of reach, or an answer with this status. */
+type Trouble = 'unreachable' | number;
+
 /** A Pi that keeps subscriptions. It can be slow, out of reach, or refuse everything. */
 class FakePi {
   requests = 0;
   subscriptions: unknown[] = [];
-  /** What happens to the next requests, one each. */
-  troubles: ('unreachable' | 'refuses')[] = [];
+  /** What goes wrong with the next requests, one each. */
+  troubles: (Trouble | undefined)[] = [];
   private free = Promise.resolve();
 
   fetcher = async (path: string, init: RequestInit = {}) => {
@@ -71,7 +74,7 @@ class FakePi {
     const trouble = this.troubles.shift();
     await this.free;
     if (trouble === 'unreachable') throw new TypeError('network');
-    if (trouble === 'refuses') return new Response(null, { status: 400 });
+    if (trouble) return new Response(null, { status: trouble });
 
     const { method = 'GET', headers, body } = init;
     if (path === '/api/notifications/key' && method === 'GET') return Response.json({ publicKey: KEY });
@@ -196,7 +199,7 @@ test('says for ten seconds how to allow notifications that were refused', async 
 });
 
 // Else the next look at the phone would turn on a bell that just said that it stays off.
-test.each(['unreachable', 'refuses'] as const)('stays off on both sides when the Pi is out of reach or refuses (%s)', async (trouble) => {
+test.each(['unreachable', 400] as const)('stays off on both sides when the Pi is out of reach or refuses (%s)', async (trouble) => {
   const { bell, tap, pi, push, toggle, notice } = setUp();
   await bell.refresh();
   pi.troubles = [trouble];
@@ -228,15 +231,26 @@ test('opening the app gives the Pi a subscription that it has lost', async () =>
   expect(toggle.ariaChecked).toBe('true');
 });
 
-test('is off after the permission was withdrawn or the phone lost its subscription', async () => {
-  const { bell, push, toggle } = await setUpOn();
+// Else the Pi would go on to say that this phone gets what it sends.
+test('withdrawing the permission also ends it on the Pi, until notifications are allowed again', async () => {
+  const { bell, push, pi, toggle } = await setUpOn();
   push.permission = 'denied';
   await bell.refresh();
   expect(toggle.ariaChecked).toBe('false');
+  expect(pi.subscriptions).toEqual([]);
   push.permission = 'granted';
   await bell.refresh();
   expect(toggle.ariaChecked).toBe('true');
-  push.subscription = null;
+  expect(pi.subscriptions).toEqual([example]);
+});
+
+test.each([
+  ['the permission was withdrawn', (push: FakePush) => { push.permission = 'denied'; }],
+  ['the phone lost its subscription', (push: FakePush) => { push.subscription = null; }],
+])('is off after %s, also while the Pi cannot be reached', async (_name, change) => {
+  const { bell, push, pi, toggle } = await setUpOn();
+  change(push);
+  pi.troubles = ['unreachable', 'unreachable'];
   await bell.refresh();
   expect(toggle.ariaChecked).toBe('false');
 });
@@ -251,12 +265,26 @@ test('drops a subscription made with another key, so that a tap makes a new one'
   expect(keyOf(push.subscription!)).toBe(KEY);
 });
 
-test('stays as it is, without a word, when the Pi cannot be asked', async () => {
-  const { bell, pi, toggle, notice } = await setUpOn();
-  pi.troubles = ['unreachable'];
+// The Pi may still have the subscription and send. Only a bell that is on can be turned off.
+test.each<[string, (Trouble | undefined)[]]>([
+  ['the key does not come', ['unreachable']],
+  ['the login has ended', [401, 401]],
+  ['the Pi cannot be reached anymore', [undefined, 'unreachable']],
+  ['the login ends just then', [undefined, 401]],
+])('a phone with a subscription shows that it is on, without a word, when %s', async (_name, troubles) => {
+  const { bell, pi, toggle, notice } = setUp({ subscribedWith: KEY });
+  pi.troubles = troubles;
   await bell.refresh();
   expect(toggle.ariaChecked).toBe('true');
   expect(notice.textContent).toBe('');
+});
+
+test('drops a subscription that the Pi refuses, as nothing would ever arrive', async () => {
+  const { bell, push, pi, toggle } = await setUpOn();
+  pi.troubles = [undefined, 400];
+  await bell.refresh();
+  expect(toggle.ariaChecked).toBe('false');
+  expect(push.subscription).toBeNull();
 });
 
 test('a refresh while it is turned off does not turn it on again', async () => {

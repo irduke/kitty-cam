@@ -246,7 +246,10 @@ form:not([hidden]) ~ #hint { display: none; }
 
 /* Not `display: none`, after which screen readers may miss the next words. */
 #bell-notice:empty,
-#controls[hidden] + #bell-notice { opacity: 0; }
+#controls[hidden] + #bell-notice {
+  opacity: 0;
+  pointer-events: none;
+}
 
 /* The clock takes the place of the status while there is a picture. */
 [role='status'],
