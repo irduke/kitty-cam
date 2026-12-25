@@ -6,6 +6,7 @@ mod api;
 pub mod camera;
 pub mod cats;
 pub mod command_camera;
+mod command_socket;
 pub mod domain_name;
 pub mod gstreamer_camera;
 mod h264;
