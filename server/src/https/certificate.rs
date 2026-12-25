@@ -26,6 +26,9 @@ const LONGEST_RETRY_AFTER: Duration = Duration::from_secs(60 * 60);
 /// Requests to the authority have no time limit of their own.
 const LONGEST_ORDER: Duration = Duration::from_secs(5 * 60);
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+/// Let's Encrypt allows five failures, and one more every twelve minutes.
+const ATTEMPTS_AT_ONCE: u32 = 5;
+const ONE_MORE_ATTEMPT_AFTER: Duration = Duration::from_secs(12 * 60);
 
 /// Where a certificate comes from and what it is for.
 #[derive(Clone)]
@@ -42,7 +45,7 @@ pub async fn keep(
     certificate: Arc<Certificate>,
     wanted: impl Fn() -> bool,
 ) {
-    let mut allowance = Allowance::new();
+    let mut allowance = Allowance::new(ATTEMPTS_AT_ONCE, ONE_MORE_ATTEMPT_AFTER);
     let mut failures = 0;
     let mut log = ProblemLog::default();
     loop {
