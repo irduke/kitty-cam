@@ -41,7 +41,7 @@ const SMALLEST_GAP: Duration = Duration::from_millis(1);
 /// How long killed processes may take to disappear. It is almost always a few milliseconds.
 const LONGEST_FAREWELL: Duration = Duration::from_secs(1);
 
-/// Runs `command`, a program and its arguments, while somebody watches. It writes the high quality
+/// Runs `command`, a program and its arguments, while a feed is wanted. It writes the high quality
 /// to its standard output, and the low one to its standard input, which is otherwise unused and
 /// can be any pipe. Both need regular IDR keyframes, where new viewers start, and no B-frames.
 /// Must be called within a Tokio runtime.

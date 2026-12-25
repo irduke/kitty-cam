@@ -29,8 +29,9 @@ pub trait Camera: Send + Sync + 'static {
     /// timestamps of both feeds come from one clock.
     fn watch(&self, quality: Quality) -> broadcast::Receiver<Frame>;
 
-    /// Says whether anybody watches this feed. It may rest while nobody does, and then goes on
-    /// with a keyframe. At first the high one counts as watched and the low one does not.
+    /// Says whether this feed is wanted, by someone who watches or asked to film. It may rest
+    /// while it is not, and then goes on with a keyframe. At first the high one counts as watched
+    /// and the low one does not.
     fn set_watched(&self, quality: Quality, watched: bool);
 }
 

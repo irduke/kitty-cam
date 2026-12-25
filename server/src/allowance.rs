@@ -1,6 +1,9 @@
 //! Allows a few attempts at once, and then one now and then.
 
-use std::time::Duration;
+use std::{
+    sync::{Mutex, PoisonError},
+    time::Duration,
+};
 
 use tokio::time::{Instant, sleep};
 
@@ -39,6 +42,16 @@ impl Allowance {
         self.full_at = self.full_at.max(now) + self.one_more_after;
         Ok(())
     }
+}
+
+/// Takes an attempt from an allowance that several senders share, or tells the sender of too many
+/// `things` when to try again.
+pub fn take_shared(allowance: &Mutex<Allowance>, things: &str) -> Result<(), String> {
+    let mut allowance = allowance.lock().unwrap_or_else(PoisonError::into_inner);
+    allowance.try_take().map_err(|wait| {
+        let minutes = (wait.as_secs_f64() / 60.0).ceil();
+        format!("Too many {things}. Try again in {minutes} min.")
+    })
 }
 
 #[cfg(test)]

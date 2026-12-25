@@ -30,8 +30,8 @@ between phone and Pi, and no cloud software handles it.
   which covers ribbon, USB and network cameras. One `gst-launch-1.0` makes a large and a small
   video from it, without camera-specific code. It runs only while a phone watches or `kittycam
   film` asked for it, for 30 seconds after, and for 30 seconds after each service start, so that an
-  unwatched camera costs no processor time. A size that nobody watches is not read, so its encoder waits. A camera that needs
-  something else gets its own adapter.
+  unwatched camera costs no processor time. A size that nobody watches is not read, so its
+  encoder waits. A camera that needs something else gets its own adapter.
 - **Remote access (7).** One setting, the address phones open, decides how the Pi serves. An
   `https` address makes it get and renew a Let's Encrypt certificate by itself. Plain `http` is
   only allowed for `localhost`.
@@ -66,7 +66,8 @@ between phone and Pi, and no cloud software handles it.
   only notifications stop, and the camera goes on. The camera does not film for them.
 - **Filming without a phone.** `kittycam film --minutes N` has the camera film the large video for
   1 to 10 minutes, as if somebody watched, and gives nobody a picture. A new request replaces the
-  time left. It uses a third socket, which understands only this, open to the same users.
+  time left. It uses a third socket, which understands only this, open to the same users. Apart
+  from root, they share a limit of 20 at once and then one a minute.
 
 ## Slices
 | # | Slice | First failing test | State |

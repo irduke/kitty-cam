@@ -107,8 +107,10 @@ The camera films only while someone watches, or for a time that was asked for:
 sudo kittycam film --minutes 3
 ```
 
-It films for 1 to 10 minutes and gives no picture to whoever asked. A new request replaces the time
-left. The users in `notifiers` may run it without `sudo`.
+It films for 1 to 10 minutes, goes on for 30 seconds more, as after watching, and gives no picture
+to whoever asked. A new request replaces the time left. The reply only says that it was asked: if
+the camera has a problem, the log says so. The users in `notifiers` may run it without `sudo`, 20
+times at once and then once a minute, together.
 
 ## Every day
 | To | Run on the Pi |

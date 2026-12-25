@@ -78,8 +78,10 @@ in
       example = [ "claude" ];
       description = ''
         Users who may send notifications to the phones with `kittycam notify`, a few each hour, and
-        start the camera for up to 10 minutes with `kittycam film`, which gives them no picture.
-        They may not pair, list or revoke phones. Root may do all of it.
+        start the camera with `kittycam film`, which gives them no picture: for up to 10 minutes,
+        after which it goes on for 30 seconds, as after watching. Together they may ask 20 times at
+        once and then once a minute. The reply only says that it was asked, and problems with the
+        camera are in the log. They may not pair, list or revoke phones. Root may do all of it.
       '';
     };
 

@@ -1,25 +1,19 @@
 //! `kittycam notify`, over a socket of its own, `notify.sock`, that other users may be allowed to
 //! open. It understands nothing else.
 
-use std::{
-    io,
-    path::Path,
-    sync::{Mutex, PoisonError},
-    time::Duration,
-};
+use std::{io, path::Path, sync::Mutex, time::Duration};
 
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    allowance::Allowance,
+    allowance::{Allowance, take_shared},
     command_socket::{self, Reply},
     notifications::{Delivery, Notification, Notifier},
     problem_log::write_line,
-    shared_socket::{self, user_name},
+    shared_socket::{self, ROOT, user_name},
 };
 
 const SOCKET: &str = "notify.sock";
-const ROOT: u32 = 0;
 /// Enough to try things out, and too little to be a nuisance for long.
 const AT_ONCE: u32 = 10;
 const ONE_MORE_AFTER: Duration = Duration::from_secs(3 * 60);
@@ -74,7 +68,7 @@ impl Desk {
             return Err(problem.to_owned());
         }
         if uid != ROOT {
-            self.allow_one_more()?;
+            take_shared(&self.allowance, "notifications")?;
         }
         let deliveries = self.notifier.send(&notification).await;
         let summary = summary(&deliveries);
@@ -86,20 +80,6 @@ impl Desk {
         Ok(match uid {
             ROOT => reply + &each(&deliveries),
             _ => reply,
-        })
-    }
-
-    fn allow_one_more(&self) -> Result<(), String> {
-        let mut allowance = self
-            .allowance
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        allowance.try_take().map_err(|wait| {
-            let minutes = wait.as_secs_f64() / 60.0;
-            format!(
-                "Too many notifications. Try again in {} min.",
-                minutes.ceil()
-            )
         })
     }
 }

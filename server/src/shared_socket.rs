@@ -19,6 +19,8 @@ use crate::{
 
 /// Made by systemd, and open to the service's group.
 const RUNTIME_DIR: &str = "/run/kittycam";
+/// The user id that no limit holds back.
+pub const ROOT: u32 = 0;
 
 /// Where the socket called `name` is, for the service that uses `data_dir`.
 pub fn path(data_dir: &Path, name: &str) -> PathBuf {
