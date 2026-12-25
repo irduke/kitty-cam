@@ -75,12 +75,37 @@ Scan the code with the camera app within 10 minutes. The very first time, wait a
 before scanning, while the Pi gets its certificate. Then choose Share, Add to Home Screen.
 The app on the Home Screen asks for Face ID once more.
 
+## 5. Get notifications
+This works only in the app on the Home Screen. Open it, and once the video plays, tap the bell and
+allow notifications. Each phone turns them on or off for itself. If you once refused, allow them in
+the iPhone's Settings, under Notifications, kitty-cam.
+
+Then send one from the Pi:
+
+```
+sudo kittycam notify --title "Cat spotted" --body "In the kitchen"
+```
+
+The title can have 60 characters and the text 200. With `--silent` there is no sound. A tap always
+opens kitty-cam.
+
+To let another user of the Pi send them, without letting it do anything else, add it to the module:
+
+```nix
+services.kitty-cam.notifiers = [ "USER" ];
+```
+
+That user runs `kittycam notify` without `sudo`, 10 times at once and then once every 3 minutes,
+together with all other such users. A program that was already running only gets this right once it
+starts again, so restart it, or the Pi.
+
 ## Every day
 | To | Run on the Pi |
 |---|---|
 | Pair another phone | `sudo kittycam pair` |
 | See paired phones | `sudo kittycam phones` |
 | Lock out a lost phone | `sudo kittycam revoke "My iPhone"` |
+| Send a notification | `sudo kittycam notify --title "Cat spotted"` |
 | See what is going on | `journalctl -u kittycam -e` |
 
 At least ten phones can watch at once, if your upload allows it: each takes about 3 Mbit/s, or 0.6
@@ -108,3 +133,7 @@ Automated tests cannot cover these.
 - [ ] After pulling the Pi's power, it all comes back within a few minutes
 - [ ] After revoking a phone, its video stops at once
 - [ ] With no phone paired and no live code, the router lists no open kitty-cam port
+- [ ] The bell shows in the Home Screen app, and iOS asks to allow notifications
+- [ ] A notification reaches the locked phone with sound, and with `--silent` without
+- [ ] Tapping it shows live video, with the app closed and with it in the background
+- [ ] It arrives on cellular, and no longer after turning the bell off

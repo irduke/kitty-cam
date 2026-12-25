@@ -56,6 +56,13 @@ between phone and Pi, and no cloud software handles it.
   way that found it. A box appears at a score of 0.3 (0.5 upside down), stays from 0.1 while it
   overlaps the box shown, and survives 0.8 seconds unseen. The box of a cat that runs moves along
   with it. If the detector crashes, it stays off until the service restarts, and the video goes on.
+- **Notifications (11).** Web Push in its declarative form, so iOS shows the message and opens the
+  app by itself, without a service worker. A logged-in phone hands the Pi its subscription, which
+  is kept with its passkey and goes when the phone is revoked. The Pi encrypts each message for that
+  phone, signs it with a key of its own and sends it only to Apple's push service. `kittycam notify`
+  uses a second socket, which understands only a notification. Root may use it, and so may the
+  users in the module's `notifiers`, who share a limit of 10 at once and then one every 3 minutes.
+  The camera does not film for it.
 
 ## Slices
 | # | Slice | First failing test | State |
@@ -71,6 +78,7 @@ between phone and Pi, and no cloud software handles it.
 | 8 | Polish | Snapshot, quality and Home Screen install | Done |
 | 9 | Boxes around cats | The test pattern's cat has a box on the phone | Done |
 | 10 | Real cats | The camera's pictures reach a detector that cannot disturb the video | Done |
+| 11 | Notifications | A phone that turned them on gets what `kittycam notify` sends | Done |
 
 ## Known limits
 - A paired phone, or someone on the network path who repeats a packet they saw, can make the Pi send
@@ -82,6 +90,12 @@ between phone and Pi, and no cloud software handles it.
   channels. `str0m` neither reports nor limits these, and each makes video cost the Pi more time.
 - While it sees a cat, or something it takes for one, the right way up, it does not look for one that
   lies upside down.
+- A notification that Apple took may still not arrive, and the Pi does not learn of it. Apple keeps
+  it for an hour for a phone that it cannot reach, and the Pi does not send it again.
+- Apple sees the Pi's address, the app's address, and when which phone gets a message of what size,
+  but not the text.
+- Right after a power cut the Pi's clock may be wrong, and Apple then refuses notifications.
+- A user in `notifiers` can send any text, within the limit. The log says who sent what.
 
 ## Checked by hand
 Real iPhone Safari, the physical camera, the router, and cellular viewing. The list is in
