@@ -251,6 +251,19 @@ form:not([hidden]) ~ #hint { display: none; }
   pointer-events: none;
 }
 
+/*
+ * Since iOS 26, iOS blurs the top of an installed app unless a fixed element over 10px high there gives
+ * the colour of the status bar. Clipped to text, of which there is none, it paints nothing.
+ */
+#status-bar-colour {
+  position: fixed;
+  inset: 0 0 auto;
+  height: 11px;
+  background: var(--ground);
+  background-clip: text;
+  pointer-events: none;
+}
+
 /* The clock takes the place of the status while there is a picture. */
 [role='status'],
 #live:not([hidden]) {

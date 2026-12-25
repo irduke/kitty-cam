@@ -73,7 +73,8 @@ sudo kittycam pair
 
 Scan the code with the camera app within 10 minutes. The very first time, wait about a minute
 before scanning, while the Pi gets its certificate. Then choose Share, Add to Home Screen.
-The app on the Home Screen asks for Face ID once more.
+The app on the Home Screen asks for Face ID once more. If the top of an app added earlier looks
+blurred, delete its icon and add it again.
 
 ## 5. Get notifications
 This works only in the app on the Home Screen. Open it, and once the video plays, tap the bell and
@@ -124,6 +125,7 @@ Automated tests cannot cover these.
 - [ ] It works on cellular, with Wi-Fi off
 - [ ] Walking out of Wi-Fi range while watching, the video comes back by itself
 - [ ] From the Home Screen: Face ID, full screen, and controls clear of the edges
+- [ ] In the Home Screen app, the clock at the top of the iPhone is sharp, not faded
 - [ ] Opening the app after a long while shows the picture within a few seconds
 - [ ] A snapshot can be saved to Photos
 - [ ] Data saver changes the picture on that phone only, and still does after a reload
