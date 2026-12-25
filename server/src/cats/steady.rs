@@ -89,6 +89,11 @@ mod tests {
         steady.cats()
     }
 
+    fn from_the_left(mut cats: Vec<Cat>) -> Vec<Cat> {
+        cats.sort_by(|a, b| a.x.total_cmp(&b.x));
+        cats
+    }
+
     #[test]
     fn a_cat_appears_only_when_it_is_likely() {
         assert_eq!(after(&[(0, &[(0.1, 0.29)])]), []);
@@ -124,6 +129,36 @@ mod tests {
         ];
         assert_eq!(after(&looks[..1]).len(), 2);
         assert_eq!(after(looks), [cat(0.6)]);
+    }
+
+    #[test]
+    fn a_running_cat_leaves_no_boxes_behind() {
+        // Too far from one look to the next for its boxes to overlap much.
+        let mut looks: Vec<(u64, &[(f32, f32)])> = vec![
+            (0, &[(0.1, 0.9)]),
+            (200, &[(0.25, 0.9)]),
+            (400, &[(0.4, 0.9)]),
+        ];
+        assert_eq!(after(&looks), [cat(0.4)]);
+        looks.extend([(600, &[][..]), (800, &[(0.55, 0.9)])]);
+        assert_eq!(after(&looks), [cat(0.55)], "also after a missed look");
+    }
+
+    #[test]
+    fn a_running_cat_does_not_take_the_box_of_another() {
+        let start = (0, &[(0.6, 0.9), (0.1, 0.9)][..]);
+        let missed = after(&[start, (200, &[(0.25, 0.9)])]);
+        assert_eq!(from_the_left(missed), [cat(0.25), cat(0.6)]);
+        // Nearer to the other cat's box than to its own.
+        let hard_to_see = after(&[start, (200, &[(0.4, 0.9), (0.6, 0.1)])]);
+        assert_eq!(from_the_left(hard_to_see), [cat(0.4), cat(0.6)]);
+    }
+
+    #[test]
+    fn a_cat_keeps_its_own_box_next_to_another() {
+        let looks: &[(u64, &[(f32, f32)])] =
+            &[(0, &[(0.1, 0.9), (0.19, 0.9)]), (200, &[(0.19, 0.9)])];
+        assert_eq!(from_the_left(after(looks)), [cat(0.1), cat(0.19)]);
     }
 
     #[test]
