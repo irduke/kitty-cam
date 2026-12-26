@@ -14,6 +14,9 @@ Bug fixes start with a test that reproduces the bug. Show the user the failing r
 Do not weaken, skip or delete a test to get to green.
 
 ## The build loop
+The loop is for substantial code changes. The lead makes small changes alone, without agents, but still
+with a test first and through the merge gate.
+
 Work runs in a loop until every slice is done, without waiting for the user:
 
 1. **Lead writes failing tests** for the next slice while the agents finish the current one:
