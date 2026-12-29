@@ -31,7 +31,8 @@ Work runs in a loop until every slice is done, without waiting for the user:
 Never commit directly to `main`, and never force-push it. Push the slice branch and open a pull
 request. Merge it only when the branch is up to date with `main` and the GitHub `test` workflow has
 passed on its last commit. Check it every time with `gh run list --branch <branch>`. If `main` has
-moved, update the branch and let the workflow run again.
+moved, update the branch and let the workflow run again. A pull request that changes only `.md` files
+has no checks, and needs none.
 
 ## Rules
 - The owner is the author of every commit, Claude is the co-author. Set this once in a new clone:
