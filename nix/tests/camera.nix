@@ -16,6 +16,9 @@ let
     };
   machine = camera: machineWith { inherit camera; };
 
+  usual = (machineWith { }).config;
+  other = (machineWith { package = pkgs.hello; }).config;
+
   service = camera: (machine camera).config.systemd.services.kittycam;
 
   # Camera links often have these in them, and systemd reads a % itself.
@@ -62,7 +65,17 @@ assert
     "enable"
     "notifiers"
     "origin"
+    "package"
   ];
+# What a cache is filled from has to be what the machine runs.
+assert lib.all (packages: lib.elem usual.services.kitty-cam.package packages) [
+  usual.environment.systemPackages
+  usual.systemd.packages
+];
+assert lib.all (packages: lib.elem pkgs.hello packages) [
+  other.environment.systemPackages
+  other.systemd.packages
+];
 assert
   lib.attrNames options.camera == [
     "frameRate"
