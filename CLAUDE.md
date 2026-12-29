@@ -8,9 +8,8 @@ package and the NixOS module.
 
 ## Rules
 
-- Test first. A feature starts with a failing end-to-end test in `e2e/`, then unit tests for each
-  missing piece. A bug fix starts with a test that reproduces the bug. Show the owner the failing
-  result before the passing one.
+- Test first when it would catch a plausible mistake, and see it fail: end-to-end in `e2e/` for a
+  feature, a reproduction for a bug. Skip contrived tests.
 - Do not weaken, skip or delete a test to get to green.
 - Test only what we wrote, never how well somebody else's program or model works.
 - API changes update `api/` first. Both test suites check against `api/examples/`.
