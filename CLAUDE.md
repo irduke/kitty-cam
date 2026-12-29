@@ -28,9 +28,10 @@ Work runs in a loop until every slice is done, without waiting for the user:
    When everything passes, merge both into the slice branch and go through the merge gate.
 
 ## Merge gate
-Never commit directly to `main`. Push the slice branch, wait for the GitHub `test` workflow to
-pass on that exact commit, then fast-forward `main` to it. Check it every time with
-`gh run list --branch <branch>`.
+Never commit directly to `main`, and never force-push it. Push the slice branch and open a pull
+request. Merge it only when the branch is up to date with `main` and the GitHub `test` workflow has
+passed on its last commit. Check it every time with `gh run list --branch <branch>`. If `main` has
+moved, update the branch and let the workflow run again.
 
 ## Rules
 - The owner is the author of every commit, Claude is the co-author. Set this once in a new clone:
