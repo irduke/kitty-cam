@@ -1,11 +1,18 @@
 name: test
 on:
-  push:
   pull_request:
+    paths-ignore: ["**.md"]
+  # Fills the build cache that pull requests start from.
+  push:
+    branches: [main]
+    paths-ignore: ["**.md"]
   # By hand, for any branch.
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   test:
     runs-on: ubuntu-latest

@@ -11,6 +11,7 @@ between phone and Pi, and no cloud software handles it.
 - **WebRTC video** through `str0m`, which does no networking itself, so it is easy to test.
 - **Camera agnostic.** Any camera works through one small `Camera` trait.
 - **Passkey login.** Needs a domain name and a trusted certificate, the one accepted outside dependency.
+- **Pairing starts on the Pi.** Only `kittycam pair` makes a code. The app gets no invite button.
 - **Direct connection.** The home router has its own public IPv4 address, so no relay is needed.
 
 ## How the slices work
