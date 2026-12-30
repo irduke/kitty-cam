@@ -6,8 +6,6 @@
 }:
 let
   cfg = config.services.kitty-cam;
-  # The flake's check runs the tests, and a Pi that builds the program itself would take twice as long.
-  kittycam = (pkgs.callPackage ./package.nix { }).overrideAttrs { doCheck = false; };
   gst = pkgs.gst_all_1;
 
   plugins = lib.makeSearchPathOutput "lib" "lib/gstreamer-1.0" [
@@ -59,6 +57,14 @@ in
 {
   options.services.kitty-cam = {
     enable = lib.mkEnableOption "kitty-cam, to watch a camera live from an iPhone, on port 443";
+
+    package = lib.mkOption {
+      type = lib.types.package;
+      # The flake's check runs the tests, and a Pi that builds the program itself would take twice as long.
+      default = (pkgs.callPackage ./package.nix { }).overrideAttrs { doCheck = false; };
+      defaultText = lib.literalMD "kitty-cam, built with the machine's own nixpkgs";
+      description = "The kitty-cam package to run.";
+    };
 
     origin = lib.mkOption {
       type = lib.types.strMatching "https?://[A-Za-z0-9.:-]+";
@@ -117,8 +123,8 @@ in
 
   config = lib.mkIf cfg.enable {
     system.checks = [ sourceCheck ];
-    environment.systemPackages = [ kittycam ];
-    systemd.packages = [ kittycam ];
+    environment.systemPackages = [ cfg.package ];
+    systemd.packages = [ cfg.package ];
 
     users.users.kittycam = {
       isSystemUser = true;
