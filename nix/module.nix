@@ -78,6 +78,16 @@ in
       description = "Look for cats while filming, and draw boxes around them on the phones.";
     };
 
+    lookAllDay = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = ''
+        Look for cats also while nobody watches, without making video, about twice a second. The
+        camera is then on all day. The pictures stay in memory, and are not kept. Needs
+        `detectCats`.
+      '';
+    };
+
     notifiers = lib.mkOption {
       type = lib.types.listOf lib.types.str;
       default = [ ];
@@ -122,6 +132,12 @@ in
   };
 
   config = lib.mkIf cfg.enable {
+    assertions = [
+      {
+        assertion = cfg.lookAllDay -> cfg.detectCats;
+        message = "services.kitty-cam.lookAllDay needs services.kitty-cam.detectCats.";
+      }
+    ];
     system.checks = [ sourceCheck ];
     environment.systemPackages = [ cfg.package ];
     systemd.packages = [ cfg.package ];
@@ -147,6 +163,7 @@ in
         KITTYCAM_CAMERA_ROTATION = toString cfg.camera.rotation;
         KITTYCAM_CAMERA_FRAME_RATE = toString cfg.camera.frameRate;
         KITTYCAM_DETECT_CATS = lib.boolToString cfg.detectCats;
+        KITTYCAM_LOOK_ALL_DAY = lib.boolToString cfg.lookAllDay;
       }
       // gstreamerEnvironment;
       path = [ gst.gstreamer ];

@@ -108,6 +108,10 @@ struct CameraOptions {
     /// Look for cats, and show phones where they are. The test pattern always has one.
     #[arg(long, env = "KITTYCAM_DETECT_CATS")]
     detect_cats: bool,
+    /// Go on looking for cats while nobody watches, without making video. Needs `--detect-cats`.
+    /// The test pattern ignores it.
+    #[arg(long, env = "KITTYCAM_LOOK_ALL_DAY")]
+    look_all_day: bool,
 }
 
 impl CameraOptions {
@@ -124,9 +128,12 @@ impl CameraOptions {
                 });
                 if let Some(detector) = detector {
                     let (found, cats) = watch::channel(vec![]);
-                    let camera = gstreamer_camera::start_with_cats(
-                        source, rotation, frame_rate, detector, found,
-                    );
+                    let start = if self.look_all_day {
+                        gstreamer_camera::start_looking_all_day
+                    } else {
+                        gstreamer_camera::start_with_cats
+                    };
+                    let camera = start(source, rotation, frame_rate, detector, found);
                     (Arc::new(camera), cats)
                 } else {
                     let camera = gstreamer_camera::start(source, rotation, frame_rate);
@@ -218,6 +225,10 @@ async fn serve(
     camera: CameraOptions,
     options: remote::Options,
 ) -> io::Result<()> {
+    // Not clap's `requires`, which `KITTYCAM_DETECT_CATS=false` would satisfy.
+    if camera.look_all_day && !camera.detect_cats {
+        return Err(io::Error::other("--look-all-day needs --detect-cats"));
+    }
     let mut terminated = signal(SignalKind::terminate())?;
     let remote =
         Remote::for_origin(origin, addr.port(), data_dir, options).map_err(io::Error::other)?;
