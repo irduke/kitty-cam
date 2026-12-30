@@ -10,7 +10,6 @@ use std::{
 };
 
 use command_fds::{CommandFdExt, FdMapping};
-use futures_util::FutureExt;
 use rustix::process::{Pid, Signal, kill_process_group, test_kill_process_group};
 use tokio::{
     io::{AsyncRead, AsyncReadExt},
@@ -21,9 +20,10 @@ use tokio::{
 };
 
 use crate::{
-    camera::{Feeds, Frame, LiveCamera},
+    camera::{Feeds, Frame, LONGEST_SILENCE, LiveCamera},
     cats::{Cat, Detector, Watching},
     h264::{Picture, Pictures},
+    wanted::until_told,
 };
 
 /// Where a command writes the pictures that cats are looked for in.
@@ -31,13 +31,18 @@ const PICTURES_DESCRIPTOR: i32 = 3;
 const READ_SIZE: usize = 16 * 1024;
 /// Far more than any real picture, so whatever is arriving is not video.
 const LARGEST_PICTURE: usize = 4 * 1024 * 1024;
-const LONGEST_SILENCE: Duration = Duration::from_secs(10);
 const FIRST_PAUSE: Duration = Duration::from_millis(500);
 const LONGEST_PAUSE: Duration = Duration::from_secs(10);
+/// The longest pause while nobody watches a camera that looks for cats all day. It keeps a broken
+/// one from filling the log.
+const LONGEST_RESTING_PAUSE: Duration = Duration::from_secs(5 * 60);
 /// How long to film after the last viewer has left, who may be about to return.
 const LINGER: Duration = Duration::from_secs(30);
 /// Video clocks tick 90,000 times a second, and pictures on the same tick would become one.
 const SMALLEST_GAP: Duration = Duration::from_millis(1);
+/// How long what waited to be written may take to come, once there is room for it. Longer would more
+/// often throw away the first new keyframe too, and the next one comes a second later.
+const OLD_VIDEO: Duration = Duration::from_millis(50);
 /// How long killed processes may take to disappear. It is almost always a few milliseconds.
 const LONGEST_FAREWELL: Duration = Duration::from_secs(1);
 
@@ -46,116 +51,172 @@ const LONGEST_FAREWELL: Duration = Duration::from_secs(1);
 /// can be any pipe. Both need regular IDR keyframes, where new viewers start, and no B-frames.
 /// Must be called within a Tokio runtime.
 pub fn start(command: Vec<String>) -> LiveCamera {
-    LiveCamera::start(|frames, watched| keep_running(command, None, frames, watched))
+    LiveCamera::start(|frames, watched| keep_running(command, None, false, frames, watched))
 }
 
 /// Like `start`, for a command that also writes pictures to file descriptor 3, for `detector` to
 /// look at. They are raw, and `PICTURE_BYTES` long. `found` hears after every look which cats to
 /// show, and that there are none when the command ends. The video goes on whatever the detector
 /// does, and whether or not there are pictures.
+///
+/// With `all_day`, the command goes on while neither feed is wanted, and cats are looked for less
+/// often then. Its video is not read meanwhile, and pictures that end or stay away are a problem.
+/// Once the detector has crashed, it rests again.
 pub fn start_with_cats(
     command: Vec<String>,
     detector: impl Detector,
     found: watch::Sender<Vec<Cat>>,
+    all_day: bool,
 ) -> LiveCamera {
     let watching = Watching::start(detector, found);
-    LiveCamera::start(|frames, watched| keep_running(command, Some(watching), frames, watched))
+    LiveCamera::start(move |frames, watched| {
+        keep_running(command, Some(watching), all_day, frames, watched)
+    })
 }
 
 async fn keep_running(
     words: Vec<String>,
     watching: Option<Watching>,
+    all_day: bool,
     frames: Feeds<broadcast::Sender<Frame>>,
     watched: Feeds<watch::Receiver<bool>>,
 ) {
     let clock = Mutex::new(Clock::start());
     let mut patience = Patience::default();
+    let mut at_first = true;
+    // Whether the camera is to go on while neither feed is wanted.
+    let stays_on = || all_day && watching.as_ref().is_some_and(|w| !w.has_stopped());
 
     loop {
         let started = Instant::now();
-        if let Some(problem) = run(&words, watching.as_ref(), &frames, &watched, &clock).await {
-            let pause = patience.pause_after(started.elapsed());
+        let looking = watching.as_ref().map(|watching| (watching, stays_on()));
+        let trouble = run(&words, looking, at_first, &frames, &watched, &clock).await;
+        at_first = false;
+        if let Some((problem, worked_until)) = trouble {
+            let nobody_watches = !*watched.high.borrow() && !*watched.low.borrow();
+            let resting = stays_on() && nobody_watches;
+            let longest = if resting {
+                LONGEST_RESTING_PAUSE
+            } else {
+                LONGEST_PAUSE
+            };
+            let pause = patience.pause_after(worked_until - started, longest);
             let program = words.first().map_or("", String::as_str);
             eprintln!("camera command {program:?}: {problem}, trying again in {pause:?}");
             let newcomer = async {
-                tokio::select! {
-                    () = somebody_starts_watching(&watched.high) => {}
-                    () = somebody_starts_watching(&watched.low) => {}
+                if resting {
+                    tokio::select! {
+                        () = until_told(&watched.high, true) => {}
+                        () = until_told(&watched.low, true) => {}
+                    }
+                } else {
+                    tokio::select! {
+                        () = somebody_starts_watching(&watched.high) => {}
+                        () = somebody_starts_watching(&watched.low) => {}
+                    }
                 }
             };
             // Either way it is time to look again at what is wanted.
             let _ = timeout(pause, newcomer).await;
         } else {
-            patience.ran_for(started.elapsed());
+            patience.ran_for(started.elapsed(), LONGEST_PAUSE);
         }
         // Not before the first run, so that the log shows at once whether the camera works.
-        tokio::select! {
-            () = until(&watched.high, true) => {}
-            () = until(&watched.low, true) => {}
+        if !stays_on() {
+            tokio::select! {
+                () = until_told(&watched.high, true) => {}
+                () = until_told(&watched.low, true) => {}
+            }
         }
     }
 }
 
-/// Runs the command until there is a problem, which it returns, or until neither quality is wanted
-/// any more. By then the command and everything it started have ended.
+/// Runs the command until there is a problem, which it returns with the time until which the
+/// command worked. Otherwise it returns once neither quality is wanted any more, unless the camera
+/// is to stay on then. By then the command and everything it started have ended.
 async fn run(
     words: &[String],
-    watching: Option<&Watching>,
+    looking: Option<(&Watching, bool)>,
+    at_first: bool,
     frames: &Feeds<broadcast::Sender<Frame>>,
     watched: &Feeds<watch::Receiver<bool>>,
     clock: &Mutex<Clock>,
-) -> Option<Error> {
-    let (mut group, low, pictures) = match Group::start(words, watching.is_some()) {
+) -> Option<(Error, Instant)> {
+    let (mut group, low, pictures) = match Group::start(words, looking.is_some()) {
         Ok(started) => started,
-        Err(problem) => return Some(problem),
+        Err(problem) => return Some((problem, Instant::now())),
     };
     let high = group.leader.stdout.take().expect("the output is piped");
+    let stays_on = looking.is_some_and(|(_, stays_on)| stays_on);
     // With nobody watching, as at first, it films the high quality.
-    let high_wanted = *watched.high.borrow() || !*watched.low.borrow();
+    let low_watched = *watched.low.borrow();
+    let high_wanted = *watched.high.borrow() || (!low_watched && (at_first || !stays_on));
     let wanted = Feeds {
         high: watch::Sender::new(high_wanted),
-        low: watch::Sender::new(*watched.low.borrow()),
+        low: watch::Sender::new(low_watched),
     };
+    // Whether neither quality is wanted.
+    let resting = watch::Sender::new(!high_wanted && !low_watched);
     let lingering = async {
         tokio::join!(
             linger(&watched.high, &wanted.high),
             linger(&watched.low, &wanted.low)
         )
     };
-    let looking = async {
-        match watching.zip(pictures) {
-            Some((watching, pictures)) => watching.watch(pictures).await,
-            None => pending().await,
+    let looked_at = async {
+        let Some(((watching, stays_on), pictures)) = looking.zip(pictures) else {
+            return pending().await;
+        };
+        let trouble = watching.watch(pictures, resting.subscribe()).await;
+        if !stays_on {
+            // It rests now, as `done` sees too, and its pictures are no concern.
+            pending::<()>().await;
         }
+        trouble
     };
-    let problem = tokio::select! {
-        problem = film_while_wanted(high, &frames.high, clock, wanted.high.subscribe()) => Some(problem),
-        problem = film_while_wanted(low, &frames.low, clock, wanted.low.subscribe()) => Some(problem),
-        () = neither(wanted.high.subscribe(), wanted.low.subscribe()) => None,
+    let done = async {
+        // A camera that stays on for cats rests once nobody looks for them any more.
+        if let Some((watching, true)) = looking {
+            watching.stopped().await;
+        }
+        until_told(&resting.subscribe(), true).await;
+    };
+    let now = |problem| Some((problem, Instant::now()));
+    let trouble = tokio::select! {
+        problem = film_while_wanted(high, &frames.high, clock, wanted.high.subscribe()) => now(problem),
+        problem = film_while_wanted(low, &frames.low, clock, wanted.low.subscribe()) => now(problem),
+        trouble = looked_at => Some(trouble),
+        () = done => None,
+        never = note_resting(wanted.high.subscribe(), wanted.low.subscribe(), &resting) => match never {},
         (never, _) = lingering => match never {},
-        never = looking => match never {},
     };
     group.end().await;
-    problem
+    trouble
 }
 
 /// Keeps a quality wanted while somebody watches it, and for a while after.
 async fn linger(watched: &watch::Receiver<bool>, wanted: &watch::Sender<bool>) -> Infallible {
     loop {
         if !*wanted.borrow() {
-            until(watched, true).await;
+            until_told(watched, true).await;
             wanted.send_replace(true);
         }
-        until(watched, false).await;
-        if timeout(LINGER, until(watched, true)).await.is_err() {
+        until_told(watched, false).await;
+        if timeout(LINGER, until_told(watched, true)).await.is_err() {
             wanted.send_replace(false);
         }
     }
 }
 
-/// Waits until neither quality is wanted.
-async fn neither(mut high: watch::Receiver<bool>, mut low: watch::Receiver<bool>) {
-    while *high.borrow() || *low.borrow() {
+/// Keeps `resting` true while neither quality is wanted.
+async fn note_resting(
+    mut high: watch::Receiver<bool>,
+    mut low: watch::Receiver<bool>,
+    resting: &watch::Sender<bool>,
+) -> Infallible {
+    loop {
+        let neither = !*high.borrow_and_update() && !*low.borrow_and_update();
+        resting.send_replace(neither);
         // Their senders last as long as the run does.
         tokio::select! {
             _ = high.changed() => {}
@@ -174,34 +235,29 @@ async fn film_while_wanted(
 ) -> Error {
     loop {
         if !*wanted.borrow() {
-            until(&wanted, true).await;
-            throw_away_what_waits(&mut output);
+            until_told(&wanted, true).await;
+            throw_away_old_video(&mut output).await;
         }
         tokio::select! {
             Err(problem) = film(&mut output, frames, clock) => return problem,
-            () = until(&wanted, false) => {}
+            () = until_told(&wanted, false) => {}
         }
     }
 }
 
-/// Empties the pipe of old video. What comes next may begin in the middle of a picture.
-fn throw_away_what_waits(output: &mut (impl AsyncRead + Unpin)) {
+/// Empties the pipe of old video, and what the command could not write while it was full, which it
+/// writes as soon as there is room. What comes next may begin in the middle of a picture.
+async fn throw_away_old_video(output: &mut (impl AsyncRead + Unpin)) {
     let mut buffer = [0; READ_SIZE];
-    while matches!(output.read(&mut buffer).now_or_never(), Some(Ok(1..))) {}
+    let emptying = async { while matches!(output.read(&mut buffer).await, Ok(1..)) {} };
+    // The end of the pipe, or a problem with it, is for whoever reads next.
+    let _ = timeout(OLD_VIDEO, emptying).await;
 }
 
 /// Waits for a viewer to come when there was none.
 async fn somebody_starts_watching(watched: &watch::Receiver<bool>) {
-    until(watched, false).await;
-    until(watched, true).await;
-}
-
-async fn until(answer: &watch::Receiver<bool>, awaited: bool) {
-    let mut answer = answer.clone();
-    if answer.wait_for(|answer| *answer == awaited).await.is_err() {
-        // The camera was dropped, which ends this task.
-        pending().await
-    }
+    until_told(watched, false).await;
+    until_told(watched, true).await;
 }
 
 /// A command and every process it started, which are killed when this is dropped.
@@ -358,17 +414,18 @@ impl Default for Patience {
 
 impl Patience {
     /// A long run shows that the command works, so the next pause is short again.
-    fn ran_for(&mut self, run: Duration) {
-        if run > LONGEST_PAUSE {
+    fn ran_for(&mut self, run: Duration, longest: Duration) {
+        if run > longest {
             self.next_pause = FIRST_PAUSE;
         }
     }
 
-    /// The pause after a run of this length. It grows while the command keeps failing.
-    fn pause_after(&mut self, run: Duration) -> Duration {
-        self.ran_for(run);
-        let pause = self.next_pause;
-        self.next_pause = (pause * 2).min(LONGEST_PAUSE);
+    /// The pause after a run that worked this long, `longest` at most. It grows while the command
+    /// keeps failing.
+    fn pause_after(&mut self, run: Duration, longest: Duration) -> Duration {
+        self.ran_for(run, longest);
+        let pause = self.next_pause.min(longest);
+        self.next_pause = (self.next_pause * 2).min(LONGEST_RESTING_PAUSE);
         pause
     }
 }
@@ -421,10 +478,19 @@ mod tests {
     fn waits_longer_for_a_camera_that_keeps_failing() {
         let mut patience = Patience::default();
         let instantly = Duration::ZERO;
-        let pauses = [(); 7].map(|()| patience.pause_after(instantly).as_millis());
+        let after = |patience: &mut Patience, run| patience.pause_after(run, LONGEST_PAUSE);
+        let pauses = [(); 7].map(|()| after(&mut patience, instantly).as_millis());
         assert_eq!(pauses, [500, 1000, 2000, 4000, 8000, 10_000, 10_000]);
-        let pause = patience.pause_after(Duration::from_secs(60));
+        let pause = after(&mut patience, Duration::from_secs(60));
         assert_eq!(pause.as_millis(), 500, "it worked for a while");
+        for expected in [1000, 2000, 4000] {
+            let pause = patience.pause_after(Duration::from_secs(60), LONGEST_RESTING_PAUSE);
+            assert_eq!(
+                pause.as_millis(),
+                expected,
+                "too short while nobody watches"
+            );
+        }
     }
 
     #[tokio::test]

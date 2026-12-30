@@ -63,6 +63,16 @@ pub fn brightness(video: &[u8], columns: u32, rows: u32) -> Vec<u8> {
     run(&mut ffmpeg, video)
 }
 
+/// How bright each picture is, on average.
+pub fn brightness_of_each(video: &[u8]) -> Vec<u8> {
+    let mut ffmpeg = Command::new("ffmpeg");
+    ffmpeg
+        .args(["-loglevel", "error", "-f", "h264", "-i", "-"])
+        .args(["-pix_fmt", "gray", "-f", "rawvideo"])
+        .args(["-vf", "scale=1:1:flags=area", "-"]);
+    run(&mut ffmpeg, video)
+}
+
 fn run(command: &mut Command, video: &[u8]) -> Vec<u8> {
     let command = command.stdin(Stdio::piped()).stdout(Stdio::piped());
     let mut running = command.spawn().unwrap();
@@ -80,7 +90,8 @@ pub async fn rest(camera: &dyn Camera) {
     film_for(camera, Quality::High, 25).await;
     for _ in 0..3 {
         skip(5).await;
-        sleep(Duration::from_millis(100)).await;
+        // Long enough for another of the pictures that cats are looked for in.
+        sleep(Duration::from_millis(300)).await;
     }
 }
 

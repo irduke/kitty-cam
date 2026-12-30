@@ -1,5 +1,7 @@
 #!/bin/sh
 # Stands in for GStreamer: it notes its process id and its arguments, one a line, and films nothing.
+# Or it notes that it ran, and fails.
+[ -n "$STAND_IN_RUNS" ] && { echo run >>"$STAND_IN_RUNS"; exit 1; }
 printf '%s\n' "$$" "$@" >"$STAND_IN_NOTES.part"
 mv "$STAND_IN_NOTES.part" "$STAND_IN_NOTES"
 exec sleep 60

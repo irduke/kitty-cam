@@ -46,16 +46,17 @@ pub fn start(source: Source, rotation: Rotation, frame_rate: u32) -> LiveCamera 
 }
 
 /// Like `start`, and has `detector` look for cats while it films. `found` hears after every look
-/// which ones to show, and that there are none when the camera rests.
+/// which ones to show, and that there are none when the camera rests. With `all_day`, it never does.
 pub fn start_with_cats(
     source: Source,
     rotation: Rotation,
     frame_rate: u32,
     detector: impl Detector,
     found: watch::Sender<Vec<Cat>>,
+    all_day: bool,
 ) -> LiveCamera {
     let command = command(source, rotation, frame_rate, true);
-    command_camera::start_with_cats(command, detector, found)
+    command_camera::start_with_cats(command, detector, found, all_day)
 }
 
 /// The start of a branch from the `tee`, which keeps only the newest picture.

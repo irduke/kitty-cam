@@ -50,6 +50,7 @@ async fn gstreamer_behaves_like_a_camera_while_it_looks_for_cats() {
         30,
         Watcher(|_: &[u8]| Ok(vec![])),
         found,
+        false,
     );
     behaves_like_a_camera(&camera, Duration::from_secs(3)).await;
     assert!(looks.has_changed().unwrap(), "it looks for them");

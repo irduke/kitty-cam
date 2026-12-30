@@ -1,7 +1,5 @@
 //! Looks for cats whichever way up they lie, one look at each picture.
 
-use std::time::Instant;
-
 use super::{Cat, Detector, Sighting, steady::Steady};
 use crate::problem_log::ProblemLog;
 
@@ -29,8 +27,14 @@ impl<D: Detector> Lookout<D> {
         }
     }
 
+    /// Lets the boxes go, which are of no use for pictures from a later run of the camera. The way
+    /// up stays, as the camera does.
+    pub fn forget_boxes(&mut self) {
+        self.boxes = Steady::default();
+    }
+
     /// The boxes to show after this picture. A detector that fails has seen nothing.
-    pub fn look(&mut self, picture: &[u8], now: Instant) -> Vec<Cat> {
+    pub fn look(&mut self, picture: &[u8]) -> Vec<Cat> {
         let (seen, appears_at) = if self.turned {
             let seen = self.sightings(&turn_picture(picture));
             (
@@ -40,7 +44,7 @@ impl<D: Detector> Lookout<D> {
         } else {
             (self.sightings(picture), APPEARS_AT)
         };
-        if !self.boxes.update(&seen, appears_at, now) {
+        if !self.boxes.update(&seen, appears_at) {
             self.turned = !self.turned;
         }
         self.boxes.cats()
@@ -81,7 +85,7 @@ fn turn_back(sighting: Sighting) -> Sighting {
 
 #[cfg(test)]
 mod tests {
-    use std::{collections::VecDeque, error::Error, time::Duration};
+    use std::{collections::VecDeque, error::Error};
 
     use super::*;
     use crate::cats::{PICTURE_BYTES, Sighting};
@@ -127,8 +131,7 @@ mod tests {
         picture
     }
 
-    /// The way of each look, and the boxes after it, for a detector that sees these cats. There
-    /// are five looks a second.
+    /// The way of each look, and the boxes after it, for a detector that sees these cats.
     fn looks(seen: &[Option<(Cat, f32)>]) -> (Vec<&'static str>, Vec<Vec<Cat>>) {
         let sightings = |seen: &Option<(Cat, f32)>| {
             seen.iter()
@@ -139,9 +142,7 @@ mod tests {
             answers: seen.iter().map(sightings).collect(),
             looks: vec![],
         });
-        let start = Instant::now();
-        let times = (0..seen.len()).map(|look| start + look as u32 * Duration::from_millis(200));
-        let boxes = times.map(|now| lookout.look(&picture(), now)).collect();
+        let boxes = seen.iter().map(|_| lookout.look(&picture())).collect();
         (lookout.detector.looks, boxes)
     }
 
