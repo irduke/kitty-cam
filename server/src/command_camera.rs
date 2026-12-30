@@ -178,10 +178,15 @@ async fn run(
         )
     };
     let looked_at = async {
-        let Some(((watching, _), pictures)) = looking.zip(pictures) else {
+        let Some(((watching, stays_on), pictures)) = looking.zip(pictures) else {
             return pending().await;
         };
-        watching.watch(pictures, resting.subscribe()).await
+        let trouble = watching.watch(pictures, resting.subscribe()).await;
+        if !stays_on {
+            // It rests now, as `done` sees too, and its pictures are no concern.
+            pending::<()>().await;
+        }
+        trouble
     };
     let done = async {
         // A camera that stays on for cats rests once nobody looks for them any more.
