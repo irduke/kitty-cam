@@ -10,7 +10,6 @@ use std::{
 };
 
 use command_fds::{CommandFdExt, FdMapping};
-use futures_util::FutureExt;
 use rustix::process::{Pid, Signal, kill_process_group, test_kill_process_group};
 use tokio::{
     io::{AsyncRead, AsyncReadExt},
@@ -41,6 +40,8 @@ const LONGEST_RESTING_PAUSE: Duration = Duration::from_secs(5 * 60);
 const LINGER: Duration = Duration::from_secs(30);
 /// Video clocks tick 90,000 times a second, and pictures on the same tick would become one.
 const SMALLEST_GAP: Duration = Duration::from_millis(1);
+/// How long what waited to be written may take to come, once there is room for it.
+const OLD_VIDEO: Duration = Duration::from_millis(100);
 /// How long killed processes may take to disappear. It is almost always a few milliseconds.
 const LONGEST_FAREWELL: Duration = Duration::from_secs(1);
 
@@ -244,7 +245,7 @@ async fn film_while_wanted(
     loop {
         if !*wanted.borrow() {
             until(&wanted, true).await;
-            throw_away_what_waits(&mut output);
+            throw_away_old_video(&mut output).await;
         }
         tokio::select! {
             Err(problem) = film(&mut output, frames, clock) => return problem,
@@ -253,10 +254,13 @@ async fn film_while_wanted(
     }
 }
 
-/// Empties the pipe of old video. What comes next may begin in the middle of a picture.
-fn throw_away_what_waits(output: &mut (impl AsyncRead + Unpin)) {
+/// Empties the pipe of old video, and what the command could not write while it was full, which it
+/// writes as soon as there is room. What comes next may begin in the middle of a picture.
+async fn throw_away_old_video(output: &mut (impl AsyncRead + Unpin)) {
     let mut buffer = [0; READ_SIZE];
-    while matches!(output.read(&mut buffer).now_or_never(), Some(Ok(1..))) {}
+    let emptying = async { while matches!(output.read(&mut buffer).await, Ok(1..)) {} };
+    // The end of the pipe, or a problem with it, is for whoever reads next.
+    let _ = timeout(OLD_VIDEO, emptying).await;
 }
 
 /// Waits for a viewer to come when there was none.

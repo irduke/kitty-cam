@@ -14,9 +14,9 @@ use kittycam::{
 use tokio::{
     join,
     sync::{mpsc, watch},
-    time::timeout,
+    time::{sleep, timeout},
 };
-use video::{brightness, next, probe, rest, size};
+use video::{brightness, brightness_of_each, next, probe, rest, size, skip};
 use watcher::Watcher;
 
 /// Colour bars, brightest at the top left. Camera links often have a & or a $ in them too.
@@ -226,4 +226,74 @@ async fn the_detector_gets_the_same_pictures_about_twice_a_second_while_nobody_w
     for (_, picture) in looked {
         assert!(picture == filmed, "the same bytes");
     }
+
+    // Video starts soon, although it waited.
+    let mut frames = camera.watch(Quality::High);
+    camera.set_watched(Quality::High, true);
+    let asked = Instant::now();
+    assert!(next(&mut frames).await.is_keyframe);
+    assert!(
+        asked.elapsed() < Duration::from_millis(1500),
+        "{:?}",
+        asked.elapsed()
+    );
+}
+
+/// The source reads its picture from a file for every frame, so that what it shows can be changed.
+/// The video waits until no pipe can take more, while the picture is white. Then it turns black,
+/// and nothing white may be seen. At one frame a second every frame is a keyframe, and a flat one is
+/// small enough that a pipe takes it whole or not at all: so one that GStreamer could not yet write
+/// is one that a viewer could show.
+#[tokio::test]
+async fn no_old_picture_is_shown_after_a_long_wait() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let file = dir.path().join("picture");
+    let show = |luma: u8| {
+        let mut picture = vec![luma; 1280 * 720];
+        picture.resize(1280 * 720 * 3 / 2, 128);
+        let new = dir.path().join("new");
+        std::fs::write(&new, picture).unwrap();
+        std::fs::rename(new, &file).unwrap();
+    };
+    show(235);
+    let source = format!(
+        "multifilesrc location={} blocksize=1382400 ! rawvideoparse width=1280 height=720 \
+         format=i420 framerate=30/1 ! clocksync",
+        file.display()
+    );
+    let camera = gstreamer_camera::start_looking_all_day(
+        source.parse().unwrap(),
+        Rotation::None,
+        1,
+        Watcher(|_: &[u8]| Ok(vec![])),
+        watch::Sender::new(vec![]),
+    );
+    camera.set_watched(Quality::Low, true);
+    for quality in [Quality::High, Quality::Low] {
+        next(&mut camera.watch(quality)).await;
+    }
+    for quality in [Quality::High, Quality::Low] {
+        camera.set_watched(quality, false);
+    }
+    sleep(Duration::from_millis(50)).await; // It hears so before the clock moves.
+    // Past the time it films on, with both videos read between the steps.
+    for _ in 0..8 {
+        skip(5).await;
+        sleep(Duration::from_millis(1200)).await;
+    }
+    // About 16 frames of the high one fill its pipe, and twice as many of the low one its own.
+    sleep(Duration::from_secs(30)).await;
+    show(16);
+    sleep(Duration::from_secs(3)).await;
+
+    let see = async |quality| {
+        let mut frames = camera.watch(quality);
+        camera.set_watched(quality, true);
+        for _ in 0..3 {
+            let frame = next(&mut frames).await;
+            let brightest = brightness_of_each(&frame.data)[0];
+            assert!(brightest < 60, "{quality:?}: {brightest}");
+        }
+    };
+    join!(see(Quality::High), see(Quality::Low));
 }
