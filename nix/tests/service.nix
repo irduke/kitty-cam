@@ -1,5 +1,9 @@
 # A phone pairs with the service and watches, and nobody else gets in.
-{ pkgs, module }:
+{
+  pkgs,
+  module,
+  kitty-cam,
+}:
 let
   e2e = pkgs.runCommand "e2e" { } ''
     cp -r ${../../e2e} $out
@@ -64,6 +68,8 @@ pkgs.testers.runNixOSTest {
     ];
     services.kitty-cam = {
       enable = true;
+      # What the check of the package builds. By itself, the module would build it again without tests.
+      package = kitty-cam;
       origin = "http://localhost:443";
       # systemd reads a % itself, and links to network cameras have them.
       camera.source = "videotestsrc is-live=true ${oddName} ! video/x-raw,width=1280,height=720";
