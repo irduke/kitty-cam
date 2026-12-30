@@ -367,107 +367,125 @@ async fn a_box_from_an_earlier_run_does_not_come_back() {
     assert_eq!(*found.borrow(), []);
 }
 
-/// A command for looking only, which takes about ten pictures a second.
-fn take_pictures() -> String {
-    format!("while {}; do sleep 0.1; done", picture("a"))
-}
-
-/// Looks all day with a detector that always sees the cat, and a command to film with that has no
-/// pictures, so that the cat is only seen while nobody watches.
-fn look_all_day(filming: &str, looking: &str) -> (LiveCamera, Receiver<Vec<Cat>>) {
+/// Looks all day with a detector that always sees the cat.
+fn look_all_day(script: &str) -> (LiveCamera, Receiver<Vec<Cat>>) {
     let (send, found) = watch::channel(vec![]);
     let detector = Watcher(|_: &[u8]| a_cat());
-    let camera = command_camera::start_looking_all_day(sh(filming), sh(looking), detector, send);
+    let camera = command_camera::start_looking_all_day(sh(script), detector, send);
     (camera, found)
 }
 
 #[tokio::test]
-async fn looking_all_day_goes_on_before_and_after_somebody_watches() {
-    let (camera, mut found) = look_all_day(&film(), &take_pictures());
-    let mut frames = camera.watch(Quality::High);
-    let mut last = next(&mut frames).await;
-    assert_eq!(*found.borrow(), [], "the service starts by filming");
+async fn one_command_goes_on_through_looking_filming_and_looking_again() {
+    let dir = TempDir::new().unwrap();
+    let runs = dir.path().join("runs");
+    let script = format!(
+        "echo run >>{}; {}",
+        runs.display(),
+        film_and_take_pictures()[2]
+    );
+    let (camera, mut found) = look_all_day(&script);
+    let mut last = next(&mut camera.watch(Quality::High)).await;
 
     for _ in 0..2 {
         rest(&camera).await;
+        // Past the silence that would count against a camera that stopped.
+        for _ in 0..3 {
+            skip(5).await;
+            sleep(Duration::from_millis(500)).await;
+        }
         shows(&mut found, &[CAT]).await;
 
         let mut frames = camera.watch(Quality::High);
         camera.set_watched(Quality::High, true);
         let first = next_within(Duration::from_secs(8), &mut frames).await;
-        assert!(first.is_keyframe && first.timestamp > last.timestamp);
-        shows(&mut found, &[]).await;
+        assert!(first.timestamp > last.timestamp);
+        assert_eq!(*found.borrow(), [CAT], "the box stays");
         last = first;
     }
+    assert_eq!(lines(&runs), 1);
 }
 
 #[tokio::test]
-async fn somebody_who_watches_the_low_quality_ends_the_looking_too() {
-    let (camera, mut found) = look_all_day(&format!("{} >&0 </dev/null", film()), &take_pictures());
-    rest(&camera).await;
-    shows(&mut found, &[CAT]).await;
-    camera.set_watched(Quality::Low, true);
-    next(&mut camera.watch(Quality::Low)).await;
-}
-
-/// Only one can hold the camera, as the lock does here.
-#[tokio::test]
-async fn the_commands_to_film_and_to_look_never_run_at_the_same_time() {
-    let dir = TempDir::new().unwrap();
-    let notes = dir.path().join("notes");
-    let locked = |name: &str, then: &str| {
-        format!(
-            "exec 9>{lock}; flock -n 9 && echo {name} >>{notes} || echo busy >>{notes}
-             sleep 60 >&9 & {then}",
-            lock = dir.path().join("camera").display(),
-            notes = notes.display(),
-        )
+async fn about_two_looks_a_second_are_taken_while_nobody_watches() {
+    let looks = Arc::new(AtomicUsize::new(0));
+    let detector = {
+        let looks = Arc::clone(&looks);
+        Watcher(move |_: &[u8]| {
+            looks.fetch_add(1, Ordering::Relaxed);
+            a_cat()
+        })
     };
-    let (camera, mut found) = look_all_day(
-        &locked("film", &format!("exec {}", film())),
-        &locked("look", &take_pictures()),
-    );
-    let runs = || std::fs::read_to_string(&notes).unwrap_or_default();
+    let looks_in_three_seconds = async || {
+        let before = looks.load(Ordering::Relaxed);
+        sleep(Duration::from_secs(3)).await;
+        looks.load(Ordering::Relaxed) - before
+    };
+    let command = film_and_take_pictures();
+    let found = watch::Sender::new(vec![]);
+    let camera = command_camera::start_looking_all_day(command, detector, found);
     next(&mut camera.watch(Quality::High)).await;
-    for _ in 0..2 {
-        rest(&camera).await;
-        shows(&mut found, &[CAT]).await;
-        camera.set_watched(Quality::High, true);
-        next(&mut camera.watch(Quality::High)).await;
-    }
-    assert_eq!(runs(), "film\nlook\nfilm\nlook\nfilm\n");
-}
+    let watched = looks_in_three_seconds().await;
+    assert!(watched > 15, "{watched} while somebody watches");
 
-#[tokio::test]
-async fn a_looking_command_that_ends_is_started_again() {
-    let dir = TempDir::new().unwrap();
-    let runs = dir.path().join("runs");
-    let looking = format!("echo run >>{}; {}", runs.display(), picture("a"));
-    let (camera, _found) = look_all_day(&film(), &looking);
-    next(&mut camera.watch(Quality::High)).await;
     rest(&camera).await;
-    wait_for(|| (lines(&runs) >= 3).then_some(())).await;
-}
+    let resting = looks_in_three_seconds().await;
+    assert!((4..=9).contains(&resting), "{resting} while nobody does");
 
-#[tokio::test]
-async fn a_looking_command_that_falls_silent_is_started_again() {
-    let dir = TempDir::new().unwrap();
-    let runs = dir.path().join("runs");
-    let looking = format!(
-        "echo run >>{}; {}; exec sleep 60",
-        runs.display(),
-        picture("a")
-    );
-    let (camera, mut found) = look_all_day(&film(), &looking);
-    next(&mut camera.watch(Quality::High)).await;
-    rest(&camera).await;
-    shows(&mut found, &[CAT]).await;
-    let before = lines(&runs);
-    skip(11).await;
-    shows(&mut found, &[]).await;
+    camera.set_watched(Quality::High, true);
     sleep(Duration::from_millis(100)).await;
-    skip(20).await;
-    wait_for(|| (lines(&runs) > before).then_some(())).await;
+    let again = looks_in_three_seconds().await;
+    assert!(again > 15, "{again} when somebody is back");
+}
+
+/// Takes pictures until there is a file called stop, and then does `then`.
+fn pictures_until_told(dir: &Path, then: &str) -> String {
+    format!(
+        "echo run >>{runs}
+         (while [ ! -e {stop} ]; do {picture}; sleep 0.1; done; {then}) &
+         exec {film} 3>&-",
+        runs = dir.join("runs").display(),
+        stop = dir.join("stop").display(),
+        picture = picture("a"),
+        film = film(),
+    )
+}
+
+/// The pictures end or stop, while somebody watches or while nobody does.
+#[tokio::test]
+async fn a_command_without_pictures_is_started_again_once_nobody_watches() {
+    for (then, while_watched) in [
+        ("exit", true),
+        ("exit", false),
+        ("exec sleep 60", true),
+        ("exec sleep 60", false),
+    ] {
+        let dir = TempDir::new().unwrap();
+        let runs = dir.path().join("runs");
+        let stop = || std::fs::write(dir.path().join("stop"), "").unwrap();
+        let (camera, mut found) = look_all_day(&pictures_until_told(dir.path(), then));
+        next(&mut camera.watch(Quality::High)).await;
+        shows(&mut found, &[CAT]).await;
+        if while_watched {
+            stop();
+            for _ in 0..4 {
+                skip(5).await;
+                next(&mut camera.watch(Quality::High)).await;
+            }
+            assert_eq!(lines(&runs), 1, "{then}: the video goes on");
+            rest(&camera).await;
+        } else {
+            rest(&camera).await;
+            assert_eq!(lines(&runs), 1, "{then}");
+            stop();
+            sleep(Duration::from_millis(300)).await;
+            skip(11).await;
+        }
+        sleep(Duration::from_millis(300)).await;
+        // Silence counts from when the camera began to rest.
+        skip(11).await;
+        wait_for(|| (lines(&runs) == 2).then_some(())).await;
+    }
 }
 
 /// Lets a command that keeps failing do so for long enough that its pauses stop growing.
@@ -483,14 +501,13 @@ async fn fail_for_a_long_time() {
 async fn a_broken_camera_that_nobody_watches_is_tried_every_five_minutes() {
     let dir = TempDir::new().unwrap();
     let (notes, working) = (dir.path().join("notes"), dir.path().join("working"));
-    let filming = format!(
-        "test -e {} && exec {}; echo film >>{}",
+    let script = format!(
+        "test -e {} && exec {}; echo run >>{}",
         working.display(),
         film(),
         notes.display()
     );
-    let looking = format!("echo look >>{}", notes.display());
-    let (camera, _found) = look_all_day(&filming, &looking);
+    let (camera, _found) = look_all_day(&script);
     camera.set_watched(Quality::High, false);
     fail_for_a_long_time().await;
 
@@ -502,9 +519,12 @@ async fn a_broken_camera_that_nobody_watches_is_tried_every_five_minutes() {
     wait_for(|| (lines(&notes) == before + 1).then_some(())).await;
     sleep(Duration::from_millis(100)).await;
 
-    // Somebody who comes does not wait for the next try.
-    std::fs::write(&working, "").unwrap();
+    // With somebody watching, the next try comes at once, and then soon.
     camera.set_watched(Quality::High, true);
+    wait_for(|| (lines(&notes) == before + 2).then_some(())).await;
+    sleep(Duration::from_millis(100)).await;
+    std::fs::write(&working, "").unwrap();
+    skip(11).await;
     next_within(Duration::from_secs(8), &mut camera.watch(Quality::High)).await;
 }
 
@@ -512,8 +532,8 @@ async fn a_broken_camera_that_nobody_watches_is_tried_every_five_minutes() {
 async fn a_silent_camera_that_nobody_watches_is_tried_ever_less_often() {
     let dir = TempDir::new().unwrap();
     let runs = dir.path().join("runs");
-    let looking = format!("echo run >>{}; exec sleep 60", runs.display());
-    let (camera, _found) = look_all_day("true", &looking);
+    let script = format!("echo run >>{}; exec sleep 60", runs.display());
+    let (camera, _found) = look_all_day(&script);
     camera.set_watched(Quality::High, false);
     fail_for_a_long_time().await;
     skip(11).await; // The last one is given up.
@@ -524,4 +544,24 @@ async fn a_silent_camera_that_nobody_watches_is_tried_ever_less_often() {
     skip(60).await;
     sleep(Duration::from_millis(200)).await;
     assert_eq!(lines(&runs), before);
+}
+
+#[tokio::test]
+async fn a_camera_whose_detector_has_crashed_rests() {
+    let dir = TempDir::new().unwrap();
+    let runs = dir.path().join("runs");
+    let script = format!(
+        "echo run >>{}; {}",
+        runs.display(),
+        film_and_take_pictures()[2]
+    );
+    let detector = Watcher(|_: &[u8]| panic!("on purpose"));
+    let found = watch::Sender::new(vec![]);
+    let camera = command_camera::start_looking_all_day(sh(&script), detector, found);
+    next(&mut camera.watch(Quality::High)).await;
+    rest(&camera).await;
+    sleep(Duration::from_millis(300)).await;
+    camera.set_watched(Quality::High, true);
+    next(&mut camera.watch(Quality::High)).await;
+    assert_eq!(lines(&runs), 2, "it had stopped");
 }

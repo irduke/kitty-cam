@@ -66,7 +66,8 @@ pub fn start_looking_all_day(
     detector: impl Detector,
     found: watch::Sender<Vec<Cat>>,
 ) -> LiveCamera {
-    start_with_cats(source, rotation, frame_rate, detector, found)
+    let command = command(source, rotation, frame_rate, true);
+    command_camera::start_looking_all_day(command, detector, found)
 }
 
 /// The start of a branch from the `tee`, which keeps only the newest picture.

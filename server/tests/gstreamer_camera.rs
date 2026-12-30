@@ -188,7 +188,7 @@ fn a_source_has_at_least_one_word() {
 }
 
 #[tokio::test]
-async fn the_detector_gets_the_same_pictures_whether_it_films_or_only_looks() {
+async fn the_detector_gets_the_same_pictures_about_twice_a_second_while_nobody_watches() {
     // Nothing moves in it.
     let still = "videotestsrc is-live=true pattern=smpte75 ! video/x-raw,width=1280,height=720";
     let (send, mut pictures) = mpsc::unbounded_channel();
@@ -214,7 +214,7 @@ async fn the_detector_gets_the_same_pictures_whether_it_films_or_only_looks() {
     let filmed = take().await.1;
 
     rest(&camera).await;
-    // Those that were taken while it still filmed.
+    // Those that were taken while it was still watched.
     while timeout(Duration::from_millis(1), take()).await.is_ok() {}
     let mut looked = vec![];
     for _ in 0..4 {

@@ -1,6 +1,10 @@
 //! Has a detector look at the pictures from a pipe, without ever holding up whoever writes them.
 
-use std::{convert::Infallible, future::pending, thread};
+use std::{
+    io::{Error, ErrorKind},
+    thread,
+    time::Duration,
+};
 
 use bytes::Bytes;
 use rustix::process::nice;
@@ -8,12 +12,20 @@ use tokio::{
     io::{AsyncRead, AsyncReadExt},
     runtime::Handle,
     sync::watch,
+    time::{Instant, sleep_until},
 };
 
 use super::{Cat, Detector, PICTURE_BYTES, lookout::Lookout};
 
 /// How much the detector gives way to the rest of the machine.
 const NICENESS: i32 = 10;
+
+/// While no video is wanted, one look in this time is enough, which saves processor time. Of five
+/// pictures a second it takes about two.
+const RESTING_GAP: Duration = Duration::from_millis(400);
+/// How long there may be no picture before the camera counts as stopped, while nothing else shows
+/// that it works.
+const LONGEST_SILENCE: Duration = Duration::from_secs(10);
 
 /// What the detector is to look at next.
 #[derive(Clone, Default)]
@@ -38,19 +50,87 @@ impl Watching {
         Self { latest, found }
     }
 
-    /// Reads pictures from `output` for the detector, which takes the newest whenever it is free.
-    /// Goes on until dropped, and then there are no cats.
-    pub async fn watch(&self, mut output: impl AsyncRead + Unpin) -> Infallible {
+    /// Reads pictures from `output` for the detector, which takes the newest whenever it is free,
+    /// and less often while `resting`, which is while no video is wanted. Goes on until dropped,
+    /// or until the pictures have ended or stayed away for too long while resting, and then there
+    /// are no cats. Returns what was wrong, and when the last picture came.
+    pub async fn watch(
+        &self,
+        output: impl AsyncRead + Unpin,
+        resting: watch::Receiver<bool>,
+    ) -> (Error, Instant) {
         let _until_dropped = GiveUp(self);
-        loop {
-            let mut picture = vec![0; PICTURE_BYTES];
-            if output.read_exact(&mut picture).await.is_err() {
-                // There will be no more.
-                pending::<()>().await;
+        let came = watch::Sender::new(Instant::now());
+        let problem = tokio::select! {
+            problem = async {
+                let problem = self.pass_on(output, &came, &resting).await;
+                // While there is video, it shows that the camera works.
+                until(resting.clone(), true).await;
+                problem
+            } => problem,
+            () = silence(came.subscribe(), resting.clone()) => {
+                Error::new(ErrorKind::TimedOut, "no pictures for cats for too long")
             }
-            let picture = Some(picture.into());
-            self.latest.send_modify(|latest| latest.picture = picture);
+        };
+        let last = *came.borrow();
+        (problem, last)
+    }
+
+    /// Hands the pictures on to the detector until there is a problem with them.
+    async fn pass_on(
+        &self,
+        mut output: impl AsyncRead + Unpin,
+        came: &watch::Sender<Instant>,
+        resting: &watch::Receiver<bool>,
+    ) -> Error {
+        let mut next_look = Instant::now();
+        loop {
+            // All are read, also when not all are looked at, so that the one looked at is new.
+            let mut picture = vec![0; PICTURE_BYTES];
+            if let Err(problem) = output.read_exact(&mut picture).await {
+                return problem;
+            }
+            let now = Instant::now();
+            came.send_replace(now);
+            if !*resting.borrow() || now >= next_look {
+                next_look = now + RESTING_GAP;
+                let picture = Some(picture.into());
+                self.latest.send_modify(|latest| latest.picture = picture);
+            }
         }
+    }
+
+    /// Whether the detector has crashed, after which nobody looks at pictures any more.
+    pub fn has_stopped(&self) -> bool {
+        self.latest.is_closed()
+    }
+
+    /// Waits until it has.
+    pub async fn stopped(&self) {
+        self.latest.closed().await;
+    }
+}
+
+/// Waits until there has been no picture for too long while `resting`, counted from when that
+/// began at the earliest.
+async fn silence(came: watch::Receiver<Instant>, resting: watch::Receiver<bool>) {
+    loop {
+        until(resting.clone(), true).await;
+        let since = Instant::now();
+        while *resting.borrow() {
+            let due = since.max(*came.borrow()) + LONGEST_SILENCE;
+            if due <= Instant::now() {
+                return;
+            }
+            sleep_until(due).await;
+        }
+    }
+}
+
+async fn until(mut answer: watch::Receiver<bool>, awaited: bool) {
+    if answer.wait_for(|answer| *answer == awaited).await.is_err() {
+        // Whoever asks has gone, and this with it.
+        std::future::pending().await
     }
 }
 

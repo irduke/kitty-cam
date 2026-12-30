@@ -80,7 +80,8 @@ pub async fn rest(camera: &dyn Camera) {
     film_for(camera, Quality::High, 25).await;
     for _ in 0..3 {
         skip(5).await;
-        sleep(Duration::from_millis(100)).await;
+        // Long enough for another of the pictures that cats are looked for in.
+        sleep(Duration::from_millis(300)).await;
     }
 }
 
