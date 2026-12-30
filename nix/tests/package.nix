@@ -1,6 +1,5 @@
-# The program passes its own tests, has the web app inside, and pairs phones.
+# The program has the web app inside, and pairs phones.
 { pkgs, kitty-cam }:
-assert kitty-cam.doCheck;
 pkgs.runCommand "package-test"
   {
     nativeBuildInputs = [

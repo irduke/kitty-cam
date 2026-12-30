@@ -24,6 +24,7 @@
           module = self.nixosModules.default;
         in
         {
+          server = import ./nix/tests/server.nix { inherit pkgs kitty-cam; };
           package = import ./nix/tests/package.nix { inherit pkgs kitty-cam; };
           camera = import ./nix/tests/camera.nix { inherit pkgs module; };
         }
