@@ -16,7 +16,7 @@ use tokio::{
     sync::{mpsc, watch},
     time::timeout,
 };
-use video::{brightness, next, probe, size};
+use video::{brightness, next, probe, rest, size};
 use watcher::Watcher;
 
 /// Colour bars, brightest at the top left. Camera links often have a & or a $ in them too.
@@ -184,5 +184,46 @@ async fn cats_are_looked_for_about_five_times_a_second() {
 fn a_source_has_at_least_one_word() {
     for nothing in ["", "  ", "\n"] {
         assert!(nothing.parse::<Source>().is_err(), "{nothing:?}");
+    }
+}
+
+#[tokio::test]
+async fn the_detector_gets_the_same_pictures_whether_it_films_or_only_looks() {
+    // Nothing moves in it.
+    let still = "videotestsrc is-live=true pattern=smpte75 ! video/x-raw,width=1280,height=720";
+    let (send, mut pictures) = mpsc::unbounded_channel();
+    let detector = Watcher(move |picture: &[u8]| {
+        let _ = send.send((Instant::now(), picture.to_vec()));
+        Ok(vec![Sighting {
+            cat: SOMEWHERE,
+            score: 1.0,
+        }])
+    });
+    let camera = gstreamer_camera::start_looking_all_day(
+        still.parse().unwrap(),
+        Rotation::Half,
+        30,
+        detector,
+        watch::Sender::new(vec![]),
+    );
+    let mut take = async || {
+        let picture = timeout(Duration::from_secs(30), pictures.recv()).await;
+        picture.expect("a picture in time").unwrap()
+    };
+    next(&mut camera.watch(Quality::High)).await;
+    let filmed = take().await.1;
+
+    rest(&camera).await;
+    // Those that were taken while it still filmed.
+    while timeout(Duration::from_millis(1), take()).await.is_ok() {}
+    let mut looked = vec![];
+    for _ in 0..4 {
+        looked.push(take().await);
+    }
+    // About twice a second. A busy machine may catch up a little.
+    let lasted = looked[3].0 - looked[1].0;
+    assert!(lasted > Duration::from_millis(700), "{lasted:?}");
+    for (_, picture) in looked {
+        assert!(picture == filmed, "the same bytes");
     }
 }

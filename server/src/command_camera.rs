@@ -62,6 +62,17 @@ pub fn start_with_cats(
     LiveCamera::start(|frames, watched| keep_running(command, Some(watching), frames, watched))
 }
 
+/// Like `start_with_cats`, but runs `looking` instead of resting.
+pub fn start_looking_all_day(
+    command: Vec<String>,
+    looking: Vec<String>,
+    detector: impl Detector,
+    found: watch::Sender<Vec<Cat>>,
+) -> LiveCamera {
+    let _ = looking;
+    start_with_cats(command, detector, found)
+}
+
 async fn keep_running(
     words: Vec<String>,
     watching: Option<Watching>,

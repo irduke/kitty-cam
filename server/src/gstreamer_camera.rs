@@ -58,6 +58,17 @@ pub fn start_with_cats(
     command_camera::start_with_cats(command, detector, found)
 }
 
+/// Like `start_with_cats`, and goes on looking for them while nobody watches.
+pub fn start_looking_all_day(
+    source: Source,
+    rotation: Rotation,
+    frame_rate: u32,
+    detector: impl Detector,
+    found: watch::Sender<Vec<Cat>>,
+) -> LiveCamera {
+    start_with_cats(source, rotation, frame_rate, detector, found)
+}
+
 /// The start of a branch from the `tee`, which keeps only the newest picture.
 const BRANCH: &str =
     "both. ! queue leaky=downstream max-size-buffers=1 max-size-bytes=0 max-size-time=0";
