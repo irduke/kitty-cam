@@ -8,8 +8,8 @@ import { test as base, type Browser, expect, type Page } from '@playwright/test'
 
 const program = '../server/target/release/kittycam';
 
-/** A running Pi with its own data, controlled the way its owner would. */
-export class Pi {
+/** A running server with its own data, controlled the way its owner would. */
+export class Server {
   private process?: ChildProcess;
 
   constructor(
@@ -87,8 +87,8 @@ export class Phone {
     return Phone.create(await (await browser.newContext()).newPage());
   }
 
-  async pair(pi: Pick<Pi, 'pairingLink'>, name: string) {
-    await this.page.goto(await pi.pairingLink());
+  async pair(server: Pick<Server, 'pairingLink'>, name: string) {
+    await this.page.goto(await server.pairingLink());
     await this.page.getByLabel('Phone name').fill(name);
     await this.page.getByRole('button', { name: 'Pair this phone' }).click();
     await expect(this.page.getByLabel('Phone name')).toBeHidden();
@@ -96,9 +96,9 @@ export class Phone {
 }
 
 interface Fixtures {
-  /** Whether the Pi looks for cats. Its test pattern always holds one. */
+  /** Whether the server looks for cats. Its test pattern always holds one. */
   detectsCats: boolean;
-  pi: Pi;
+  server: Server;
   /** A phone that has never been paired. */
   newPhone: Phone;
   /** A phone that is paired and logged in, showing the live video. */
@@ -107,18 +107,18 @@ interface Fixtures {
 
 export const test = base.extend<Fixtures>({
   detectsCats: [false, { option: true }],
-  pi: async ({ detectsCats }, use, testInfo) => {
+  server: async ({ detectsCats }, use, testInfo) => {
     const dataDir = await mkdtemp(join(tmpdir(), 'kittycam-'));
-    const pi = new Pi(dataDir, 18080 + testInfo.parallelIndex, detectsCats);
-    await pi.switchOn();
-    await use(pi);
-    await pi.switchOff();
+    const server = new Server(dataDir, 18080 + testInfo.parallelIndex, detectsCats);
+    await server.switchOn();
+    await use(server);
+    await server.switchOff();
     await rm(dataDir, { recursive: true });
   },
-  baseURL: async ({ pi }, use) => use(pi.origin),
+  baseURL: async ({ server }, use) => use(server.origin),
   newPhone: async ({ page }, use) => use(await Phone.create(page)),
-  phone: async ({ pi, newPhone }, use) => {
-    await newPhone.pair(pi, 'My iPhone');
+  phone: async ({ server, newPhone }, use) => {
+    await newPhone.pair(server, 'My iPhone');
     await use(newPhone);
   },
 });

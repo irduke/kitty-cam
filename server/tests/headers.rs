@@ -1,12 +1,12 @@
 mod support;
 
-use support::Pi;
+use support::Server;
 
 #[tokio::test]
 async fn every_response_carries_the_security_headers() {
-    let pi = Pi::start().await;
+    let server = Server::start().await;
     for path in ["/", "/api/status", "/api/nope", "/nope.js"] {
-        let headers = pi.get(path).await.headers;
+        let headers = server.get(path).await.headers;
         let header = |name: &str| {
             let value = headers
                 .get(name)

@@ -1,6 +1,6 @@
 import type { Locator, Page } from '@playwright/test';
 import { seesMovingPicture } from './moving-picture';
-import { expect, test } from './pi';
+import { expect, test } from './server';
 
 interface Cat { x: number; y: number; width: number; height: number }
 
@@ -52,7 +52,7 @@ const placesOf = (elements: Locator) =>
     return { left, top, right, bottom, text: element.textContent };
   }));
 
-test.describe('when the Pi looks for cats', () => {
+test.describe('when the server looks for cats', () => {
   test.use({ detectsCats: true });
 
   test('the cat has a box at its place in the picture, however the phone is held', async ({ phone: { page } }) => {
@@ -66,9 +66,9 @@ test.describe('when the Pi looks for cats', () => {
     expect(order, 'from back to front').toEqual(['video', 'svg', 'main']);
   });
 
-  test('the box goes soon after the Pi freezes, before the video counts as lost', async ({ pi, phone: { page } }) => {
+  test('the box goes soon after the server freezes, before the video counts as lost', async ({ server, phone: { page } }) => {
     await seesBoxesAround(page, [PRETEND_CAT]);
-    pi.freeze();
+    server.freeze();
     const notice = await page.waitForFunction(() => {
       const isGone = !document.querySelector('#cats rect');
       return isGone && { text: document.querySelector('[role=alert]')!.textContent };
@@ -87,12 +87,12 @@ test.describe('when the Pi looks for cats', () => {
     await saver.click();
     await expect(page.getByRole('button', { name: 'Open with Face ID' })).toBeVisible();
     await expect(boxes(page)).toHaveCount(0);
-    await page.waitForTimeout(500); // The Pi may still say where the cat is.
+    await page.waitForTimeout(500); // The server may still say where the cat is.
     await expect(boxes(page)).toHaveCount(0);
   });
 });
 
-test('there is no box while the Pi does not look for cats', async ({ phone: { page } }) => {
+test('there is no box while the server does not look for cats', async ({ phone: { page } }) => {
   await seesMovingPicture(page, 5000);
   await page.waitForTimeout(1000); // Time enough for five reports.
   await expect(boxes(page)).toHaveCount(0);
@@ -115,7 +115,7 @@ test('labels stay readable at the edges of the picture', async ({ phone: { page 
   }
 });
 
-/** From the next page on, plays the part of a Pi that sees `cats`. */
+/** From the next page on, plays the part of a server that sees `cats`. */
 async function pretendsToSee(page: Page, cats: Cat[]) {
   await page.addInitScript((message) => {
     const create = RTCPeerConnection.prototype.createDataChannel;

@@ -1,12 +1,12 @@
 import { seesMovingPicture } from './moving-picture';
-import { expect, test } from './pi';
+import { expect, test } from './server';
 
 const open = { name: 'Open with Face ID' };
 
-test('there is no video without a login', async ({ pi, newPhone, request }) => {
+test('there is no video without a login', async ({ server, newPhone, request }) => {
   await newPhone.page.goto('/');
   await expect(newPhone.page.getByRole('button', open)).toBeVisible();
-  const response = await request.post(`${pi.origin}/api/stream`, {
+  const response = await request.post(`${server.origin}/api/stream`, {
     headers: { 'Content-Type': 'application/sdp' },
     data: 'v=0',
   });
@@ -37,10 +37,10 @@ test('a phone that was never paired cannot log in', async ({ newPhone }) => {
   await expect(newPhone.page.getByText('To pair, scan a pairing code.')).toBeVisible();
 });
 
-test('the login survives a restart of the Pi', async ({ pi, phone }) => {
+test('the login survives a restart of the server', async ({ server, phone }) => {
   await seesMovingPicture(phone.page, 5000);
-  await pi.switchOff();
-  await pi.switchOn();
+  await server.switchOff();
+  await server.switchOn();
   await phone.page.reload();
   await seesMovingPicture(phone.page, 5000);
 });
