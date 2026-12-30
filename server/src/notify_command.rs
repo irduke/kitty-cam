@@ -84,7 +84,7 @@ impl Desk {
     }
 }
 
-fn summary(deliveries: &[Delivery]) -> String {
+pub(crate) fn summary(deliveries: &[Delivery]) -> String {
     if deliveries.is_empty() {
         return "no phone has notifications on".into();
     }

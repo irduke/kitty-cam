@@ -82,8 +82,8 @@ in
       default = false;
       description = ''
         Look for cats also while nobody watches, without making video, about twice a second. The
-        camera is then on all day. The pictures stay in memory, and are not kept. Needs
-        `detectCats`.
+        camera is then on all day. The pictures stay in memory, and are not kept. A notification
+        says when a cat comes, to the phones that have notifications on. Needs `detectCats`.
       '';
     };
 

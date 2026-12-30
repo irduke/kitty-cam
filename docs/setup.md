@@ -54,6 +54,9 @@ well. The camera is then on all day, about two pictures a second are looked at, 
 and they stay in memory. It takes processor time all day, so the server gets warmer. Watch how warm
 it gets, and give a small one a heatsink.
 
+With `lookAllDay`, the phones with [notifications](#5-get-notifications) on also get "Cat spotted" when a
+cat comes, and again only after no cat has been seen for 10 minutes.
+
 After rebuilding, put the secret link that keeps your name up to date in
 `/var/lib/kittycam/environment`, which stays out of the Nix store. Create it as root, for example
 with `sudo nano /var/lib/kittycam/environment`:
@@ -151,6 +154,7 @@ Automated tests cannot cover these.
 - [ ] With `detectCats`, the box fits the cat with the phone upright, sideways and zoomed in
 - [ ] With `lookAllDay`, after hours unwatched the video starts within about a second, with the
       time of now on the clock, and the server is not too warm
+- [ ] With `lookAllDay`, a cat that comes sends one "Cat spotted", and no second one while it stays
 - [ ] In Low Power Mode the video plays, or "Tap to play" works
 - [ ] After a phone call, or switching apps, the video continues
 - [ ] After pulling the server's power, it all comes back within a few minutes
