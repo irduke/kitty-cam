@@ -442,10 +442,11 @@ async fn about_two_looks_a_second_are_taken_while_nobody_watches() {
 fn pictures_until_told(dir: &Path, then: &str) -> String {
     format!(
         "echo run >>{runs}
-         (while [ ! -e {stop} ]; do {picture}; sleep 0.1; done; {then}) &
+         (while [ ! -e {stop} ]; do {picture}; sleep 0.1; done; : >{stopped}; {then}) &
          exec {film} 3>&-",
         runs = dir.join("runs").display(),
         stop = dir.join("stop").display(),
+        stopped = dir.join("stopped").display(),
         picture = picture("a"),
         film = film(),
     )
@@ -462,12 +463,15 @@ async fn a_command_without_pictures_is_started_again_once_nobody_watches() {
     ] {
         let dir = TempDir::new().unwrap();
         let runs = dir.path().join("runs");
-        let stop = || std::fs::write(dir.path().join("stop"), "").unwrap();
+        let stop = async || {
+            std::fs::write(dir.path().join("stop"), "").unwrap();
+            wait_for(|| dir.path().join("stopped").exists().then_some(())).await;
+        };
         let (camera, mut found) = look_all_day(&pictures_until_told(dir.path(), then));
         next(&mut camera.watch(Quality::High)).await;
         shows(&mut found, &[CAT]).await;
         if while_watched {
-            stop();
+            stop().await;
             for _ in 0..4 {
                 skip(5).await;
                 next(&mut camera.watch(Quality::High)).await;
@@ -477,14 +481,15 @@ async fn a_command_without_pictures_is_started_again_once_nobody_watches() {
         } else {
             rest(&camera).await;
             assert_eq!(lines(&runs), 1, "{then}");
-            stop();
+            stop().await;
             sleep(Duration::from_millis(300)).await;
             skip(11).await;
         }
         sleep(Duration::from_millis(300)).await;
         // Silence counts from when the camera began to rest.
         skip(11).await;
-        wait_for(|| (lines(&runs) == 2).then_some(())).await;
+        // A command that ends at once may have been tried more than once by now.
+        wait_for(|| (lines(&runs) >= 2).then_some(())).await;
     }
 }
 
