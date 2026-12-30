@@ -17,10 +17,9 @@ package and the NixOS module.
   adapter, and every adapter passes the same tests. The clock and the router have small interfaces
   with fakes.
 - No cloud-hosted software handles video or logins.
-- Work on a side branch. Merge with a pull request whose `test` workflow passed on its last commit and
-  that has no conflicts. If `main` has changed the same part since, update it and check again. Only
-  `.md` changes have no checks, and need none.
-- Never force-push `main`.
+- Work on a side branch. GitHub merges a pull request only by squashing, and only when its `ci` check is
+  green. If `main` has changed the same part since, update it and check again. With only `.md` changes,
+  `ci` skips the slow jobs.
 - The owner is the author of every commit, Claude is the co-author. In a new clone, run
   `git config author.name "Isaac Duke"` and
   `git config author.email "89865565+irduke@users.noreply.github.com"`.
