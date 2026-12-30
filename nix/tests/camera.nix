@@ -30,22 +30,9 @@ let
       frameRate = 15;
     }).environment;
 
-  looksForCats =
+  catDetection =
     settings:
-    (machineWith settings).config.systemd.services.kittycam.environment.KITTYCAM_DETECT_CATS;
-
-  looksAllDay =
-    settings:
-    (machineWith settings).config.systemd.services.kittycam.environment.KITTYCAM_LOOK_ALL_DAY;
-
-  # What the machine says is wrong with its settings.
-  complaints =
-    settings:
-    map (assertion: assertion.message) (
-      lib.filter (
-        assertion: !assertion.assertion && lib.hasInfix "kitty-cam" assertion.message
-      ) (machineWith settings).config.assertions
-    );
+    (machineWith settings).config.systemd.services.kittycam.environment.KITTYCAM_CAT_DETECTION;
 
   sourceCheck =
     source:
@@ -74,9 +61,8 @@ in
 assert
   lib.attrNames options == [
     "camera"
-    "detectCats"
+    "catDetection"
     "enable"
-    "lookAllDay"
     "notifiers"
     "origin"
     "package"
@@ -110,22 +96,13 @@ assert !evaluates { frameRate = 0; };
 assert chosen.KITTYCAM_CAMERA == lib.replaceStrings [ "%" ] [ "%%" ] link;
 assert chosen.KITTYCAM_CAMERA_ROTATION == "180";
 assert chosen.KITTYCAM_CAMERA_FRAME_RATE == "15";
-assert looksForCats { } == "false";
-assert looksForCats { detectCats = true; } == "true";
-assert looksAllDay { } == "false";
-assert looksAllDay {
-  detectCats = true;
-  lookAllDay = true;
-} == "true";
-assert
-  complaints {
-    detectCats = true;
-    lookAllDay = true;
-  } == [ ];
-assert
-  complaints { lookAllDay = true; } == [
-    "services.kitty-cam.lookAllDay needs services.kitty-cam.detectCats."
-  ];
+assert catDetection { } == "off";
+assert lib.all (value: catDetection { catDetection = value; } == value) [
+  "off"
+  "while-watched"
+  "all-day"
+];
+assert !options.catDetection.type.check "always";
 pkgs.runCommand "camera-test"
   {
     accepted = map sourceCheck accepted;

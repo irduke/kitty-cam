@@ -53,7 +53,7 @@ const placesOf = (elements: Locator) =>
   }));
 
 test.describe('when the server looks for cats', () => {
-  test.use({ detectsCats: true });
+  test.use({ catDetection: 'while-watched' });
 
   test('the cat has a box at its place in the picture, however the phone is held', async ({ phone: { page } }) => {
     for (const size of [PORTRAIT, LANDSCAPE, PORTRAIT]) {

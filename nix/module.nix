@@ -71,19 +71,19 @@ in
       description = "Address that phones open the app at. Passkeys only work there.";
     };
 
-    detectCats = lib.mkOption {
-      type = lib.types.bool;
-      default = false;
-      description = "Look for cats while filming, and draw boxes around them on the phones.";
-    };
-
-    lookAllDay = lib.mkOption {
-      type = lib.types.bool;
-      default = false;
+    catDetection = lib.mkOption {
+      type = lib.types.enum [
+        "off"
+        "while-watched"
+        "all-day"
+      ];
+      default = "off";
       description = ''
-        Look for cats also while nobody watches, without making video, about twice a second. The
-        camera is then on all day. The pictures stay in memory, and are not kept. A notification
-        says when a cat comes, to the phones that have notifications on. Needs `detectCats`.
+        When to look for cats. `while-watched` looks while somebody watches, and draws boxes around
+        them on the phones. `all-day` also looks while nobody watches, without making video, about
+        twice a second, and sends a notification when a cat comes, to the phones that have
+        notifications on. The camera is then on all day. The pictures stay in memory, and are not
+        kept.
       '';
     };
 
@@ -131,12 +131,6 @@ in
   };
 
   config = lib.mkIf cfg.enable {
-    assertions = [
-      {
-        assertion = cfg.lookAllDay -> cfg.detectCats;
-        message = "services.kitty-cam.lookAllDay needs services.kitty-cam.detectCats.";
-      }
-    ];
     system.checks = [ sourceCheck ];
     environment.systemPackages = [ cfg.package ];
     systemd.packages = [ cfg.package ];
@@ -161,8 +155,7 @@ in
         KITTYCAM_CAMERA = lib.replaceStrings [ "%" ] [ "%%" ] cfg.camera.source;
         KITTYCAM_CAMERA_ROTATION = toString cfg.camera.rotation;
         KITTYCAM_CAMERA_FRAME_RATE = toString cfg.camera.frameRate;
-        KITTYCAM_DETECT_CATS = lib.boolToString cfg.detectCats;
-        KITTYCAM_LOOK_ALL_DAY = lib.boolToString cfg.lookAllDay;
+        KITTYCAM_CAT_DETECTION = cfg.catDetection;
       }
       // gstreamerEnvironment;
       path = [ gst.gstreamer ];

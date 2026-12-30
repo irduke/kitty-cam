@@ -145,50 +145,33 @@ fn unusable_camera_settings_are_refused() {
 }
 
 #[test]
-fn detecting_cats_is_an_option_that_the_environment_can_also_turn_off() {
+fn cat_detection_takes_three_values_and_refuses_any_other() {
     let dir = TempDir::new().unwrap();
-    let mut asked = service(dir.path());
-    asked.arg("--detect-cats");
-    stop(&mut start(&mut asked));
-    for answer in ["true", "false"] {
+    for value in ["off", "while-watched", "all-day"] {
         let mut asked = service(dir.path());
-        asked.env("KITTYCAM_DETECT_CATS", answer);
+        asked.args(["--cat-detection", value]);
+        stop(&mut start(&mut asked));
+        let mut asked = service(dir.path());
+        asked.env("KITTYCAM_CAT_DETECTION", value);
         stop(&mut start(&mut asked));
     }
-}
 
-#[test]
-fn looking_all_day_needs_cats_to_be_looked_for() {
-    let dir = TempDir::new().unwrap();
-    let mut without = service(dir.path());
-    without.arg("--look-all-day");
-    let mut turned_off = service(dir.path());
-    turned_off
-        .env("KITTYCAM_DETECT_CATS", "false")
-        .env("KITTYCAM_LOOK_ALL_DAY", "true");
-    for mut asked in [without, turned_off] {
+    let mut option = service(dir.path());
+    option.args(["--cat-detection", "always"]);
+    let mut environment = service(dir.path());
+    environment.env("KITTYCAM_CAT_DETECTION", "true");
+    for mut asked in [option, environment] {
         let output = asked.output().unwrap();
         assert!(!output.status.success());
         let text = String::from_utf8(output.stderr).unwrap();
-        assert!(text.contains("needs --detect-cats"), "{text}");
+        assert!(text.contains("'--cat-detection <"), "{text}");
     }
-
-    // The module sets both, also when neither is wanted.
-    let mut neither = service(dir.path());
-    neither
-        .env("KITTYCAM_DETECT_CATS", "false")
-        .env("KITTYCAM_LOOK_ALL_DAY", "false");
-    stop(&mut start(&mut neither));
-    // The test pattern has no camera to keep on.
-    let mut both = service(dir.path());
-    both.args(["--detect-cats", "--look-all-day"]);
-    stop(&mut start(&mut both));
 }
 
 /// A camera that fails is otherwise left alone until somebody watches.
 #[test]
 fn a_camera_that_looks_all_day_is_tried_again_while_nobody_watches() {
-    for (answer, tried_again) in [("false", false), ("true", true)] {
+    for (detection, tried_again) in [("off", false), ("while-watched", false), ("all-day", true)] {
         let dir = TempDir::new().unwrap();
         let runs = dir.path().join("runs");
         let stand_in = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/stand-in");
@@ -198,8 +181,7 @@ fn a_camera_that_looks_all_day_is_tried_again_while_nobody_watches() {
                 .env("PATH", path)
                 .env("STAND_IN_RUNS", &runs)
                 .env("KITTYCAM_CAMERA", "videotestsrc")
-                .env("KITTYCAM_DETECT_CATS", "true")
-                .env("KITTYCAM_LOOK_ALL_DAY", answer),
+                .env("KITTYCAM_CAT_DETECTION", detection),
         );
         let count = || fs::read_to_string(&runs).map_or(0, |runs| runs.lines().count());
         let waiting = Instant::now();
@@ -207,7 +189,7 @@ fn a_camera_that_looks_all_day_is_tried_again_while_nobody_watches() {
             sleep(Duration::from_millis(100));
         }
         stop(&mut service);
-        assert_eq!(count() >= 3, tried_again, "{answer}: {}", count());
+        assert_eq!(count() >= 3, tried_again, "{detection}: {}", count());
     }
 }
 

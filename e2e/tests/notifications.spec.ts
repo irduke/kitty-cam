@@ -102,7 +102,7 @@ test('the bell follows the settings of the phone, also on a small one, while the
 });
 
 test.describe('when the server looks for cats', () => {
-  test.use({ detectsCats: true });
+  test.use({ catDetection: 'while-watched' });
 
   test('a cat that comes sends one notification, if cats are looked for all day', async ({ server, newPhone, pushService }) => {
     const { page } = newPhone;
@@ -110,17 +110,17 @@ test.describe('when the server looks for cats', () => {
     await newPhone.pair(server, 'My iPhone');
     await bell(page).click();
     await expect(bell(page)).toBeChecked();
-    const restart = async (looksAllDay: boolean) => {
+    const restart = async (catDetection: typeof server.catDetection) => {
       await server.switchOff();
-      server.looksAllDay = looksAllDay;
+      server.catDetection = catDetection;
       await server.switchOn();
     };
 
-    await restart(false);
+    await restart('while-watched');
     await page.waitForTimeout(3000); // Time enough for a visit to start.
     expect(pushService.takeReceived()).toEqual([]);
 
-    await restart(true);
+    await restart('all-day');
     const received: string[] = [];
     await expect.poll(() => {
       received.push(...pushService.takeReceived());
