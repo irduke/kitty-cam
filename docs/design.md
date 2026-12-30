@@ -75,7 +75,6 @@ between phone and server, and no cloud software handles it.
   1 to 10 minutes, as if somebody watched, and gives nobody a picture. A new request replaces the
   time left. It uses a third socket, which understands only this, open to the same users. Apart
   from root, they share a limit of 20 at once and then one a minute.
-
 - **Cats all day (12).** With `--look-all-day`, which needs `--detect-cats`, the camera's command
   never stops, so nothing is closed and opened when somebody comes or goes. The camera is then on all
   day. While nobody watches, the video is not read, so its encoders wait, and the detector looks at

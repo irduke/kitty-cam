@@ -16,6 +16,7 @@ use tokio::{
 };
 
 use super::{Cat, Detector, PICTURE_BYTES, lookout::Lookout};
+use crate::{camera::LONGEST_SILENCE, wanted::until_told};
 
 /// How much the detector gives way to the rest of the machine.
 const NICENESS: i32 = 10;
@@ -23,9 +24,6 @@ const NICENESS: i32 = 10;
 /// While no video is wanted, one look in this time is enough, which saves processor time. Of five
 /// pictures a second it takes about two.
 const RESTING_GAP: Duration = Duration::from_millis(400);
-/// How long there may be no picture before the camera counts as stopped, while nothing else shows
-/// that it works.
-const LONGEST_SILENCE: Duration = Duration::from_secs(10);
 
 /// What the detector is to look at next.
 #[derive(Clone, Default)]
@@ -65,7 +63,7 @@ impl Watching {
             problem = async {
                 let problem = self.pass_on(output, &came, &resting).await;
                 // While there is video, it shows that the camera works.
-                until(resting.clone(), true).await;
+                until_told(&resting, true).await;
                 problem
             } => problem,
             () = silence(came.subscribe(), resting.clone()) => {
@@ -115,7 +113,7 @@ impl Watching {
 /// began at the earliest.
 async fn silence(came: watch::Receiver<Instant>, resting: watch::Receiver<bool>) {
     loop {
-        until(resting.clone(), true).await;
+        until_told(&resting, true).await;
         let since = Instant::now();
         while *resting.borrow() {
             let due = since.max(*came.borrow()) + LONGEST_SILENCE;
@@ -124,13 +122,6 @@ async fn silence(came: watch::Receiver<Instant>, resting: watch::Receiver<bool>)
             }
             sleep_until(due).await;
         }
-    }
-}
-
-async fn until(mut answer: watch::Receiver<bool>, awaited: bool) {
-    if answer.wait_for(|answer| *answer == awaited).await.is_err() {
-        // Whoever asks has gone, and this with it.
-        std::future::pending().await
     }
 }
 

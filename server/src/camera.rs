@@ -50,6 +50,9 @@ impl<T> Feeds<T> {
     }
 }
 
+/// How long nothing may come from a camera before it counts as stopped.
+pub const LONGEST_SILENCE: Duration = Duration::from_secs(10);
+
 /// About a second of video.
 const FRAMES_KEPT: usize = 30;
 

@@ -128,12 +128,14 @@ impl CameraOptions {
                 });
                 if let Some(detector) = detector {
                     let (found, cats) = watch::channel(vec![]);
-                    let start = if self.look_all_day {
-                        gstreamer_camera::start_looking_all_day
-                    } else {
-                        gstreamer_camera::start_with_cats
-                    };
-                    let camera = start(source, rotation, frame_rate, detector, found);
+                    let camera = gstreamer_camera::start_with_cats(
+                        source,
+                        rotation,
+                        frame_rate,
+                        detector,
+                        found,
+                        self.look_all_day,
+                    );
                     (Arc::new(camera), cats)
                 } else {
                     let camera = gstreamer_camera::start(source, rotation, frame_rate);
