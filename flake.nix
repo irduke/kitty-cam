@@ -29,7 +29,7 @@
         }
         # GitHub's ARM machines cannot run virtual machines.
         // lib.optionalAttrs pkgs.stdenv.hostPlatform.isx86_64 {
-          service = import ./nix/tests/service.nix { inherit pkgs module; };
+          service = import ./nix/tests/service.nix { inherit pkgs module kitty-cam; };
         }
       );
     };
