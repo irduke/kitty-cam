@@ -252,7 +252,7 @@ async fn no_old_picture_is_shown_after_a_long_wait() {
     let file = dir.path().join("picture");
     let show = |luma: u8| {
         let mut picture = vec![luma; 1280 * 720];
-        for (index, pixel) in picture[..1280 * 112].iter_mut().enumerate() {
+        for (index, pixel) in picture[..1280 * 48].iter_mut().enumerate() {
             let (row, column) = (index / 1280 / 16, index % 1280 / 16);
             // Blocks in no order that could be compressed well.
             if (row * 80 + column).wrapping_mul(2_654_435_761) >> 20 & 1 == 1 {
