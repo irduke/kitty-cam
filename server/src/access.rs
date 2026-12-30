@@ -43,7 +43,7 @@ pub type Clock = Arc<dyn Fn() -> Moment + Send + Sync>;
 #[derive(Clone, Copy, Debug)]
 pub struct Moment {
     /// For what must still be right after a restart. It can jump when the clock is set, which
-    /// happens after every start of a Pi without a battery.
+    /// happens after every start of a server whose clock has no battery.
     pub date: SystemTime,
     /// For everything else. It never jumps.
     pub elapsed: Instant,

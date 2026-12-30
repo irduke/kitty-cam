@@ -19,7 +19,7 @@ import { createQualityChoice } from './quality';
 import { saveFile } from './save-file';
 import { createScreen } from './screen';
 import { takeSnapshot } from './snapshot';
-import { fetchPiState } from './status';
+import { fetchServerState } from './status';
 import { videoOpener } from './video-opener';
 import { onWake, pauseUntilWoken } from './wake';
 
@@ -32,7 +32,7 @@ const player = createPlayer(video, find('#play'), createControls(find('#controls
 const clock = find('#live');
 createLiveClock(clock, video, () => beat(clock));
 const boxes = createBoxes(find<SVGSVGElement>('#cats'), video);
-const refreshPill = createPill(find('[role=status]'), () => fetchPiState(fetcher));
+const refreshPill = createPill(find('[role=status]'), () => fetchServerState(fetcher));
 // Reached through functions, because a browser that blocks storage throws at the mere mention of it.
 const quality = createQualityChoice({
   getItem: (key) => localStorage.getItem(key),
@@ -84,12 +84,12 @@ refreshPill();
 const pairingCode = takePairingCode(location, history);
 const pairingProblem = pairingCode ? await askToPair(pairingCode) : '';
 
-async function connectToPi() {
+async function connectToServer() {
   screen.connecting();
   const stream = await connect(new RTCPeerConnection(), fetcher, quality.current, boxes.show);
   void bell.refresh(); // Only now is the phone sure to be logged in.
   return stream;
 }
 
-const openVideo = videoOpener(connectToPi, askToLogIn, pairingProblem);
+const openVideo = videoOpener(connectToServer, askToLogIn, pairingProblem);
 keepWatching(openVideo, screen, pauseUntilWoken, () => quality.changed());

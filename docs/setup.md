@@ -1,13 +1,13 @@
 # Setting up kitty-cam
 
-You need a Raspberry Pi running NixOS, a USB, network or ribbon camera, and an iPhone with iOS 18.4
-or later and iCloud Keychain turned on, because that keeps the passkey. The home router needs its
-own public IPv4 address.
+You need a 64-bit x86 or ARM computer running NixOS, such as a Raspberry Pi or an old laptop, a USB,
+network or ribbon camera, and an iPhone with iOS 18.4 or later and iCloud Keychain turned on,
+because that keeps the passkey. The home router needs its own public IPv4 address.
 
 ## 1. Get a name for your home
 Passkeys and https need a real name. [DuckDNS](https://www.duckdns.org) gives one for free: sign
 in, add a name, and copy the token. Protect that account well, because whoever controls the name
-could pretend to be your Pi.
+could pretend to be your server.
 
 ## 2. Switch it on
 Add the flake to your inputs:
@@ -31,16 +31,16 @@ services.kitty-cam = {
 };
 ```
 
-A ribbon camera also needs its driver and libcamera set up for your Pi, which this module does not
-do. It uses `pkgs.libcamera`, so an overlay that changes libcamera applies here too. The camera's
-source then starts with `libcamerasrc`, for example:
+A ribbon camera also needs its driver and libcamera set up for your server, which this module does
+not do. It uses `pkgs.libcamera`, so an overlay that changes libcamera applies here too. The
+camera's source then starts with `libcamerasrc`, for example:
 
 ```nix
 camera.source = "libcamerasrc ! video/x-raw,format=NV12,width=1280,height=720,framerate=30/1";
 ```
 
 A network camera that sends H.264 over RTSP needs a source like this, with its own address. Every
-user of the Pi can read it, so put no password in it.
+user of the server can read it, so put no password in it.
 
 ```nix
 camera.source = "rtspsrc location=rtsp://CAMERA/stream protocols=tcp latency=200 ! rtph264depay ! avdec_h264";
@@ -60,11 +60,12 @@ KITTYCAM_UPDATE_LINK="https://www.duckdns.org/update?domains=NAME&token=TOKEN"
 Then run `sudo systemctl restart kittycam`.
 
 ## 3. Let the router pass visitors on
-With UPnP on, the Pi opens the router itself, and only while a pairing code is live or a phone is
-paired. Without UPnP, add `KITTYCAM_ROUTER=manual` to `/var/lib/kittycam/environment` and restart,
-give the Pi a fixed address in the router's settings, and forward port 443, both TCP and UDP, to
-it. A forwarding rule made by hand stays open all the time. Some routers only open ports for good.
-The log says so, and the port then stays open if the Pi loses power while a phone is paired.
+With UPnP on, the server opens the router itself, and only while a pairing code is live or a phone
+is paired. Without UPnP, add `KITTYCAM_ROUTER=manual` to `/var/lib/kittycam/environment` and
+restart, give the server a fixed address in the router's settings, and forward port 443, both TCP
+and UDP, to it. A forwarding rule made by hand stays open all the time. Some routers only open ports
+for good. The log says so, and the port then stays open if the server loses power while a phone is
+paired.
 
 ## 4. Pair your iPhone
 ```
@@ -72,7 +73,7 @@ sudo kittycam pair
 ```
 
 Scan the code with the camera app within 10 minutes. The very first time, wait about a minute
-before scanning, while the Pi gets its certificate. Then choose Share, Add to Home Screen.
+before scanning, while the server gets its certificate. Then choose Share, Add to Home Screen.
 The app on the Home Screen asks for Face ID once more. If the top of an app added earlier looks
 blurred, delete its icon and add it again.
 
@@ -81,7 +82,7 @@ This works only in the app on the Home Screen. Open it, and once the video plays
 allow notifications. Each phone turns them on or off for itself. If you once refused, allow them in
 the iPhone's Settings, under Notifications, kitty-cam.
 
-Then send one from the Pi:
+Then send one from the server:
 
 ```
 sudo kittycam notify --title "Cat spotted" --body "In the kitchen"
@@ -90,7 +91,7 @@ sudo kittycam notify --title "Cat spotted" --body "In the kitchen"
 The title can have 60 characters and the text 200. With `--silent` there is no sound. A tap always
 opens kitty-cam.
 
-To let another user of the Pi send them and start the camera (below), without letting it do
+To let another user of the server send them and start the camera (below), without letting it do
 anything else, add it to the module:
 
 ```nix
@@ -99,7 +100,7 @@ services.kitty-cam.notifiers = [ "USER" ];
 
 That user runs `kittycam notify` without `sudo`, 10 times at once and then once every 3 minutes,
 together with all other such users. A program that was already running only gets this right once it
-starts again, so restart it, or the Pi.
+starts again, so restart it, or the server.
 
 The camera films only while someone watches, or for a time that was asked for:
 
@@ -113,7 +114,7 @@ the camera has a problem, the log says so. The users in `notifiers` may run it w
 times at once and then once a minute, together.
 
 ## Every day
-| To | Run on the Pi |
+| To | Run on the server |
 |---|---|
 | Pair another phone | `sudo kittycam pair` |
 | See paired phones | `sudo kittycam phones` |
@@ -145,7 +146,7 @@ Automated tests cannot cover these.
 - [ ] With `detectCats`, the box fits the cat with the phone upright, sideways and zoomed in
 - [ ] In Low Power Mode the video plays, or "Tap to play" works
 - [ ] After a phone call, or switching apps, the video continues
-- [ ] After pulling the Pi's power, it all comes back within a few minutes
+- [ ] After pulling the server's power, it all comes back within a few minutes
 - [ ] After revoking a phone, its video stops at once
 - [ ] With no phone paired and no live code, the router lists no open kitty-cam port
 - [ ] The bell shows in the Home Screen app, and iOS asks to allow notifications

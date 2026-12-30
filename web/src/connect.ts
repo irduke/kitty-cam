@@ -4,7 +4,7 @@ import type { Quality } from './quality';
 import { untilArriving, untilStalled } from './stall';
 import { openStream } from './stream';
 
-/** Connects to the Pi and resolves once its video is arriving. */
+/** Connects to the server and resolves once its video is arriving. */
 export async function connect(
   peer: RTCPeerConnection,
   fetcher: Fetcher,

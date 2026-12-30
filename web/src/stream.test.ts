@@ -69,7 +69,7 @@ test.each(['high', 'low'] as const)('offers to watch in %s quality and accepts t
 });
 
 test.each([
-  ['the Pi refuses', async () => new Response('no', { status: 400 }), /400/],
+  ['the server refuses', async () => new Response('no', { status: 400 }), /400/],
   ['the network fails', async () => { throw new TypeError('network'); }, /network/],
 ])('rejects and closes the connection when %s', async (_name, fetcher, message) => {
   const peer = new FakePeer();

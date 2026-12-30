@@ -47,7 +47,7 @@ test('shows only the video once it is live', () => {
   expect(notice.textContent).toBe('');
 });
 
-test('asks how the Pi is doing whenever the video comes or goes', () => {
+test('asks how the server is doing whenever the video comes or goes', () => {
   const { refreshPill, screen } = start();
   screen.live(live);
   expect(refreshPill).toHaveBeenCalledTimes(1);

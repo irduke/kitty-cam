@@ -1,9 +1,9 @@
 import type { Fetcher } from './fetcher';
 
-export type PiState = 'online' | 'offline';
+export type ServerState = 'online' | 'offline';
 
-/** Asks the Pi for its status. Anything but a clear "online" is offline. */
-export async function fetchPiState(fetcher: Fetcher): Promise<PiState> {
+/** Asks the server for its status. Anything but a clear "online" is offline. */
+export async function fetchServerState(fetcher: Fetcher): Promise<ServerState> {
   try {
     const response = await fetcher('/api/status');
     if (!response.ok) return 'offline';

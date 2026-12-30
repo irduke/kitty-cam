@@ -81,7 +81,7 @@ pub struct Notifier {
 }
 
 impl Notifier {
-    /// Loads the key that phones know this Pi by from `data_dir`, or makes it. Without a usable
+    /// Loads the key that phones know this server by from `data_dir`, or makes it. Without a usable
     /// key, only notifications stop working.
     pub fn open(data_dir: &Path, access: Access) -> Self {
         let signer = Signer::open(data_dir).map(Arc::new);

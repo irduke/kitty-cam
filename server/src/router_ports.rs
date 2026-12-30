@@ -1,4 +1,4 @@
-//! Opens the home router's ports to the Pi, only while someone may be on their way in.
+//! Opens the home router's ports to the server, only while someone may be on their way in.
 
 use std::{convert::Infallible, io, time::Duration};
 

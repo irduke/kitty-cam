@@ -24,7 +24,7 @@ const KEY_FILE: &str = "notifications.key";
 const LIFETIME: Duration = Duration::from_secs(12 * 60 * 60);
 const REUSED_FOR: Duration = Duration::from_secs(6 * 60 * 60);
 
-/// Holds the key that phones know this Pi by.
+/// Holds the key that phones know this server by.
 pub struct Signer {
     key: EcdsaKeyPair,
     /// One for each push service.

@@ -1,6 +1,6 @@
 # kitty-cam
 
-Watch a Raspberry Pi camera live from an iPhone. See
+Watch a camera at home live from an iPhone. See
 [how to set it up](docs/setup.md) and
 [the design](docs/design.md).
 

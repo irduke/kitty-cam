@@ -9,7 +9,7 @@ const retry = (message: string): Outcome => ({ message, done: false });
 export const outcomes: Record<PairingResult | LoginResult, Outcome> = {
   paired: success,
   'logged-in': success,
-  // The phone may be paired already, if the Pi's last answer got lost. Logging in will tell.
+  // The phone may be paired already, if the server's last answer got lost. Logging in will tell.
   'code-rejected': deadEnd('This pairing code has expired or was already used.'),
   'name-rejected': retry('Choose another name for this phone.'),
   'name-taken': retry(
