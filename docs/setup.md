@@ -69,11 +69,10 @@ Then run `sudo systemctl restart kittycam`.
 
 ## 3. Let the router pass visitors on
 With UPnP on, the server opens the router itself, and only while a pairing code is live or a phone
-is paired. Without UPnP, add `KITTYCAM_ROUTER=manual` to `/var/lib/kittycam/environment` and
-restart, give the server a fixed address in the router's settings, and forward port 443, both TCP
-and UDP, to it. A forwarding rule made by hand stays open all the time. Some routers only open ports
-for good. The log says so, and the port then stays open if the server loses power while a phone is
-paired.
+is paired. Without UPnP, add `services.kitty-cam.router = "manual";`, give the server a fixed address
+in the router's settings, and forward port 443, both TCP and UDP, to it. A forwarding rule made by
+hand stays open all the time. Some routers only open ports for good. The log says so, and the port
+then stays open if the server loses power while a phone is paired.
 
 ## 4. Pair your iPhone
 ```
@@ -103,7 +102,7 @@ To let another user of the server send them and start the camera (below), withou
 anything else, add it to the module:
 
 ```nix
-services.kitty-cam.notifiers = [ "USER" ];
+services.kitty-cam.helpers = [ "USER" ];
 ```
 
 That user runs `kittycam notify` without `sudo`, 10 times at once and then once every 3 minutes,
@@ -118,7 +117,7 @@ sudo kittycam film --minutes 3
 
 It films for 1 to 10 minutes, goes on for 30 seconds more, as after watching, and gives no picture
 to whoever asked. A new request replaces the time left. The reply only says that it was asked: if
-the camera has a problem, the log says so. The users in `notifiers` may run it without `sudo`, 20
+the camera has a problem, the log says so. The users in `helpers` may run it without `sudo`, 20
 times at once and then once a minute, together.
 
 ## Every day

@@ -87,7 +87,7 @@ in
       '';
     };
 
-    notifiers = lib.mkOption {
+    helpers = lib.mkOption {
       type = lib.types.listOf lib.types.str;
       default = [ ];
       example = [ "claude" ];
@@ -97,6 +97,18 @@ in
         after which it goes on for 30 seconds, as after watching. Together they may ask 20 times at
         once and then once a minute. The reply only says that it was asked, and problems with the
         camera are in the log. They may not pair, list or revoke phones. Root may do all of it.
+      '';
+    };
+
+    router = lib.mkOption {
+      type = lib.types.enum [
+        "upnp"
+        "manual"
+      ];
+      default = "upnp";
+      description = ''
+        How port 443 on the home router is opened. `upnp` does it by itself, only while a pairing
+        code is live or a phone is paired. `manual` leaves it to you, in the router's settings.
       '';
     };
 
@@ -139,7 +151,7 @@ in
       isSystemUser = true;
       group = "kittycam";
     };
-    users.groups.kittycam.members = cfg.notifiers;
+    users.groups.kittycam.members = cfg.helpers;
 
     networking.firewall = {
       allowedTCPPorts = [ 443 ];
@@ -156,6 +168,7 @@ in
         KITTYCAM_CAMERA_ROTATION = toString cfg.camera.rotation;
         KITTYCAM_CAMERA_FRAME_RATE = toString cfg.camera.frameRate;
         KITTYCAM_CAT_DETECTION = cfg.catDetection;
+        KITTYCAM_ROUTER = cfg.router;
       }
       // gstreamerEnvironment;
       path = [ gst.gstreamer ];

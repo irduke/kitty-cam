@@ -73,7 +73,7 @@ pkgs.testers.runNixOSTest {
       origin = "http://localhost:443";
       # systemd reads a % itself, and links to network cameras have them.
       camera.source = "videotestsrc is-live=true ${oddName} ! video/x-raw,width=1280,height=720";
-      notifiers = [ "reporter" ];
+      helpers = [ "reporter" ];
     };
     users.users.visitor.isNormalUser = true;
     users.users.reporter.isNormalUser = true;
@@ -157,7 +157,7 @@ pkgs.testers.runNixOSTest {
         server.fail("su visitor -c 'cat /var/lib/kittycam/environment'")
         server.fail("su visitor -c 'kittycam pair'")
 
-    with subtest("a notifier can send notifications, within a limit that root does not have"):
+    with subtest("a helper can send notifications, within a limit that root does not have"):
         notify = "kittycam notify --title 'Cat spotted'"
         for _ in range(10):
             server.succeed(f'su reporter -c "{notify}"')
@@ -166,7 +166,7 @@ pkgs.testers.runNixOSTest {
         for sender in ["reporter", "root"]:
             server.succeed(f"journalctl -u kittycam | grep '{sender} sent \"Cat spotted\"'")
 
-    with subtest("a notifier can start the camera without a phone"):
+    with subtest("a helper can start the camera without a phone"):
         socket = server.succeed("stat -c '%U %G %a' /run/kittycam/film.sock").strip()
         assert socket == "kittycam kittycam 660", socket
         server.wait_until_fails(camera, timeout=90)
@@ -176,7 +176,7 @@ pkgs.testers.runNixOSTest {
         server.wait_until_succeeds(camera, timeout=30)
         server.succeed("journalctl -u kittycam | grep 'reporter .*1 min'")
 
-    with subtest("a notifier can do nothing else, and another user cannot even do that"):
+    with subtest("a helper can do nothing else, and another user cannot even do that"):
         assert set(server.succeed("id -nG reporter").split()) == {"users", "kittycam"}
         for user, command in [
             ("reporter", "kittycam pair"),
