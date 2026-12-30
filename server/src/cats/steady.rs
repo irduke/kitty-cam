@@ -1,9 +1,6 @@
 //! Keeps the boxes around cats from flickering.
 
-use std::{
-    mem,
-    time::{Duration, Instant},
-};
+use std::mem;
 
 use super::{Cat, Sighting};
 
@@ -11,13 +8,14 @@ use super::{Cat, Sighting};
 const STAYS_AT: f32 = 0.1;
 /// Boxes that overlap this much are taken to be around the same cat.
 const SAME_CAT: f32 = 0.3;
-/// How long a box stays without being seen. A missed look, one the other way round and the next
-/// one take 0.6 seconds.
-const PATIENCE: Duration = Duration::from_millis(800);
+/// How many looks a box stays without being seen: more than a missed look, one the other way round
+/// and the next one. Counted, so that it holds at any pace.
+const MOST_MISSES: u32 = 4;
 
 struct Shown {
     cat: Cat,
-    last_seen: Instant,
+    /// Looks since it was last seen.
+    missed: u32,
 }
 
 /// The boxes on show.
@@ -29,15 +27,15 @@ pub struct Steady {
 impl Steady {
     /// Takes in what one look saw. A new cat needs a score of `appears_at`, and one on show much
     /// less. Returns whether the look found any cat, new or on show.
-    pub fn update(&mut self, seen: &[Sighting], appears_at: f32, now: Instant) -> bool {
+    pub fn update(&mut self, seen: &[Sighting], appears_at: f32) -> bool {
         let mut unseen = mem::take(&mut self.shown);
-        unseen.retain(|shown| now - shown.last_seen <= PATIENCE);
+        unseen.retain(|shown| shown.missed < MOST_MISSES);
         let mut new = vec![];
         for sighting in seen {
             match same_cat(&unseen, &sighting.cat) {
                 Some(index) if sighting.score >= STAYS_AT => {
                     unseen.remove(index);
-                    self.show(sighting.cat, now);
+                    self.show(sighting.cat);
                 }
                 None if sighting.score >= appears_at => new.push(sighting.cat),
                 _ => {}
@@ -48,18 +46,18 @@ impl Steady {
             if let Some(index) = nearest(&unseen, &cat) {
                 unseen.remove(index);
             }
-            self.show(cat, now);
+            self.show(cat);
         }
         let found = !self.shown.is_empty();
+        for shown in &mut unseen {
+            shown.missed += 1;
+        }
         self.shown.append(&mut unseen);
         found
     }
 
-    fn show(&mut self, cat: Cat, now: Instant) {
-        self.shown.push(Shown {
-            cat,
-            last_seen: now,
-        });
+    fn show(&mut self, cat: Cat) {
+        self.shown.push(Shown { cat, missed: 0 });
     }
 
     pub fn cats(&self) -> Vec<Cat> {
@@ -95,8 +93,6 @@ fn distance(a: &Cat, b: &Cat) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
-
     use super::*;
 
     const APPEARS_AT: f32 = 0.3;
@@ -110,16 +106,15 @@ mod tests {
         }
     }
 
-    /// The boxes after looks at these milliseconds, each of which saw cats at x with a score.
-    fn after(looks: &[(u64, &[(f32, f32)])]) -> Vec<Cat> {
-        let start = Instant::now();
+    /// The boxes after these looks, each of which saw cats at x with a score.
+    fn after(looks: &[&[(f32, f32)]]) -> Vec<Cat> {
         let mut steady = Steady::default();
-        for (time, seen) in looks {
+        for seen in looks {
             let seen: Vec<_> = seen
                 .iter()
                 .map(|&(x, score)| Sighting { cat: cat(x), score })
                 .collect();
-            steady.update(&seen, APPEARS_AT, start + Duration::from_millis(*time));
+            steady.update(&seen, APPEARS_AT);
         }
         steady.cats()
     }
@@ -131,68 +126,68 @@ mod tests {
 
     #[test]
     fn a_cat_appears_only_when_it_is_likely() {
-        assert_eq!(after(&[(0, &[(0.1, 0.29)])]), []);
-        assert_eq!(after(&[(0, &[(0.1, 0.3)])]), [cat(0.1)]);
+        assert_eq!(after(&[&[(0.1, 0.29)]]), []);
+        assert_eq!(after(&[&[(0.1, 0.3)]]), [cat(0.1)]);
     }
 
     #[test]
     fn a_cat_on_show_is_followed_even_when_it_is_hard_to_see() {
-        let looks: &[(u64, &[(f32, f32)])] =
-            &[(0, &[(0.1, 0.9)]), (200, &[(0.12, 0.1), (0.7, 0.2)])];
+        let looks: &[&[(f32, f32)]] = &[&[(0.1, 0.9)], &[(0.12, 0.1), (0.7, 0.2)]];
         assert_eq!(after(looks), [cat(0.12)], "the other one is not on show");
     }
 
     #[test]
-    fn a_missed_cat_stays_for_less_than_a_second() {
-        let start = (0, &[(0.1, 0.9)][..]);
-        assert_eq!(after(&[start, (650, &[])]), [cat(0.1)]);
-        assert_eq!(after(&[start, (1000, &[])]), []);
-        let too_weak = after(&[start, (650, &[(0.1, 0.09)]), (1000, &[])]);
-        assert_eq!(too_weak, []);
-        let too_late = after(&[start, (1000, &[(0.1, 0.2)])]);
-        assert_eq!(too_late, [], "it has to appear again");
-        let seen_again = after(&[start, (650, &[(0.1, 0.1)]), (1300, &[])]);
-        assert_eq!(seen_again, [cat(0.1)]);
+    fn a_missed_cat_stays_for_a_few_looks() {
+        let start: &[(f32, f32)] = &[(0.1, 0.9)];
+        let missed = |times| [vec![start], vec![&[][..]; times]].concat();
+        assert_eq!(after(&missed(4)), [cat(0.1)]);
+        assert_eq!(after(&missed(5)), []);
+        let mut too_weak = missed(3);
+        too_weak.extend([&[(0.1, 0.09)][..], &[]]);
+        assert_eq!(after(&too_weak), []);
+        let mut last_chance = missed(3);
+        last_chance.push(&[(0.1, 0.2)]);
+        assert_eq!(after(&last_chance), [cat(0.1)]);
+        let mut too_late = missed(4);
+        too_late.push(&[(0.1, 0.2)]);
+        assert_eq!(after(&too_late), [], "it has to appear again");
+        let mut seen_again = missed(3);
+        seen_again.push(&[(0.1, 0.1)]);
+        seen_again.extend([&[][..]; 4]);
+        assert_eq!(after(&seen_again), [cat(0.1)]);
     }
 
     #[test]
     fn each_cat_comes_and_goes_by_itself() {
-        let looks: &[(u64, &[(f32, f32)])] = &[
-            (0, &[(0.1, 0.9), (0.6, 0.9)]),
-            (600, &[(0.6, 0.9)]),
-            (1200, &[(0.6, 0.9)]),
-        ];
-        assert_eq!(after(&looks[..1]).len(), 2);
-        assert_eq!(after(looks), [cat(0.6)]);
+        let other: &[(f32, f32)] = &[(0.6, 0.9)];
+        let mut looks = vec![&[(0.1, 0.9), (0.6, 0.9)][..]];
+        assert_eq!(after(&looks).len(), 2);
+        looks.extend([other; 5]);
+        assert_eq!(after(&looks), [cat(0.6)]);
     }
 
     #[test]
     fn a_running_cat_leaves_no_boxes_behind() {
         // Too far from one look to the next for its boxes to overlap much.
-        let mut looks: Vec<(u64, &[(f32, f32)])> = vec![
-            (0, &[(0.1, 0.9)]),
-            (200, &[(0.25, 0.9)]),
-            (400, &[(0.4, 0.9)]),
-        ];
+        let mut looks: Vec<&[(f32, f32)]> = vec![&[(0.1, 0.9)], &[(0.25, 0.9)], &[(0.4, 0.9)]];
         assert_eq!(after(&looks), [cat(0.4)]);
-        looks.extend([(600, &[][..]), (800, &[(0.55, 0.9)])]);
+        looks.extend([&[][..], &[(0.55, 0.9)]]);
         assert_eq!(after(&looks), [cat(0.55)], "also after a missed look");
     }
 
     #[test]
     fn a_running_cat_does_not_take_the_box_of_another() {
-        let start = (0, &[(0.6, 0.9), (0.1, 0.9)][..]);
-        let missed = after(&[start, (200, &[(0.25, 0.9)])]);
+        let start: &[(f32, f32)] = &[(0.6, 0.9), (0.1, 0.9)];
+        let missed = after(&[start, &[(0.25, 0.9)]]);
         assert_eq!(from_the_left(missed), [cat(0.25), cat(0.6)]);
         // Nearer to the other cat's box than to its own.
-        let hard_to_see = after(&[start, (200, &[(0.4, 0.9), (0.6, 0.1)])]);
+        let hard_to_see = after(&[start, &[(0.4, 0.9), (0.6, 0.1)]]);
         assert_eq!(from_the_left(hard_to_see), [cat(0.4), cat(0.6)]);
     }
 
     #[test]
     fn a_cat_keeps_its_own_box_next_to_another() {
-        let looks: &[(u64, &[(f32, f32)])] =
-            &[(0, &[(0.1, 0.9), (0.19, 0.9)]), (200, &[(0.19, 0.9)])];
+        let looks: &[&[(f32, f32)]] = &[&[(0.1, 0.9), (0.19, 0.9)], &[(0.19, 0.9)]];
         assert_eq!(from_the_left(after(looks)), [cat(0.1), cat(0.19)]);
     }
 
@@ -204,7 +199,7 @@ mod tests {
                 cat: cat(0.1),
                 score,
             };
-            steady.update(&[seen], APPEARS_AT, Instant::now())
+            steady.update(&[seen], APPEARS_AT)
         };
         assert!(!found(0.2), "too weak to appear");
         assert!(found(0.9));

@@ -1,6 +1,6 @@
 //! Has a detector look at the pictures from a pipe, without ever holding up whoever writes them.
 
-use std::{convert::Infallible, future::pending, thread, time::Instant};
+use std::{convert::Infallible, future::pending, thread};
 
 use bytes::Bytes;
 use rustix::process::nice;
@@ -86,10 +86,15 @@ fn look(
     let _ = nice(NICENESS);
     let _at_the_end = EmptyAtTheEnd(found);
     let mut lookout = Lookout::new(detector);
+    let mut run = 0;
     while runtime.block_on(pictures.changed()).is_ok() {
         let Latest { given_up, picture } = pictures.borrow_and_update().clone();
         let Some(picture) = picture else { continue };
-        let cats = lookout.look(&picture, Instant::now());
+        if given_up != run {
+            run = given_up;
+            lookout.forget_boxes();
+        }
+        let cats = lookout.look(&picture);
         found.send_if_modified(|shown| {
             let in_time = pictures.borrow().given_up == given_up;
             if in_time {

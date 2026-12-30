@@ -300,3 +300,69 @@ async fn the_detector_gives_way_to_everything_else() {
         .unwrap();
     assert!(nice.parse::<i32>().unwrap() > 0, "{stat}");
 }
+
+fn seen_at(score: f32) -> Seen {
+    Ok(vec![Sighting { cat: CAT, score }])
+}
+
+#[tokio::test]
+async fn a_box_survives_a_missed_look_at_any_pace() {
+    // Slower than one look a second, as a slow detector or a resting camera looks.
+    let script = format!(
+        "(while {picture}; do sleep 1.2; done) & exec {film}",
+        picture = picture("a"),
+        film = film(),
+    );
+    let (looked, mut looks) = tokio::sync::mpsc::unbounded_channel();
+    let mut count = 0;
+    let detector = Watcher(move |_: &[u8]| {
+        count += 1;
+        let _ = looked.send(());
+        if count == 1 { a_cat() } else { Ok(vec![]) }
+    });
+    let (send, mut found) = watch::channel(vec![]);
+    let _camera = command_camera::start_with_cats(sh(&script), detector, send);
+    shows(&mut found, &[CAT]).await;
+    for _ in 0..2 {
+        timeout(Duration::from_secs(8), looks.recv()).await.unwrap();
+    }
+    sleep(Duration::from_millis(200)).await; // The second look has had its say.
+    assert_eq!(*found.borrow(), [CAT]);
+    shows(&mut found, &[]).await;
+}
+
+#[tokio::test]
+async fn a_box_from_an_earlier_run_does_not_come_back() {
+    let film = film();
+    let script = format!(
+        "(while {picture}; do sleep 0.1; done) & exec {film}",
+        picture = picture("a"),
+    );
+    let run = Arc::new(AtomicUsize::new(1));
+    let (looked, mut looks) = tokio::sync::mpsc::unbounded_channel();
+    let detector = {
+        let run = Arc::clone(&run);
+        // Likely at first, and later only enough to keep a box that is on show.
+        Watcher(move |_: &[u8]| {
+            let _ = looked.send(());
+            seen_at(if run.load(Ordering::Relaxed) == 1 {
+                0.9
+            } else {
+                0.2
+            })
+        })
+    };
+    let (send, mut found) = watch::channel(vec![]);
+    let camera = command_camera::start_with_cats(sh(&script), detector, send);
+    shows(&mut found, &[CAT]).await;
+
+    rest(&camera).await;
+    shows(&mut found, &[]).await;
+    run.store(2, Ordering::Relaxed);
+    while looks.try_recv().is_ok() {}
+    camera.set_watched(Quality::High, true);
+    for _ in 0..3 {
+        timeout(Duration::from_secs(8), looks.recv()).await.unwrap();
+    }
+    assert_eq!(*found.borrow(), []);
+}
