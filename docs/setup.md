@@ -69,10 +69,10 @@ Then run `sudo systemctl restart kittycam`.
 
 ## 3. Let the router pass visitors on
 With UPnP on, the server opens the router itself, and only while a pairing code is live or a phone
-is paired. Without UPnP, add `services.kitty-cam.router = "manual";`, give the server a fixed address
-in the router's settings, and forward port 443, both TCP and UDP, to it. A forwarding rule made by
-hand stays open all the time. Some routers only open ports for good. The log says so, and the port
-then stays open if the server loses power while a phone is paired.
+is paired. Without UPnP, add `services.kitty-cam.router = "manual";` and rebuild, give the server a
+fixed address in the router's settings, and forward port 443, both TCP and UDP, to it. A forwarding
+rule made by hand stays open all the time. Some routers only open ports for good. The log says so,
+and the port then stays open if the server loses power while a phone is paired.
 
 ## 4. Pair your iPhone
 ```
