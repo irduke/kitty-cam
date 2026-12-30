@@ -157,9 +157,10 @@ mod tests {
         sleep(10 * MINUTE - Duration::from_secs(1)).await;
         home.sees_a_cat(8).await;
         assert_eq!(home.visits(), [Visit::Started], "it is the same visit");
-        home.sees_none().await;
-        // No look arrives in this time.
-        sleep(10 * MINUTE).await;
+        // The detector goes on looking, five times a second.
+        home.look(2990, &[]).await;
+        assert_eq!(home.visits(), []);
+        home.look(20, &[]).await;
         assert_eq!(home.visits(), [Visit::Ended]);
         home.sees_a_cat(8).await;
         assert_eq!(home.visits(), [Visit::Started]);
