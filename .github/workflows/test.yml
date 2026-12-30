@@ -63,12 +63,22 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, ubuntu-24.04-arm]
+        # The server's tests take as long as everything else, so they run next to it.
+        part: [server, others]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - uses: cachix/install-nix-action@v32
-      - run: nix flake check --print-build-logs
+      - run: |
+          checks=.#checks.$(nix config show system)
+          if [[ ${{ matrix.part }} == server ]]; then
+            names=server
+          else
+            names=$(nix eval --raw "$checks" --apply 'all: toString (builtins.attrNames (removeAttrs all [ "server" ]))')
+          fi
+          echo "Checks: $names"
+          for name in $names; do echo "$checks.$name"; done | xargs nix build --no-link --print-build-logs
 
   # The one check that the rules of `main` require. A new job belongs into its `needs`.
   ci:
