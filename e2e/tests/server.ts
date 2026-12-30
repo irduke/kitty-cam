@@ -13,6 +13,7 @@ type CatDetection = 'off' | 'while-watched' | 'all-day';
 /** A running server with its own data, controlled the way its owner would. */
 export class Server {
   private process?: ChildProcess;
+
   constructor(
     private readonly dataDir: string,
     private readonly port: number,
