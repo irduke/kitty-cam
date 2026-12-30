@@ -33,8 +33,10 @@ between phone and server, and no cloud software handles it.
   which covers ribbon, USB and network cameras. One `gst-launch-1.0` makes a large and a small
   video from it, without camera-specific code. It runs only while a phone watches or `kittycam
   film` asked for it, for 30 seconds after, and for 30 seconds after each service start, so that an
-  unwatched camera costs no processor time. A size that nobody watches is not read, so its
-  encoder waits. A camera that needs something else gets its own adapter.
+  unwatched camera costs no processor time, unless it looks for cats all day (slice 12). A size
+  that nobody watches is not read, so its encoder waits. What waited to be written is thrown away
+  once somebody watches, so that nobody sees a picture from before. A camera that needs something
+  else gets its own adapter.
 - **Remote access (7).** One setting, the address phones open, decides how kitty-cam serves. An
   `https` address makes it get and renew a Let's Encrypt certificate by itself. Plain `http` is
   only allowed for `localhost`.
@@ -57,8 +59,9 @@ between phone and server, and no cloud software handles it.
   so a slow or broken detector never holds up the video. The model knows cats that are the right
   way up: until it finds one, it looks at every second picture upside down, and then stays with the
   way that found it. A box appears at a score of 0.3 (0.5 upside down), stays from 0.1 while it
-  overlaps the box shown, and survives 0.8 seconds unseen. The box of a cat that runs moves along
-  with it. If the detector crashes, it stays off until the service restarts, and the video goes on.
+  overlaps the box shown, and survives 4 looks without the cat, however far apart they are. The box
+  of a cat that runs moves along with it. If the detector crashes, it stays off until the service
+  restarts, and the video goes on.
 - **Notifications (11).** Web Push in its declarative form, so iOS shows the message and opens the
   app by itself, without a service worker. A logged-in phone hands the server its subscription,
   which is kept with its passkey and goes when the phone is revoked. The server encrypts each
@@ -72,6 +75,15 @@ between phone and server, and no cloud software handles it.
   1 to 10 minutes, as if somebody watched, and gives nobody a picture. A new request replaces the
   time left. It uses a third socket, which understands only this, open to the same users. Apart
   from root, they share a limit of 20 at once and then one a minute.
+
+- **Cats all day (12).** With `--look-all-day`, which needs `--detect-cats`, the camera's command
+  never stops, so nothing is closed and opened when somebody comes or goes. The camera is then on all
+  day. While nobody watches, the video is not read, so its encoders wait, and the detector looks at
+  about two pictures a second. They stay in memory and are not kept. The camera then costs processor
+  time all the time, for the pictures and the looking. Without video, only the pictures show that it
+  works: once they end or stay away for 10 seconds, the command is run again, after pauses that grow
+  to 5 minutes while nobody watches. Somebody who comes does not wait. Once the detector has
+  crashed, the camera rests as without the option.
 
 ## Slices
 | # | Slice | First failing test | State |
@@ -88,6 +100,7 @@ between phone and server, and no cloud software handles it.
 | 9 | Boxes around cats | The test pattern's cat has a box on the phone | Done |
 | 10 | Real cats | The camera's pictures reach a detector that cannot disturb the video | Done |
 | 11 | Notifications | A phone that turned them on gets what `kittycam notify` sends | Done |
+| 12 | Cats all day | A cat is found while nobody watches | Done |
 
 ## Known limits
 - A paired phone, or someone on the network path who repeats a packet they saw, can make the server

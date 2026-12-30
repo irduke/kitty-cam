@@ -49,6 +49,11 @@ camera.source = "rtspsrc location=rtsp://CAMERA/stream protocols=tcp latency=200
 To have boxes drawn around cats, add `services.kitty-cam.detectCats = true;`. It takes processor
 time while the camera films.
 
+To have cats looked for also while nobody watches, add `services.kitty-cam.lookAllDay = true;` as
+well. The camera is then on all day, about two pictures a second are looked at, without making video,
+and they stay in memory. It takes processor time all day, so the server gets warmer. Watch how warm
+it gets, and give a small one a heatsink.
+
 After rebuilding, put the secret link that keeps your name up to date in
 `/var/lib/kittycam/environment`, which stays out of the Nix store. Create it as root, for example
 with `sudo nano /var/lib/kittycam/environment`:
@@ -102,7 +107,7 @@ That user runs `kittycam notify` without `sudo`, 10 times at once and then once 
 together with all other such users. A program that was already running only gets this right once it
 starts again, so restart it, or the server.
 
-The camera films only while someone watches, or for a time that was asked for:
+The camera films video only while someone watches, or for a time that was asked for:
 
 ```
 sudo kittycam film --minutes 3
@@ -144,6 +149,8 @@ Automated tests cannot cover these.
 - [ ] A snapshot can be saved to Photos
 - [ ] Data saver changes the picture on that phone only, and still does after a reload
 - [ ] With `detectCats`, the box fits the cat with the phone upright, sideways and zoomed in
+- [ ] With `lookAllDay`, after hours unwatched the video starts within about a second, with the
+      time of now on the clock, and the server is not too warm
 - [ ] In Low Power Mode the video plays, or "Tap to play" works
 - [ ] After a phone call, or switching apps, the video continues
 - [ ] After pulling the server's power, it all comes back within a few minutes
