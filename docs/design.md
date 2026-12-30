@@ -83,6 +83,11 @@ between phone and server, and no cloud software handles it.
   works: once they end or stay away for 10 seconds, the command is run again, after pauses that grow
   to 5 minutes while nobody watches. Somebody who comes does not wait. Once the detector has
   crashed, the camera rests as without the option.
+- **Cat spotted (13).** With `--look-all-day`, the server turns what the detector sees into visits.
+  One starts when a cat has been on show for 8 looks in a row, more than a single glimpse stays for,
+  and sends every phone with notifications on a "Cat spotted". It ends once no cat has been on show
+  for 10 minutes. The server's own messages do not count against the limit of `notifiers`. The
+  start and end of each visit are logged. Visits are kept in memory only.
 
 ## Slices
 | # | Slice | First failing test | State |
@@ -100,6 +105,7 @@ between phone and server, and no cloud software handles it.
 | 10 | Real cats | The camera's pictures reach a detector that cannot disturb the video | Done |
 | 11 | Notifications | A phone that turned them on gets what `kittycam notify` sends | Done |
 | 12 | Cats all day | A cat is found while nobody watches | Done |
+| 13 | Cat spotted | A cat that comes sends one notification | Done |
 
 ## Known limits
 - A paired phone, or someone on the network path who repeats a packet they saw, can make the server
@@ -112,6 +118,10 @@ between phone and server, and no cloud software handles it.
   more time.
 - While it sees a cat, or something it takes for one, the right way up, it does not look for one that
   lies upside down.
+- Something that it takes for a cat for long sends one "Cat spotted", and while it stays in view,
+  real visits go unannounced. A sleeping cat that it loses for 10 minutes sends a second one, and so
+  does a restart with a cat in view. A message that could not be sent is lost. A cat in view for
+  under about 2 seconds is missed.
 - A notification that Apple took may still not arrive, and the server does not learn of it. Apple
   keeps it for an hour for a phone that it cannot reach, and the server does not send it again.
 - Apple sees the server's address, the app's address, and when which phone gets a message of what

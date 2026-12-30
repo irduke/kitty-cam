@@ -11,6 +11,8 @@ const program = '../server/target/release/kittycam';
 /** A running server with its own data, controlled the way its owner would. */
 export class Server {
   private process?: ChildProcess;
+  /** Whether it goes on looking for cats while nobody watches, from the next switching on. */
+  looksAllDay = false;
 
   constructor(
     private readonly dataDir: string,
@@ -28,7 +30,11 @@ export class Server {
       'serve', '--addr', `127.0.0.1:${this.port}`, '--origin', this.origin,
     ], {
       stdio: 'inherit',
-      env: { ...process.env, KITTYCAM_DETECT_CATS: String(this.detectsCats) },
+      env: {
+        ...process.env,
+        KITTYCAM_DETECT_CATS: String(this.detectsCats),
+        KITTYCAM_LOOK_ALL_DAY: String(this.looksAllDay),
+      },
     });
     await expect(async () => {
       expect(this.process!.exitCode, 'another program may be using the port').toBeNull();

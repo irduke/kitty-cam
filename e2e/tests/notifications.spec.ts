@@ -101,6 +101,36 @@ test('the bell follows the settings of the phone, also on a small one, while the
   expect(longestStill, 'milliseconds without a new picture').toBeLessThan(1000);
 });
 
+test.describe('when the server looks for cats', () => {
+  test.use({ detectsCats: true });
+
+  test('a cat that comes sends one notification, if cats are looked for all day', async ({ server, newPhone, pushService }) => {
+    const { page } = newPhone;
+    await canReceivePush(page, pushService.addressOf('mine'));
+    await newPhone.pair(server, 'My iPhone');
+    await bell(page).click();
+    await expect(bell(page)).toBeChecked();
+    const restart = async (looksAllDay: boolean) => {
+      await server.switchOff();
+      server.looksAllDay = looksAllDay;
+      await server.switchOn();
+    };
+
+    await restart(false);
+    await page.waitForTimeout(3000); // Time enough for a visit to start.
+    expect(pushService.takeReceived()).toEqual([]);
+
+    await restart(true);
+    const received: string[] = [];
+    await expect.poll(() => {
+      received.push(...pushService.takeReceived());
+      return received;
+    }).toEqual(['mine']);
+    await page.waitForTimeout(3000); // The cat stays.
+    expect(pushService.takeReceived()).toEqual([]);
+  });
+});
+
 for (const place of ['a browser without notifications', 'a tab of an iPhone, which gets none']) {
   test(`there is no bell in ${place}`, async ({ server, newPhone }) => {
     const { page } = newPhone;

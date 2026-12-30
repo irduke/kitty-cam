@@ -4,12 +4,10 @@ Ideas for later. They are not part of a slice until they move into [the design](
 
 ## Knowing what the cats are up to
 In this order, because each step needs the one before. The camera can already
-[look for cats all day](design.md#how-the-slices-work).
+[look for cats all day, and say when one comes](design.md#how-the-slices-work).
 
-- [ ] **"Cat spotted".** Turn what the detector sees into visits, with a start and an end, and send a
-      notification when one starts: one for each visit, and quiet until the cat has been gone for a
-      while. Perhaps with quiet hours, "first cat since this morning" or "no cat for 12 hours". The app
-      shows when the last cat was seen.
+- [ ] **More than "Cat spotted".** The app shows when the last cat was seen. Perhaps quiet hours,
+      "first cat since this morning" or "no cat for 12 hours".
 - [ ] **The last 24 hours.** Record all day, scrub back on a timeline with the visits marked on it,
       and delete what is older. A cat that the detector misses costs a mark and not the video. Needs
       a USB SSD, because constant writing wears out an SD card: about 32 GB a day in high quality,

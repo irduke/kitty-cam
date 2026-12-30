@@ -14,7 +14,7 @@ use kittycam::{
     access::{Access, Moment},
     admin::{self, Command},
     camera::Camera,
-    cats::{Cat, yolox::Yolox},
+    cats::{Cat, visits, yolox::Yolox},
     film_command,
     gstreamer_camera::{self, Rotation, Source},
     notifications::Notifier,
@@ -108,8 +108,8 @@ struct CameraOptions {
     /// Look for cats, and show phones where they are. The test pattern always has one.
     #[arg(long, env = "KITTYCAM_DETECT_CATS")]
     detect_cats: bool,
-    /// Go on looking for cats while nobody watches, without making video. Needs `--detect-cats`.
-    /// The test pattern ignores it.
+    /// Go on looking for cats while nobody watches, without making video, and send a notification
+    /// when one comes. Needs `--detect-cats`. The test pattern films all the time anyway.
     #[arg(long, env = "KITTYCAM_LOOK_ALL_DAY")]
     look_all_day: bool,
 }
@@ -238,7 +238,11 @@ async fn serve(
     let addr = listener.local_addr()?;
     let access = Access::open(data_dir, origin, Arc::new(Moment::now))?;
     let notifier = Notifier::open(data_dir, access.clone());
+    let look_all_day = camera.look_all_day;
     let (camera, cats) = camera.open();
+    if look_all_day {
+        tokio::spawn(visits::announce(cats.clone(), notifier.clone()));
+    }
     let viewers = Viewers::bind(addr, camera, cats).await?;
     let stopped = async {
         tokio::select! {
