@@ -11,7 +11,7 @@ test('sends the request and returns the answer', async () => {
   });
 });
 
-test('gives up on a Pi that does not answer', async () => {
+test('gives up on a server that does not answer', async () => {
   const hangs = (_url: string, init?: RequestInit) =>
     new Promise<Response>((_resolve, reject) => {
       init!.signal!.addEventListener('abort', () => reject(init!.signal!.reason));

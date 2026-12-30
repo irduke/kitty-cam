@@ -1,12 +1,12 @@
-import type { PiState } from './status';
+import type { ServerState } from './status';
 
 const ASK_AGAIN_AFTER_MS = 3000;
 
 /**
- * Returns a function that asks for the Pi's state and shows it in `element`. While the Pi is
+ * Returns a function that asks for the server's state and shows it in `element`. While the server is
  * offline, it keeps asking.
  */
-export function createPill(element: HTMLElement, fetchState: () => Promise<PiState>) {
+export function createPill(element: HTMLElement, fetchState: () => Promise<ServerState>) {
   let latest = 0;
   let askAgain: ReturnType<typeof setTimeout>;
   return async function refresh() {

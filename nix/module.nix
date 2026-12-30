@@ -60,7 +60,7 @@ in
 
     package = lib.mkOption {
       type = lib.types.package;
-      # The flake's check runs the tests, and a Pi that builds the program itself would take twice as long.
+      # The flake's check runs the tests, and a machine that builds the program itself would take twice as long.
       default = (pkgs.callPackage ./package.nix { }).overrideAttrs { doCheck = false; };
       defaultText = lib.literalMD "kitty-cam, built with the machine's own nixpkgs";
       description = "The kitty-cam package to run.";

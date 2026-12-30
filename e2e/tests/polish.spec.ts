@@ -1,7 +1,7 @@
 import type { Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { seesMovingPicture, watchClosely } from './moving-picture';
-import { expect, Phone, test } from './pi';
+import { expect, Phone, test } from './server';
 import { canReceivePush } from './push';
 
 const videoWidth = (page: Page) =>
@@ -25,9 +25,9 @@ test('a snapshot saves the current picture at full size', async ({ phone: { page
   expect(saved).toBe(width);
 });
 
-test('data saver changes only the phone that asked for it, which remembers it', async ({ pi, phone, browser }) => {
+test('data saver changes only the phone that asked for it, which remembers it', async ({ server, phone, browser }) => {
   const other = await Phone.another(browser);
-  await other.pair(pi, 'Other iPhone');
+  await other.pair(server, 'Other iPhone');
   await seesMovingPicture(phone.page, 5000);
   await seesMovingPicture(other.page, 5000);
   expect(await videoWidth(phone.page)).toBe(1280);
@@ -52,9 +52,9 @@ test('data saver changes only the phone that asked for it, which remembers it', 
   await phone.page.reload();
   await expect(saver).toBeChecked();
   await expect.poll(() => videoWidth(phone.page), { timeout: 8000 }).toBe(640);
-  await pi.switchOff();
+  await server.switchOff();
   await expect(phone.page.getByRole('alert')).not.toBeEmpty({ timeout: 8000 });
-  await pi.switchOn();
+  await server.switchOn();
   await expect.poll(() => videoWidth(phone.page), { timeout: 8000 }).toBe(640);
   await seesMovingPicture(phone.page, 5000);
 });
@@ -80,17 +80,17 @@ test('controls appear only with the video', async ({ newPhone: { page } }) => {
   await expect(page.getByRole('switch', { name: 'Data saver' })).toBeHidden();
 });
 
-test('it can be added to the Home Screen as an app', async ({ pi, page, request }) => {
+test('it can be added to the Home Screen as an app', async ({ server, page, request }) => {
   await page.goto('/');
   const icon = await page.locator('link[rel="apple-touch-icon"]').getAttribute('href');
-  const image = await request.get(new URL(icon!, pi.origin).href);
+  const image = await request.get(new URL(icon!, server.origin).href);
   expect(image.headers()['content-type']).toBe('image/png');
 
   const link = await page.locator('link[rel="manifest"]').getAttribute('href');
-  const manifest = await (await request.get(new URL(link!, pi.origin).href)).json();
+  const manifest = await (await request.get(new URL(link!, server.origin).href)).json();
   expect(manifest).toMatchObject({ name: 'kitty-cam', display: 'standalone', start_url: '/' });
   for (const { src } of manifest.icons) {
-    expect((await request.get(new URL(src, pi.origin).href)).ok()).toBe(true);
+    expect((await request.get(new URL(src, server.origin).href)).ok()).toBe(true);
   }
 });
 
@@ -142,13 +142,13 @@ test('iOS finds the colour of its status bar, so that it does not blur the clock
   expect(withIt.equals(await page.screenshot()), 'nothing of it is seen').toBe(true);
 });
 
-test('nothing breaks the security policy', async ({ pi, newPhone }) => {
+test('nothing breaks the security policy', async ({ server, newPhone }) => {
   const problems: string[] = [];
   newPhone.page.on('console', (message) => {
     if (/Content Security Policy/i.test(message.text())) problems.push(message.text());
   });
   await canReceivePush(newPhone.page, 'http://localhost:9/phone');
-  await newPhone.pair(pi, 'My iPhone');
+  await newPhone.pair(server, 'My iPhone');
   await seesMovingPicture(newPhone.page, 5000);
   const bell = newPhone.page.getByRole('switch', { name: 'Notifications' });
   await bell.click({ timeout: 5000 });

@@ -9,8 +9,8 @@ const passkeys = (): Passkeys => ({
   get: vi.fn(async () => credential),
 });
 
-/** A Pi that gives each path its own response, and records what it was sent. */
-function fakePi(responses: Record<string, () => Response>) {
+/** A server that gives each path its own response, and records what it was sent. */
+function fakeServer(responses: Record<string, () => Response>) {
   const received: [string, unknown][] = [];
   const fetcher = async (path: string, init?: RequestInit) => {
     expect(init?.method).toBe('POST');
@@ -30,11 +30,11 @@ const loginStart = {
 };
 
 test('pairs by creating a passkey', async () => {
-  const pi = fakePi({ ...pairingStart, '/api/pairing/finish': status(204) });
+  const server = fakeServer({ ...pairingStart, '/api/pairing/finish': status(204) });
   const keys = passkeys();
-  expect(await pairPhone('code', 'My iPhone', keys, pi.fetcher)).toBe('paired');
+  expect(await pairPhone('code', 'My iPhone', keys, server.fetcher)).toBe('paired');
   expect(keys.create).toHaveBeenCalledExactlyOnceWith({ challenge: 'c' });
-  expect(pi.received).toEqual([
+  expect(server.received).toEqual([
     ['/api/pairing/start', { code: 'code', name: 'My iPhone' }],
     ['/api/pairing/finish', { code: 'code', credential }],
   ]);
@@ -47,8 +47,8 @@ test.each([
   [500, 'failed'],
 ])('does not ask for Face ID when pairing starts with %i, which is %s', async (code, result) => {
   const keys = passkeys();
-  const pi = fakePi({ '/api/pairing/start': status(code) });
-  expect(await pairPhone('code', 'My iPhone', keys, pi.fetcher)).toBe(result);
+  const server = fakeServer({ '/api/pairing/start': status(code) });
+  expect(await pairPhone('code', 'My iPhone', keys, server.fetcher)).toBe(result);
   expect(keys.create).not.toHaveBeenCalled();
 });
 
@@ -56,16 +56,16 @@ test.each([
   [403, 'code-rejected'],
   [500, 'failed'],
 ])('pairing that ends with %i is %s', async (code, result) => {
-  const pi = fakePi({ ...pairingStart, '/api/pairing/finish': status(code) });
-  expect(await pairPhone('code', 'My iPhone', passkeys(), pi.fetcher)).toBe(result);
+  const server = fakeServer({ ...pairingStart, '/api/pairing/finish': status(code) });
+  expect(await pairPhone('code', 'My iPhone', passkeys(), server.fetcher)).toBe(result);
 });
 
 test('logs in with a passkey', async () => {
-  const pi = fakePi({ ...loginStart, '/api/login/finish': status(204) });
+  const server = fakeServer({ ...loginStart, '/api/login/finish': status(204) });
   const keys = passkeys();
-  expect(await logIn(keys, pi.fetcher)).toBe('logged-in');
+  expect(await logIn(keys, server.fetcher)).toBe('logged-in');
   expect(keys.get).toHaveBeenCalledExactlyOnceWith({ challenge: 'c' });
-  expect(pi.received).toEqual([
+  expect(server.received).toEqual([
     ['/api/login/start', {}],
     ['/api/login/finish', { id: 'attempt', credential }],
   ]);
@@ -76,23 +76,23 @@ test.each([
   [410, 'failed'],
   [500, 'failed'],
 ])('a login that ends with %i is %s', async (code, result) => {
-  const pi = fakePi({ ...loginStart, '/api/login/finish': status(code) });
-  expect(await logIn(passkeys(), pi.fetcher)).toBe(result);
+  const server = fakeServer({ ...loginStart, '/api/login/finish': status(code) });
+  expect(await logIn(passkeys(), server.fetcher)).toBe(result);
 });
 
 test('says when Face ID was cancelled', async () => {
   const keys = { create: () => Promise.reject(cancelled), get: () => Promise.reject(cancelled) };
-  const pi = fakePi({ ...pairingStart, ...loginStart });
-  expect(await pairPhone('code', 'My iPhone', keys, pi.fetcher)).toBe('face-id-unfinished');
-  expect(await logIn(keys, pi.fetcher)).toBe('face-id-unfinished');
+  const server = fakeServer({ ...pairingStart, ...loginStart });
+  expect(await pairPhone('code', 'My iPhone', keys, server.fetcher)).toBe('face-id-unfinished');
+  expect(await logIn(keys, server.fetcher)).toBe('face-id-unfinished');
 });
 
 test('says when the browser is too old for passkeys', async () => {
   const unsupported = () => Promise.reject(new DOMException('too old', 'NotSupportedError'));
   const keys = { create: unsupported, get: unsupported };
-  const pi = fakePi({ ...pairingStart, ...loginStart });
-  expect(await pairPhone('code', 'My iPhone', keys, pi.fetcher)).toBe('unsupported');
-  expect(await logIn(keys, pi.fetcher)).toBe('unsupported');
+  const server = fakeServer({ ...pairingStart, ...loginStart });
+  expect(await pairPhone('code', 'My iPhone', keys, server.fetcher)).toBe('unsupported');
+  expect(await logIn(keys, server.fetcher)).toBe('unsupported');
 });
 
 test('fails without throwing when the network does', async () => {

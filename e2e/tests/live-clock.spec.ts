@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import { seesMovingPicture } from './moving-picture';
-import { expect, test } from './pi';
+import { expect, test } from './server';
 
 const clock = (page: Page) => page.locator('#live');
 
@@ -39,12 +39,12 @@ for (const { locale, timezoneId, example } of [
 /** Browsers differ in which space they put before AM and PM. */
 const plainSpaces = (time: string) => time.replace(/\s/g, ' ');
 
-test('the clock stops with the picture, while the page goes on', async ({ pi, phone: { page } }) => {
+test('the clock stops with the picture, while the page goes on', async ({ server, phone: { page } }) => {
   await seesMovingPicture(page, 5000);
   await expect(clock(page)).toHaveText(/^Live \d/);
   const samples = await readOften(page);
 
-  pi.freeze();
+  server.freeze();
   await expect(page.getByRole('alert')).toHaveText('Reconnecting…', { timeout: 12_000 });
   await expect(clock(page)).toBeHidden();
 

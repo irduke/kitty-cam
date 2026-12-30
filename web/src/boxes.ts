@@ -1,5 +1,5 @@
 export interface Boxes {
-  /** Draws the cats in `message`, as the Pi sent it, in place of the earlier ones. */
+  /** Draws the cats in `message`, as the server sent it, in place of the earlier ones. */
   show(message: unknown): void;
 }
 

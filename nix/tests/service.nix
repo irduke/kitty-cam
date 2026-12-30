@@ -57,7 +57,7 @@ pkgs.testers.runNixOSTest {
   name = "kitty-cam";
   globalTimeout = 600;
 
-  nodes.pi = {
+  nodes.server = {
     imports = [
       module
       (publicAddress "203.0.113.1")
@@ -105,73 +105,73 @@ pkgs.testers.runNixOSTest {
     camera = f"pgrep --parent {main_pid}"
 
     start_all()
-    pi.wait_for_unit("kittycam")
+    server.wait_for_unit("kittycam")
 
     with subtest("a phone pairs and sees the camera"):
-        # Browsers only allow passkeys on https or localhost. The video still goes straight to the Pi.
-        phone.succeed("socat TCP-LISTEN:443,fork,reuseaddr TCP4:pi:443 >/dev/null 2>&1 &")
+        # Browsers only allow passkeys on https or localhost. The video still goes straight to the server.
+        phone.succeed("socat TCP-LISTEN:443,fork,reuseaddr TCP4:server:443 >/dev/null 2>&1 &")
         phone.wait_for_open_port(443)
-        link = re.search(r"http\S+#pair=\S+", pi.succeed("kittycam pair"))
+        link = re.search(r"http\S+#pair=\S+", server.succeed("kittycam pair"))
         assert link
         watch = f"PAIRING_LINK='{link[0]}' playwright test -c ${e2e}/nixos --timeout 240000 --output /tmp/results"
         phone.succeed(f"({watch} && touch /tmp/finished) >/dev/console 2>&1 &")
         phone.wait_for_file("/tmp/watching", timeout=90)
 
     with subtest("the camera is the one in the settings"):
-        pi.succeed(f"tr '\\0' '\\n' </proc/$({camera})/cmdline | grep -Fx '${oddName}'")
+        server.succeed(f"tr '\\0' '\\n' </proc/$({camera})/cmdline | grep -Fx '${oddName}'")
 
     with subtest("a camera that dies is started again for whoever watches"):
-        first = pi.succeed(camera).strip()
-        pi.succeed(f"kill -KILL {first}")
-        pi.wait_until_succeeds(f"{camera} | grep -vx {first}", timeout=30)
+        first = server.succeed(camera).strip()
+        server.succeed(f"kill -KILL {first}")
+        server.wait_until_succeeds(f"{camera} | grep -vx {first}", timeout=30)
         phone.succeed("touch /tmp/after-watching")
 
     with subtest("the camera rests while nobody watches, and films again for the next look"):
         phone.wait_for_file("/tmp/gone", timeout=60)
-        problems = pi.succeed("journalctl -u kittycam").count("camera command")
-        pi.wait_until_fails(camera, timeout=90)
+        problems = server.succeed("journalctl -u kittycam").count("camera command")
+        server.wait_until_fails(camera, timeout=90)
         # A camera that fails is also gone for a moment, but the log says so.
-        assert pi.succeed("journalctl -u kittycam").count("camera command") == problems, "it failed instead"
+        assert server.succeed("journalctl -u kittycam").count("camera command") == problems, "it failed instead"
         phone.succeed("touch /tmp/after-gone")
         phone.wait_for_file("/tmp/finished", timeout=60)
 
     with subtest("the firewall opens port 443 and nothing else"):
-        rules = pi.succeed("iptables -S nixos-fw")
+        rules = server.succeed("iptables -S nixos-fw")
         opened = re.findall(r"-p (\w+) .*--dports? (\S+)", rules)
         assert sorted(opened) == [("tcp", "443"), ("udp", "443")], rules
 
     with subtest("paired phones and the secret link outlive a restart"):
-        pi.succeed("systemctl restart kittycam")
-        pi.wait_until_succeeds("kittycam phones | grep 'My iPhone'")
-        pi.succeed(f"grep -zx ${secret} /proc/{main_pid}/environ")
+        server.succeed("systemctl restart kittycam")
+        server.wait_until_succeeds("kittycam phones | grep 'My iPhone'")
+        server.succeed(f"grep -zx ${secret} /proc/{main_pid}/environ")
 
     with subtest("another user can neither look inside nor pair a phone"):
-        state = pi.succeed("stat -c '%U %a' /var/lib/kittycam").strip()
+        state = server.succeed("stat -c '%U %a' /var/lib/kittycam").strip()
         assert state == "kittycam 700", state
-        pi.fail("su visitor -c 'cat /var/lib/kittycam/environment'")
-        pi.fail("su visitor -c 'kittycam pair'")
+        server.fail("su visitor -c 'cat /var/lib/kittycam/environment'")
+        server.fail("su visitor -c 'kittycam pair'")
 
     with subtest("a notifier can send notifications, within a limit that root does not have"):
         notify = "kittycam notify --title 'Cat spotted'"
         for _ in range(10):
-            pi.succeed(f'su reporter -c "{notify}"')
-        pi.fail(f'su reporter -c "{notify}"')
-        pi.succeed(notify)
+            server.succeed(f'su reporter -c "{notify}"')
+        server.fail(f'su reporter -c "{notify}"')
+        server.succeed(notify)
         for sender in ["reporter", "root"]:
-            pi.succeed(f"journalctl -u kittycam | grep '{sender} sent \"Cat spotted\"'")
+            server.succeed(f"journalctl -u kittycam | grep '{sender} sent \"Cat spotted\"'")
 
     with subtest("a notifier can start the camera without a phone"):
-        socket = pi.succeed("stat -c '%U %G %a' /run/kittycam/film.sock").strip()
+        socket = server.succeed("stat -c '%U %G %a' /run/kittycam/film.sock").strip()
         assert socket == "kittycam kittycam 660", socket
-        pi.wait_until_fails(camera, timeout=90)
+        server.wait_until_fails(camera, timeout=90)
         film = "kittycam film --minutes 1"
-        reply = pi.succeed(f'su reporter -c "{film}"').strip()
+        reply = server.succeed(f'su reporter -c "{film}"').strip()
         assert reply == "Filming for 1 min.", reply
-        pi.wait_until_succeeds(camera, timeout=30)
-        pi.succeed("journalctl -u kittycam | grep 'reporter .*1 min'")
+        server.wait_until_succeeds(camera, timeout=30)
+        server.succeed("journalctl -u kittycam | grep 'reporter .*1 min'")
 
     with subtest("a notifier can do nothing else, and another user cannot even do that"):
-        assert set(pi.succeed("id -nG reporter").split()) == {"users", "kittycam"}
+        assert set(server.succeed("id -nG reporter").split()) == {"users", "kittycam"}
         for user, command in [
             ("reporter", "kittycam pair"),
             ("reporter", "kittycam phones"),
@@ -182,22 +182,22 @@ pkgs.testers.runNixOSTest {
             ("visitor", notify),
             ("visitor", film),
         ]:
-            problem = pi.fail(f'su {user} -c "{command}" 2>&1')
+            problem = server.fail(f'su {user} -c "{command}" 2>&1')
             assert "Permission denied" in problem, f"{user}, {command}: {problem}"
-        pi.succeed("kittycam phones | grep 'My iPhone'")
+        server.succeed("kittycam phones | grep 'My iPhone'")
 
     with subtest("a fresh install starts without a secret link"):
-        pi.succeed("systemctl stop kittycam", "rm -r /var/lib/kittycam", "systemctl start kittycam")
-        pi.wait_until_succeeds("kittycam phones")
+        server.succeed("systemctl stop kittycam", "rm -r /var/lib/kittycam", "systemctl start kittycam")
+        server.wait_until_succeeds("kittycam phones")
 
     with subtest("the service is confined, and systemd understands all of its unit"):
         # systemd only warns about misspelt settings, so any remark about this unit is a failure.
-        remarks = pi.succeed("systemd-analyze verify --man=no kittycam.service 2>&1 || true")
+        remarks = server.succeed("systemd-analyze verify --man=no kittycam.service 2>&1 || true")
         assert "kittycam" not in remarks, remarks
-        pi.succeed("cp ${confined} /run/systemd/system/confined.service", "systemctl daemon-reload")
+        server.succeed("cp ${confined} /run/systemd/system/confined.service", "systemctl daemon-reload")
         settings = set(re.findall(r"^(\w+)=", Path("${confined}").read_text(), re.M))
         # Anything else that the unit or a drop-in sets could loosen it.
-        _, *sections = re.split(r"^\[(\w+)\]$", pi.succeed("systemctl cat kittycam"), flags=re.M)
+        _, *sections = re.split(r"^\[(\w+)\]$", server.succeed("systemctl cat kittycam"), flags=re.M)
         service = "".join(body for name, body in zip(sections[::2], sections[1::2]) if name == "Service")
         names = set(re.findall(r"^([\w-]+)=", service, re.M))
         changed = names ^ settings ^ {"Environment", "EnvironmentFile"}
@@ -206,7 +206,7 @@ pkgs.testers.runNixOSTest {
         settings = settings - {"ExecStart", "RestartSec"} | {"RestartUSec"}
         for setting in sorted(settings):
             ours, expected = (
-                pi.succeed(f"systemctl show --property {setting} {unit}")
+                server.succeed(f"systemctl show --property {setting} {unit}")
                 for unit in ["kittycam", "confined"]
             )
             assert ours == expected != "", f"{ours.strip()} instead of {expected.strip()}"

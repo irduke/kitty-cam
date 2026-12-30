@@ -28,12 +28,12 @@ struct Keys {
 }
 
 impl Subscription {
-    /// Whether the Pi that phones open at `app` can send to it.
+    /// Whether the server that phones open at `app` can send to it.
     pub fn is_usable(&self, app: &Url) -> bool {
         self.address(app).is_some() && self.keys().is_some()
     }
 
-    /// The endpoint, if the Pi may send requests there. Anything else than Apple's service could
+    /// The endpoint, if the server may send requests there. Anything else than Apple's service could
     /// lead into the home network.
     pub fn address(&self, app: &Url) -> Option<Url> {
         let address = Url::parse(&self.endpoint).ok()?;
@@ -59,7 +59,7 @@ fn is_apples(address: &Url) -> bool {
     address.scheme() == "https" && address.port().is_none() && is_their_host
 }
 
-/// A Pi that only this machine can open may also send to this machine.
+/// A server that only this machine can open may also send to this machine.
 fn is_for_tests(address: &Url, app: &Url) -> bool {
     let is_local = |url: &Url| {
         let host: Option<Host<&str>> = url.host();

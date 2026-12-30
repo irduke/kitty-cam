@@ -7,7 +7,7 @@ use std::time::Duration;
 use axum::http::{Method, StatusCode};
 use kittycam::notify_command::{Desk, Request};
 use support::{
-    Phone, Pi,
+    Phone, Server,
     push_service::{Answer, Browser, PushService},
 };
 use tokio::time::{advance, pause};
@@ -26,11 +26,11 @@ fn cat_spotted() -> Request {
 
 #[tokio::test]
 async fn everybody_but_root_shares_a_limit() {
-    let pi = Pi::start().await;
-    let desk = Desk::new(pi.notifier.clone());
+    let server = Server::start().await;
+    let desk = Desk::new(server.notifier.clone());
     let send = |uid| desk.answer(uid, cat_spotted());
     let wait = async |time| {
-        pi.wait(time);
+        server.wait(time);
         advance(time).await;
     };
     pause();
@@ -53,18 +53,18 @@ async fn everybody_but_root_shares_a_limit() {
 
 #[tokio::test]
 async fn only_root_learns_about_each_phone() {
-    let pi = Pi::start().await;
+    let server = Server::start().await;
     let (good, bad) = (PushService::start().await, PushService::start().await);
     let refusal = r#"{"reason":"BadJwtToken"}"#;
     bad.answers(Answer::Status(StatusCode::FORBIDDEN, refusal));
     for (name, service) in [("Mine", &good), ("Old iPhone", &bad)] {
-        let (_, session) = Phone::paired(&pi, name).await;
+        let (_, session) = Phone::paired(&server, name).await;
         let subscription = Browser::new().subscription(&service.endpoint("phone"));
         let path = "/api/notifications/subscription";
-        let put = pi.send_json(Method::PUT, path, Some(&session), &subscription);
+        let put = server.send_json(Method::PUT, path, Some(&session), &subscription);
         assert_eq!(put.await.code, StatusCode::NO_CONTENT);
     }
-    let desk = Desk::new(pi.notifier.clone());
+    let desk = Desk::new(server.notifier.clone());
 
     let answer = desk.answer(ROOT, cat_spotted()).await.unwrap();
     for detail in ["Mine", "Old iPhone", "BadJwtToken"] {
@@ -79,8 +79,8 @@ async fn only_root_learns_about_each_phone() {
 
 #[tokio::test]
 async fn text_that_cannot_be_shown_is_refused() {
-    let pi = Pi::start().await;
-    let desk = Desk::new(pi.notifier.clone());
+    let server = Server::start().await;
+    let desk = Desk::new(server.notifier.clone());
     let send = |title: &str, body: &str| {
         let (title, body) = (title.to_owned(), body.to_owned());
         let silent = false;

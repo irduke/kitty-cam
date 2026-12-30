@@ -16,7 +16,7 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-/** The number that the Pi gives a picture taken at `time`. */
+/** The number that the server gives a picture taken at `time`. */
 const rtpTimestamp = (time: number) => (time * 90) % 2 ** 32;
 
 /** A video that shows pictures when the test says so. */

@@ -1,4 +1,4 @@
-//! A Pi and a phone for tests, connected without a network.
+//! A server and a phone for tests, connected without a network.
 #![allow(dead_code)] // Each test file uses only some of this.
 
 pub mod push_service;
@@ -57,7 +57,7 @@ impl Response {
     }
 }
 
-pub struct Pi {
+pub struct Server {
     pub access: Access,
     pub notifier: Notifier,
     pub data_dir: TempDir,
@@ -65,18 +65,18 @@ pub struct Pi {
     app: Router,
 }
 
-impl Pi {
+impl Server {
     pub async fn start() -> Self {
         Self::start_at(ORIGIN).await
     }
 
-    /// A Pi that phones open at another address than usual.
+    /// A server that phones open at another address than usual.
     pub async fn start_at(origin: &str) -> Self {
         let origin = origin.parse().unwrap();
         Self::start_with(&origin, TempDir::new().unwrap(), Moment::now()).await
     }
 
-    /// Switches the Pi off and on again.
+    /// Switches the server off and on again.
     pub async fn restart(self) -> Self {
         let now = self.now();
         Self::start_with(self.access.origin(), self.data_dir, now).await
@@ -112,7 +112,7 @@ impl Pi {
         *self.now.lock().unwrap() += time;
     }
 
-    /// As happens when a Pi, which has no battery, hears the right time after it started.
+    /// As happens when a server whose clock has no battery hears the right time after it started.
     pub fn set_clock_forward(&self, by: Duration) {
         self.now.lock().unwrap().date += by;
     }
@@ -219,9 +219,9 @@ impl Phone {
         }
     }
 
-    /// Goes through pairing, and returns the Pi's last response.
-    pub async fn pair(&mut self, pi: &Pi, code: &str, name: &str) -> Response {
-        let start = pi
+    /// Goes through pairing, and returns the server's last response.
+    pub async fn pair(&mut self, server: &Server, code: &str, name: &str) -> Response {
+        let start = server
             .post_json("/api/pairing/start", &json!({ "code": code, "name": name }))
             .await;
         if start.code != StatusCode::OK {
@@ -229,19 +229,22 @@ impl Phone {
         }
         let credential = self.create_passkey(start.json()).await;
         let finish = json!({ "code": code, "credential": credential });
-        pi.post_json("/api/pairing/finish", &finish).await
+        server.post_json("/api/pairing/finish", &finish).await
     }
 
     pub fn has_passkey(&self) -> bool {
         self.passkey.is_some()
     }
 
-    /// Goes through login, and returns the Pi's last response.
-    pub async fn log_in(&mut self, pi: &Pi) -> Response {
-        let start = pi.post_json("/api/login/start", &json!({})).await.json();
+    /// Goes through login, and returns the server's last response.
+    pub async fn log_in(&mut self, server: &Server) -> Response {
+        let start = server
+            .post_json("/api/login/start", &json!({}))
+            .await
+            .json();
         let credential = self.use_passkey(start["options"].clone()).await;
         let finish = json!({ "id": start["id"], "credential": credential });
-        pi.post_json("/api/login/finish", &finish).await
+        server.post_json("/api/login/finish", &finish).await
     }
 
     /// Does what `navigator.credentials.create` does, with Face ID succeeding if there is one.
@@ -276,9 +279,11 @@ impl Phone {
     }
 
     /// Pairs with a new code, and returns the session.
-    pub async fn paired(pi: &Pi, name: &str) -> (Self, String) {
-        let mut phone = Self::at(pi.access.origin());
-        let response = phone.pair(pi, &pi.access.new_pairing_code(), name).await;
+    pub async fn paired(server: &Server, name: &str) -> (Self, String) {
+        let mut phone = Self::at(server.access.origin());
+        let response = phone
+            .pair(server, &server.access.new_pairing_code(), name)
+            .await;
         assert_eq!(response.code, StatusCode::NO_CONTENT);
         let session = response.session().expect("pairing logs in");
         (phone, session)

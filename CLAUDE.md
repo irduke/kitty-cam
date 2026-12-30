@@ -1,6 +1,6 @@
 # kitty-cam
 
-Raspberry Pi camera server (`server/`, Rust) and iPhone web app (`web/`, TypeScript). `docs/design.md`
+Home camera server (`server/`, Rust) and iPhone web app (`web/`, TypeScript). `docs/design.md`
 has the decisions. This repo is public: nothing private goes in.
 
 `make setup` once, then `make test`. The `Makefile` has the rest, and `nix flake check` tests the
@@ -13,8 +13,9 @@ package and the NixOS module.
 - Do not weaken, skip or delete a test to get to green.
 - Test only what we wrote, never how well somebody else's program or model works.
 - API changes update `api/` first. Both test suites check against `api/examples/`.
-- Hardware sits behind the `Camera` trait. Code for one camera or Pi model stays in its own adapter,
-  and every adapter passes the same tests. The clock and the router have small interfaces with fakes.
+- Hardware sits behind the `Camera` trait. Code for one camera or computer model stays in its own
+  adapter, and every adapter passes the same tests. The clock and the router have small interfaces
+  with fakes.
 - No cloud-hosted software handles video or logins.
 - Work on a side branch. Merge with a pull request whose `test` workflow passed on its last commit and
   that has no conflicts. If `main` has changed the same part since, update it and check again. Only

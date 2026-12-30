@@ -1,19 +1,19 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { createPill } from './pill';
-import type { PiState } from './status';
+import type { ServerState } from './status';
 
 beforeEach(() => { vi.useFakeTimers(); });
 afterEach(() => { vi.useRealTimers(); });
 
-/** A pill whose questions to the Pi are answered by the test, in any order. */
+/** A pill whose questions to the server are answered by the test, in any order. */
 function show() {
   const element = { dataset: {} as DOMStringMap, textContent: 'Connecting…' };
-  const answers: ((state: PiState) => void)[] = [];
-  const ask = () => new Promise<PiState>((resolve) => { answers.push(resolve); });
+  const answers: ((state: ServerState) => void)[] = [];
+  const ask = () => new Promise<ServerState>((resolve) => { answers.push(resolve); });
   return { element, answers, refresh: createPill(element as HTMLElement, ask) };
 }
 
-test('says whether the Pi is online', async () => {
+test('says whether the server is online', async () => {
   const { element, answers, refresh } = show();
   const refreshed = refresh();
   answers[0]!('online');
@@ -31,7 +31,7 @@ test('ignores an old answer that arrives after a newer one', async () => {
   expect(element.textContent).toBe('Online');
 });
 
-test('asks again every three seconds while the Pi is offline', async () => {
+test('asks again every three seconds while the server is offline', async () => {
   const { element, answers, refresh } = show();
   refresh();
   for (const asked of [1, 2]) {

@@ -1,17 +1,19 @@
 # Design
 
-Watch a Raspberry Pi camera live from an iPhone, from anywhere. Video is encrypted
-between phone and Pi, and no cloud software handles it.
+Watch a camera at home live from an iPhone, from anywhere. Video is encrypted
+between phone and server, and no cloud software handles it.
 
 ## Decisions
 - **One repo.** The web app and service share an API and ship together.
 - **Web app first.** There is no Mac to build a native app. One can reuse the same service later.
-- **One Rust program** on the Pi, with the compiled web app inside it.
+- **One Rust program** on the server, with the compiled web app inside it.
 - **NixOS only.** The flake's module is the one way to install it, so updates and rollbacks are NixOS's own.
 - **WebRTC video** through `str0m`, which does no networking itself, so it is easy to test.
-- **Camera agnostic.** Any camera works through one small `Camera` trait.
+- **Hardware agnostic.** Any 64-bit x86 or ARM computer will do, and any camera works through one
+  small `Camera` trait.
 - **Passkey login.** Needs a domain name and a trusted certificate, the one accepted outside dependency.
-- **Pairing starts on the Pi.** Only `kittycam pair` makes a code. The app gets no invite button.
+- **Pairing starts on the server.** Only `kittycam pair` makes a code. The app gets no invite
+  button.
 - **Direct connection.** The home router has its own public IPv4 address, so no relay is needed.
 
 ## How the slices work
@@ -24,8 +26,8 @@ between phone and Pi, and no cloud software handles it.
   that expires after 10 minutes. The code sits after the `#`, so it never appears in a request
   line or log. Only a hash is kept, in memory. Pairing registers a passkey for that phone.
 - **Login (4).** Passkeys through `webauthn-rs`, with Face ID required. A login gives a random
-  session token in a `Secure`, `HttpOnly`, `SameSite=Strict` cookie. The Pi stores only its hash.
-  Every route except the app's own files, status, pairing and login needs a session.
+  session token in a `Secure`, `HttpOnly`, `SameSite=Strict` cookie. The server stores only its
+  hash. Every route except the app's own files, status, pairing and login needs a session.
 - **Lost phone (5).** Revoking a phone deletes its passkey and sessions and closes its live video.
 - **Real camera (6).** A camera is only a source of pictures: the start of a GStreamer pipeline,
   which covers ribbon, USB and network cameras. One `gst-launch-1.0` makes a large and a small
@@ -33,22 +35,22 @@ between phone and Pi, and no cloud software handles it.
   film` asked for it, for 30 seconds after, and for 30 seconds after each service start, so that an
   unwatched camera costs no processor time. A size that nobody watches is not read, so its
   encoder waits. A camera that needs something else gets its own adapter.
-- **Remote access (7).** One setting, the address phones open, decides how the Pi serves. An
+- **Remote access (7).** One setting, the address phones open, decides how kitty-cam serves. An
   `https` address makes it get and renew a Let's Encrypt certificate by itself. Plain `http` is
   only allowed for `localhost`.
-  - *Ports.* One number, 443, for TCP and UDP. The Pi asks the router to open it (UPnP) only while a
-    pairing code is live or a phone is paired. The first pairing needs this, because a passkey
-    needs HTTPS, and the certificate needs an open port.
-  - *Name.* The Pi calls the domain provider's update link every few minutes, so the name follows
-    the home address.
-  - *Video.* The Pi looks up its own name to learn the public address it must offer to phones.
+  - *Ports.* One number, 443, for TCP and UDP. The server asks the router to open it (UPnP) only
+    while a pairing code is live or a phone is paired. The first pairing needs this, because a
+    passkey needs HTTPS, and the certificate needs an open port.
+  - *Name.* The server calls the domain provider's update link every few minutes, so the name
+    follows the home address.
+  - *Video.* The server looks up its own name to learn the public address it must offer to phones.
 - **Polish (8).** Snapshots are made on the phone. Data saver asks for the small video, only for the
-  phone that taps it, which remembers the choice. The pictures carry the Pi's time of day, so the
-  phone can show when each was taken.
-- **Boxes around cats (9).** With `--detect-cats`, the Pi sends every phone the full list of cats
-  in the picture after each look, over a WebRTC data channel, and the phone draws the boxes. The
-  video itself is not touched. A list that is lost is not sent again, and a phone that falls behind
-  gets none until it has caught up. The test pattern has a pretend cat.
+  phone that taps it, which remembers the choice. The pictures carry the server's time of day, so
+  the phone can show when each was taken.
+- **Boxes around cats (9).** With `--detect-cats`, the server sends every phone the full list of
+  cats in the picture after each look, over a WebRTC data channel, and the phone draws the boxes.
+  The video itself is not touched. A list that is lost is not sent again, and a phone that falls
+  behind gets none until it has caught up. The test pattern has a pretend cat.
 - **Real cats (10).** GStreamer adds a third output, 416x234 pictures at most 5 times a second, only
   when cats are looked for. YOLOX-Nano ([Apache 2.0](../server/assets/yolox-nano-416x256.txt)),
   built into the program and run by `tract`, looks at the newest one on its own low-priority thread,
@@ -58,13 +60,14 @@ between phone and Pi, and no cloud software handles it.
   overlaps the box shown, and survives 0.8 seconds unseen. The box of a cat that runs moves along
   with it. If the detector crashes, it stays off until the service restarts, and the video goes on.
 - **Notifications (11).** Web Push in its declarative form, so iOS shows the message and opens the
-  app by itself, without a service worker. A logged-in phone hands the Pi its subscription, which
-  is kept with its passkey and goes when the phone is revoked. The Pi encrypts each message for that
-  phone, signs it with a key of its own and sends it only to Apple's push service. `kittycam notify`
-  uses a second socket, which understands only a notification. Root may use it, and so may the
-  users in the module's `notifiers`, who share a limit of 10 at once and then one every 3 minutes.
-  A phone may change its subscription 10 times at once and then once a minute. Without a usable key
-  only notifications stop, and the camera goes on. The camera does not film for them.
+  app by itself, without a service worker. A logged-in phone hands the server its subscription,
+  which is kept with its passkey and goes when the phone is revoked. The server encrypts each
+  message for that phone, signs it with a key of its own and sends it only to Apple's push service.
+  `kittycam notify` uses a second socket, which understands only a notification. Root may use it,
+  and so may the users in the module's `notifiers`, who share a limit of 10 at once and then one
+  every 3 minutes. A phone may change its subscription 10 times at once and then once a minute.
+  Without a usable key only notifications stop, and the camera goes on. The camera does not film for
+  them.
 - **Filming without a phone.** `kittycam film --minutes N` has the camera film the large video for
   1 to 10 minutes, as if somebody watched, and gives nobody a picture. A new request replaces the
   time left. It uses a third socket, which understands only this, open to the same users. Apart
@@ -79,7 +82,7 @@ between phone and Pi, and no cloud software handles it.
 | 3 | Pairing | An expired or reused code is rejected | Done |
 | 4 | Passkey login | No video without a valid login | Done |
 | 5 | Lost phone | Revoking a phone cuts its live stream | Done |
-| 6 | Real camera | The Pi's camera passes the same tests as the fake | Done |
+| 6 | Real camera | The server's camera passes the same tests as the fake | Done |
 | 7 | Remote access | Ports stay closed until the owner starts pairing | Done |
 | 8 | Polish | Snapshot, quality and Home Screen install | Done |
 | 9 | Boxes around cats | The test pattern's cat has a box on the phone | Done |
@@ -87,20 +90,21 @@ between phone and Pi, and no cloud software handles it.
 | 11 | Notifications | A phone that turned them on gets what `kittycam notify` sends | Done |
 
 ## Known limits
-- A paired phone, or someone on the network path who repeats a packet they saw, can make the Pi send
-  the encrypted video to another address for a moment. They still cannot watch it.
+- A paired phone, or someone on the network path who repeats a packet they saw, can make the server
+  send the encrypted video to another address for a moment. They still cannot watch it.
 - About seven addresses working together can use up all 100 connections, which keeps others out while
   it lasts. Video that is already playing goes on.
-- After a long power cut, a login that has expired works until the Pi hears the right time.
-- A paired phone with its own software can send on thousands of raw data stream numbers without opening
-  channels. `str0m` neither reports nor limits these, and each makes video cost the Pi more time.
+- After a long power cut, a login that has expired works until the server hears the right time.
+- A paired phone with its own software can send on thousands of raw data stream numbers without
+  opening channels. `str0m` neither reports nor limits these, and each makes video cost the server
+  more time.
 - While it sees a cat, or something it takes for one, the right way up, it does not look for one that
   lies upside down.
-- A notification that Apple took may still not arrive, and the Pi does not learn of it. Apple keeps
-  it for an hour for a phone that it cannot reach, and the Pi does not send it again.
-- Apple sees the Pi's address, the app's address, and when which phone gets a message of what size,
-  but not the text.
-- Right after a power cut the Pi's clock may be wrong, and Apple then refuses notifications.
+- A notification that Apple took may still not arrive, and the server does not learn of it. Apple
+  keeps it for an hour for a phone that it cannot reach, and the server does not send it again.
+- Apple sees the server's address, the app's address, and when which phone gets a message of what
+  size, but not the text.
+- Right after a power cut the server's clock may be wrong, and Apple then refuses notifications.
 - A user in `notifiers` can send any text, within the limit. The log says who sent what.
 - A user in `notifiers` can keep others, root included, from sending notifications, but not from
   `pair` and `revoke`. The limit starts anew when the service restarts.

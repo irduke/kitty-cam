@@ -5,7 +5,7 @@ info:
 paths:
   /api/status:
     get:
-      summary: Whether the Pi service is up
+      summary: Whether the server is up
       responses:
         '200':
           description: The service is running. See examples/status.json, which both test suites use.
@@ -26,12 +26,12 @@ paths:
         that wants the other one makes another call.
 
 
-        The offer may also hold one data channel, and nothing else. The Pi sends on the channel
+        The offer may also hold one data channel, and nothing else. The server sends on the channel
         labelled `cats`, which should be unordered and without retransmits, whenever it has looked
         for cats, in either quality. Each message is text: the full list of cats in the picture now,
         as JSON, so an empty list when there are none. See examples/cats.json, which both test suites
-        use, and components/schemas/Cats. Nothing is sent while the Pi does not look for cats, and
-        the Pi ignores what the phone sends. examples/offer.sdp holds only video, and
+        use, and components/schemas/Cats. Nothing is sent while the server does not look for cats, and
+        the server ignores what the phone sends. examples/offer.sdp holds only video, and
         examples/offer-with-cats.sdp also the channel.
       parameters:
         - name: quality
@@ -72,7 +72,7 @@ paths:
               required: [code, name]
               properties:
                 code: { type: string }
-                name: { type: string, minLength: 1, maxLength: 40, description: Unique on this Pi. }
+                name: { type: string, minLength: 1, maxLength: 40, description: Unique on this server. }
       responses:
         '200':
           description: '`{ "publicKey": … }`, the options for `navigator.credentials.create`, in JSON form.'
@@ -137,8 +137,8 @@ paths:
           description: The attempt is unknown, expired or already finished. Start another.
   /api/notifications/key:
     get:
-      summary: The key that a phone needs to subscribe to notifications from this Pi
-      description: It stays the same for as long as the Pi keeps its data.
+      summary: The key that a phone needs to subscribe to notifications from this server
+      description: It stays the same for as long as the server keeps its data.
       responses:
         '200':
           description: >
@@ -154,17 +154,17 @@ paths:
         '401':
           description: The phone is not logged in.
         '503':
-          description: The Pi's key is damaged or could not be saved, so notifications do not work.
+          description: The server's key is damaged or could not be saved, so notifications do not work.
   /api/notifications/subscription:
     put:
       summary: Send notifications to this phone
       description: >
         Takes the browser's `PushSubscription` as it is in JSON form, see examples/subscription.json,
-        which both test suites use. Members that the Pi does not know are ignored. Sending the same
+        which both test suites use. Members that the server does not know are ignored. Sending the same
         endpoint again replaces what was there. The subscription ends when the phone is revoked.
 
 
-        What the Pi then sends through the push service is a Declarative Web Push message, encrypted
+        What the server then sends through the push service is a Declarative Web Push message, encrypted
         for this phone (RFC 8291). See examples/notification.json. A tap opens the address in
         `navigate`, which is always this app.
       requestBody:
@@ -191,7 +191,7 @@ paths:
           description: The phone is not logged in.
         '429':
           description: >
-            This phone has changed its subscription too often. Sending the one that the Pi already has
+            This phone has changed its subscription too often. Sending the one that the server already has
             is always fine.
     delete:
       summary: Send this phone no more notifications

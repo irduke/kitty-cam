@@ -112,7 +112,7 @@ async fn leases_are_short_and_renewed_without_bothering_the_router() {
     let longest = *router.leases.lock().unwrap().values().max().unwrap();
     assert!(
         longest <= Instant::now() + HOUR,
-        "a dead Pi is not left open for long"
+        "a dead server is not left open for long"
     );
     assert!(*router.requests.lock().unwrap() < 700);
 }

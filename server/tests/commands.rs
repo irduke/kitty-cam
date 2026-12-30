@@ -1,4 +1,4 @@
-//! The program as its owner uses it, over SSH on the Pi.
+//! The program as its owner uses it, over SSH on the server.
 
 mod support;
 
@@ -14,7 +14,7 @@ use std::{
 };
 
 use axum::http::Method;
-use support::{Phone, Pi, mode, push_service::Browser};
+use support::{Phone, Server, mode, push_service::Browser};
 use tempfile::TempDir;
 
 /// The program, kept away from the real router and certificate authority.
@@ -234,15 +234,15 @@ fn text_for_a_notification_may_start_with_a_dash() {
 /// Some who may not list the phones can read the log.
 #[tokio::test]
 async fn the_log_does_not_name_phones() {
-    let pi = Pi::start().await;
-    let (_, session) = Phone::paired(&pi, "Old iPhone").await;
+    let server = Server::start().await;
+    let (_, session) = Phone::paired(&server, "Old iPhone").await;
     let nobody_there = Browser::new().subscription("http://127.0.0.1:9/a");
     let path = "/api/notifications/subscription";
-    let turn_on = pi.send_json(Method::PUT, path, Some(&session), &nobody_there);
+    let turn_on = server.send_json(Method::PUT, path, Some(&session), &nobody_there);
     assert!(turn_on.await.code.is_success());
 
-    let data = pi.data_dir.path().join("data");
-    let log = pi.data_dir.path().join("log");
+    let data = server.data_dir.path().join("data");
+    let log = server.data_dir.path().join("log");
     let _service = Service::start_logging(&data, File::create(&log).unwrap());
     let output = kittycam(&data, &["notify", "--title", "Cat spotted"]);
     let reply = String::from_utf8(output.stdout).unwrap();

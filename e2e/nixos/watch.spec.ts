@@ -1,7 +1,7 @@
 import { existsSync, writeFileSync } from 'node:fs';
 import { test } from '@playwright/test';
 import { seesMovingPicture } from '../tests/moving-picture';
-import { Phone } from '../tests/pi';
+import { Phone } from '../tests/server';
 
 // nix/tests/service.nix runs this against the NixOS service on another machine.
 test('a phone pairs and sees the camera, also after a break', async ({ page }) => {

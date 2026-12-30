@@ -12,7 +12,7 @@ use super::{CannotWatch, viewer::Viewer};
 use crate::{camera::Frame, cats::Cat, pass::Pass, quality::Quality};
 
 /// Enough for ten people, each of whom takes two places for a moment when reloading or changing
-/// quality, and few enough for a Raspberry Pi to serve them all smoothly.
+/// quality, and few enough for a small computer to serve them all smoothly.
 const MAX_VIEWERS: usize = 16;
 
 /// A passkey may be shared by a phone and a tablet, each with both Safari and the Home Screen app.

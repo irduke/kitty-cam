@@ -15,7 +15,7 @@ use kittycam::{
     router, test_pattern,
     viewers::Viewers,
 };
-use support::Pi;
+use support::Server;
 use tempfile::TempDir;
 use tokio::sync::watch;
 use tower::ServiceExt;
@@ -85,7 +85,7 @@ async fn browsers_are_told_to_insist_on_https_only_where_there_is_https() {
 
 #[tokio::test]
 async fn refusals_carry_the_security_headers_too() {
-    let pi = Pi::start().await;
+    let server = Server::start().await;
     for (method, path, code) in [
         (Method::POST, "/api/stream", StatusCode::UNAUTHORIZED),
         (
@@ -96,7 +96,7 @@ async fn refusals_carry_the_security_headers_too() {
         (Method::POST, "/", StatusCode::METHOD_NOT_ALLOWED),
     ] {
         let request = Request::builder().method(method).uri(path);
-        let response = pi.send(request.body(Body::empty()).unwrap()).await;
+        let response = server.send(request.body(Body::empty()).unwrap()).await;
         assert_eq!(response.code, code, "{path}");
         assert!(response.headers.contains_key("content-security-policy"));
     }

@@ -1,11 +1,11 @@
 import type { Fetcher } from './fetcher';
 import type { Quality } from './quality';
 
-/** The Pi will not send video until this phone logs in. */
+/** The server will not send video until this phone logs in. */
 export class LoginNeeded extends Error {}
 
 /**
- * Connects to the Pi and resolves with its live video. `showCats` gets each message that says where
+ * Connects to the server and resolves with its live video. `showCats` gets each message that says where
  * the cats are.
  */
 export async function openStream(
@@ -33,7 +33,7 @@ export async function openStream(
   }
 }
 
-/** Sends the offer to the Pi and returns its answer. */
+/** Sends the offer to the server and returns its answer. */
 async function exchangeOffer(offer: string, quality: Quality, fetcher: Fetcher): Promise<string> {
   const response = await fetcher(`/api/stream?quality=${quality}`, {
     method: 'POST',
@@ -41,6 +41,6 @@ async function exchangeOffer(offer: string, quality: Quality, fetcher: Fetcher):
     body: offer,
   });
   if (response.status === 401) throw new LoginNeeded();
-  if (!response.ok) throw new Error(`The Pi refused the stream: ${response.status}`);
+  if (!response.ok) throw new Error(`The server refused the stream: ${response.status}`);
   return response.text();
 }

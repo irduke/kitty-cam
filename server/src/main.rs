@@ -1,4 +1,4 @@
-//! The service that runs on the Raspberry Pi, and the commands to manage it.
+//! The service that runs on the server, and the commands to manage it.
 
 use std::{
     io::{self, Write},

@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import { seesMovingPicture, watchClosely } from './moving-picture';
-import { expect, Phone, test as base } from './pi';
+import { expect, Phone, test as base } from './server';
 import { canReceivePush, changesSettings, type PushService, startPushService } from './push';
 
 const test = base.extend<{ pushService: PushService }>({
@@ -19,19 +19,19 @@ const messageTakesTaps = (page: Page) => page.locator('#bell-notice').evaluate((
 });
 const notify = ['notify', '--title', 'Cat spotted', '--body', 'In the kitchen'];
 
-test('a notification reaches exactly the phones with the bell on', async ({ pi, newPhone, browser, pushService }) => {
+test('a notification reaches exactly the phones with the bell on', async ({ server, newPhone, browser, pushService }) => {
   const mine = newPhone.page;
   await canReceivePush(mine, pushService.addressOf('mine'));
-  await newPhone.pair(pi, 'My iPhone');
+  await newPhone.pair(server, 'My iPhone');
   await expect(bell(mine)).not.toBeChecked();
   await bell(mine).click();
   await expect(bell(mine)).toBeChecked();
-  await pi.command(...notify);
+  await server.command(...notify);
   expect(pushService.takeReceived()).toEqual(['mine']);
 
   const other = await Phone.another(browser);
   await canReceivePush(other.page, pushService.addressOf('other'));
-  await other.pair(pi, 'Other iPhone');
+  await other.pair(server, 'Other iPhone');
   await bell(other.page).click();
   await expect(bell(other.page)).toBeChecked();
 
@@ -39,32 +39,32 @@ test('a notification reaches exactly the phones with the bell on', async ({ pi, 
   await mine.reload();
   await mine.getByRole('button', { name: 'Open with Face ID' }).click();
   await expect(bell(mine)).toBeChecked();
-  await pi.command(...notify);
+  await server.command(...notify);
   expect(pushService.takeReceived()).toEqual(['mine', 'other']);
 
   await bell(mine).click();
   await expect(bell(mine)).not.toBeChecked();
-  await pi.command(...notify);
+  await server.command(...notify);
   expect(pushService.takeReceived()).toEqual(['other']);
 });
 
-test('a revoked phone gets no more notifications', async ({ pi, newPhone, browser, pushService }) => {
+test('a revoked phone gets no more notifications', async ({ server, newPhone, browser, pushService }) => {
   const lost = await Phone.another(browser);
   for (const [phone, name] of [[newPhone, 'mine'], [lost, 'lost']] as const) {
     await canReceivePush(phone.page, pushService.addressOf(name));
-    await phone.pair(pi, name);
+    await phone.pair(server, name);
     await bell(phone.page).click();
     await expect(bell(phone.page)).toBeChecked();
   }
-  await pi.command('revoke', 'lost');
-  await pi.command(...notify);
+  await server.command('revoke', 'lost');
+  await server.command(...notify);
   expect(pushService.takeReceived()).toEqual(['mine']);
 });
 
-test('the bell follows the settings of the phone, also on a small one, while the video goes on', async ({ pi, newPhone, pushService }) => {
+test('the bell follows the settings of the phone, also on a small one, while the video goes on', async ({ server, newPhone, pushService }) => {
   const { page } = newPhone;
   await canReceivePush(page, pushService.addressOf('mine'));
-  await newPhone.pair(pi, 'My iPhone');
+  await newPhone.pair(server, 'My iPhone');
   await seesMovingPicture(page, 5000);
   const video = await watchClosely(page);
 
@@ -102,10 +102,10 @@ test('the bell follows the settings of the phone, also on a small one, while the
 });
 
 for (const place of ['a browser without notifications', 'a tab of an iPhone, which gets none']) {
-  test(`there is no bell in ${place}`, async ({ pi, newPhone }) => {
+  test(`there is no bell in ${place}`, async ({ server, newPhone }) => {
     const { page } = newPhone;
     if (place.includes('tab')) await canReceivePush(page, 'http://localhost:9/phone', false);
-    await newPhone.pair(pi, 'My iPhone');
+    await newPhone.pair(server, 'My iPhone');
     await expect(page.getByRole('switch', { name: 'Data saver' })).toBeVisible();
     await expect(page.locator('#notifications')).toBeAttached();
     await expect(page.locator('#notifications')).toBeHidden();

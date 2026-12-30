@@ -1,7 +1,7 @@
 import type { Page } from '@playwright/test';
 import { seesMovingPicture } from './moving-picture';
 import { readsNotice } from './notice';
-import { expect, Phone, test } from './pi';
+import { expect, Phone, test } from './server';
 
 const liveVideo = (page: Page) => page.getByLabel('Live camera');
 
@@ -21,9 +21,9 @@ test('the video keeps playing', async ({ phone: { page } }) => {
   expect((await time()) - before).toBeGreaterThan(2);
 });
 
-test('two phones can watch at once', async ({ pi, phone, browser }) => {
+test('two phones can watch at once', async ({ server, phone, browser }) => {
   const second = await Phone.another(browser);
-  await second.pair(pi, 'Second iPhone');
+  await second.pair(server, 'Second iPhone');
   await seesMovingPicture(phone.page, 5000);
   await seesMovingPicture(second.page, 5000);
 });
