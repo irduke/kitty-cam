@@ -168,6 +168,29 @@ fn cat_detection_takes_three_values_and_refuses_any_other() {
     }
 }
 
+#[test]
+fn a_camera_gives_pictures_for_the_detector_only_when_cats_are_looked_for() {
+    for (detection, expected) in [("off", false), ("while-watched", true), ("all-day", true)] {
+        let dir = TempDir::new().unwrap();
+        let notes = dir.path().join("notes");
+        let stand_in = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/stand-in");
+        let path = format!("{stand_in}:{}", std::env::var("PATH").unwrap());
+        let mut service = start(
+            service(dir.path())
+                .env("PATH", path)
+                .env("STAND_IN_NOTES", &notes)
+                .env("KITTYCAM_CAMERA", "videotestsrc")
+                .env("KITTYCAM_CAT_DETECTION", detection),
+        );
+        let started = started(&notes);
+        stop(&mut service);
+        let (_, words) = started.expect("it starts GStreamer");
+        // Where the detector reads, next to the two videos.
+        let has_pictures = words.iter().any(|word| word == "fd=3");
+        assert_eq!(has_pictures, expected, "{detection}: {words:?}");
+    }
+}
+
 /// A camera that fails is otherwise left alone until somebody watches.
 #[test]
 fn a_camera_that_looks_all_day_is_tried_again_while_nobody_watches() {

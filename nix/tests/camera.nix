@@ -34,6 +34,9 @@ let
     settings:
     (machineWith settings).config.systemd.services.kittycam.environment.KITTYCAM_CAT_DETECTION;
 
+  router =
+    settings: (machineWith settings).config.systemd.services.kittycam.environment.KITTYCAM_ROUTER;
+
   sourceCheck =
     source:
     lib.findFirst (check: lib.getName check == "kitty-cam-camera")
@@ -63,9 +66,10 @@ assert
     "camera"
     "catDetection"
     "enable"
-    "notifiers"
+    "helpers"
     "origin"
     "package"
+    "router"
   ];
 # What a cache is filled from has to be what the machine runs.
 assert lib.all (packages: lib.elem usual.services.kitty-cam.package packages) [
@@ -103,6 +107,9 @@ assert lib.all (value: catDetection { catDetection = value; } == value) [
   "all-day"
 ];
 assert !options.catDetection.type.check "always";
+assert router { } == "upnp";
+assert router { router = "manual"; } == "manual";
+assert !options.router.type.check "none";
 pkgs.runCommand "camera-test"
   {
     accepted = map sourceCheck accepted;

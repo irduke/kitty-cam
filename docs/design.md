@@ -68,7 +68,7 @@ between phone and server, and no cloud software handles it.
   which is kept with its passkey and goes when the phone is revoked. The server encrypts each
   message for that phone, signs it with a key of its own and sends it only to Apple's push service.
   `kittycam notify` uses a second socket, which understands only a notification. Root may use it,
-  and so may the users in the module's `notifiers`, who share a limit of 10 at once and then one
+  and so may the users in the module's `helpers`, who share a limit of 10 at once and then one
   every 3 minutes. A phone may change its subscription 10 times at once and then once a minute.
   Without a usable key only notifications stop, and the camera goes on. The camera does not film for
   them.
@@ -87,7 +87,7 @@ between phone and server, and no cloud software handles it.
 - **Cat spotted (13).** With `all-day`, the server turns what the detector sees into visits.
   One starts when a cat has been on show for 8 looks in a row, more than a single glimpse stays for,
   and sends every phone with notifications on a "Cat spotted". It ends once no cat has been on show
-  for 10 minutes. The server's own messages do not count against the limit of `notifiers`. The
+  for 10 minutes. The server's own messages do not count against the limit of `helpers`. The
   start and end of each visit are logged. Visits are kept in memory only.
 
 ## Slices
@@ -128,8 +128,8 @@ between phone and server, and no cloud software handles it.
 - Apple sees the server's address, the app's address, and when which phone gets a message of what
   size, but not the text.
 - Right after a power cut the server's clock may be wrong, and Apple then refuses notifications.
-- A user in `notifiers` can send any text, within the limit. The log says who sent what.
-- A user in `notifiers` can keep others, root included, from sending notifications, but not from
+- A user in `helpers` can send any text, within the limit. The log says who sent what.
+- A user in `helpers` can keep others, root included, from sending notifications, but not from
   `pair` and `revoke`. The limit starts anew when the service restarts.
 
 ## Checked by hand
