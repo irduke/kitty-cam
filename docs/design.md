@@ -49,8 +49,9 @@ between phone and server, and no cloud software handles it.
 - **Polish (8).** Snapshots are made on the phone. Data saver asks for the small video, only for the
   phone that taps it, which remembers the choice. The pictures carry the server's time of day, so
   the phone can show when each was taken.
-- **Boxes around cats (9).** With `--detect-cats`, the server sends every phone the full list of
-  cats in the picture after each look, over a WebRTC data channel, and the phone draws the boxes.
+- **Boxes around cats (9).** One setting, `--cat-detection`, says when to look for cats: `off`
+  (usual), `while-watched` or `all-day`. Unless it is off, the server sends every phone the full list
+  of cats in the picture after each look, over a WebRTC data channel, and the phone draws the boxes.
   The video itself is not touched. A list that is lost is not sent again, and a phone that falls
   behind gets none until it has caught up. The test pattern has a pretend cat.
 - **Real cats (10).** GStreamer adds a third output, 416x234 pictures at most 5 times a second, only
@@ -75,15 +76,15 @@ between phone and server, and no cloud software handles it.
   1 to 10 minutes, as if somebody watched, and gives nobody a picture. A new request replaces the
   time left. It uses a third socket, which understands only this, open to the same users. Apart
   from root, they share a limit of 20 at once and then one a minute.
-- **Cats all day (12).** With `--look-all-day`, which needs `--detect-cats`, the camera's command
-  never stops, so nothing is closed and opened when somebody comes or goes. The camera is then on all
-  day. While nobody watches, the video is not read, so its encoders wait, and the detector looks at
-  about two pictures a second. They stay in memory and are not kept. The camera then costs processor
-  time all the time, for the pictures and the looking. Without video, only the pictures show that it
-  works: once they end or stay away for 10 seconds, the command is run again, after pauses that grow
-  to 5 minutes while nobody watches. Somebody who comes does not wait. Once the detector has
-  crashed, the camera rests as without the option.
-- **Cat spotted (13).** With `--look-all-day`, the server turns what the detector sees into visits.
+- **Cats all day (12).** With `--cat-detection all-day`, the camera's command never stops, so
+  nothing is closed and opened when somebody comes or goes. The camera is then on all day. While
+  nobody watches, the video is not read, so its encoders wait, and the detector looks at about two
+  pictures a second. They stay in memory and are not kept. The camera then costs processor time all
+  the time, for the pictures and the looking. Without video, only the pictures show that it works:
+  once they end or stay away for 10 seconds, the command is run again, after pauses that grow to 5
+  minutes while nobody watches. Somebody who comes does not wait. Once the detector has crashed, the
+  camera rests as with `while-watched`.
+- **Cat spotted (13).** With `all-day`, the server turns what the detector sees into visits.
   One starts when a cat has been on show for 8 looks in a row, more than a single glimpse stays for,
   and sends every phone with notifications on a "Cat spotted". It ends once no cat has been on show
   for 10 minutes. The server's own messages do not count against the limit of `notifiers`. The

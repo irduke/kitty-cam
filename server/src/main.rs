@@ -8,7 +8,7 @@ use std::{
     sync::Arc,
 };
 
-use clap::{Parser, Subcommand};
+use clap::{Parser, Subcommand, ValueEnum};
 use kittycam::{
     Asset,
     access::{Access, Moment},
@@ -105,13 +105,19 @@ struct CameraOptions {
         value_parser = clap::value_parser!(u32).range(1..=30)
     )]
     camera_frame_rate: u32,
-    /// Look for cats, and show phones where they are. The test pattern always has one.
-    #[arg(long, env = "KITTYCAM_DETECT_CATS")]
-    detect_cats: bool,
-    /// Go on looking for cats while nobody watches, without making video, and send a notification
-    /// when one comes. Needs `--detect-cats`. The test pattern films all the time anyway.
-    #[arg(long, env = "KITTYCAM_LOOK_ALL_DAY")]
-    look_all_day: bool,
+    /// When to look for cats. The test pattern always has one.
+    #[arg(long, env = "KITTYCAM_CAT_DETECTION", value_enum, default_value_t = CatDetection::Off)]
+    cat_detection: CatDetection,
+}
+
+#[derive(Clone, Copy, PartialEq, ValueEnum)]
+enum CatDetection {
+    /// Never.
+    Off,
+    /// While somebody watches, and show phones where cats are.
+    WhileWatched,
+    /// Also while nobody watches, without making video, and send a notification when one comes.
+    AllDay,
 }
 
 impl CameraOptions {
@@ -121,7 +127,8 @@ impl CameraOptions {
             Some(source) => {
                 let (rotation, frame_rate) = (self.camera_rotation, self.camera_frame_rate);
                 // Without the detector there is still the video, which matters more.
-                let detector = self.detect_cats.then(Yolox::load).and_then(|loaded| {
+                let looks = self.cat_detection != CatDetection::Off;
+                let detector = looks.then(Yolox::load).and_then(|loaded| {
                     loaded
                         .inspect_err(|problem| eprintln!("cannot look for cats: {problem}"))
                         .ok()
@@ -134,7 +141,7 @@ impl CameraOptions {
                         frame_rate,
                         detector,
                         found,
-                        self.look_all_day,
+                        self.cat_detection == CatDetection::AllDay,
                     );
                     (Arc::new(camera), cats)
                 } else {
@@ -143,10 +150,10 @@ impl CameraOptions {
                 }
             }
             None => {
-                let cats = if self.detect_cats {
-                    test_pattern::cats()
-                } else {
+                let cats = if self.cat_detection == CatDetection::Off {
                     no_cats()
+                } else {
+                    test_pattern::cats()
                 };
                 (Arc::new(test_pattern::start()), cats)
             }
@@ -227,10 +234,6 @@ async fn serve(
     camera: CameraOptions,
     options: remote::Options,
 ) -> io::Result<()> {
-    // Not clap's `requires`, which `KITTYCAM_DETECT_CATS=false` would satisfy.
-    if camera.look_all_day && !camera.detect_cats {
-        return Err(io::Error::other("--look-all-day needs --detect-cats"));
-    }
     let mut terminated = signal(SignalKind::terminate())?;
     let remote =
         Remote::for_origin(origin, addr.port(), data_dir, options).map_err(io::Error::other)?;
@@ -238,9 +241,9 @@ async fn serve(
     let addr = listener.local_addr()?;
     let access = Access::open(data_dir, origin, Arc::new(Moment::now))?;
     let notifier = Notifier::open(data_dir, access.clone());
-    let look_all_day = camera.look_all_day;
+    let all_day = camera.cat_detection == CatDetection::AllDay;
     let (camera, cats) = camera.open();
-    if look_all_day {
+    if all_day {
         tokio::spawn(visits::announce(cats.clone(), notifier.clone()));
     }
     let viewers = Viewers::bind(addr, camera, cats).await?;
