@@ -303,6 +303,7 @@ body:has(#visits[open]) #cat { visibility: hidden; }
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
+  overflow-wrap: anywhere; /* For large text. */
   padding: 0 20px 12px;
 }
 
