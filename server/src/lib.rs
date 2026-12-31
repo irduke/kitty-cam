@@ -31,26 +31,29 @@ pub mod upnp;
 pub mod viewers;
 mod wanted;
 mod web_app;
+pub mod wrap_up;
 
 use axum::{Router, extract::Path, http::StatusCode, middleware::map_response, routing::get};
 
 pub use crate::web_app::Asset;
-use crate::{access::Access, notifications::Notifier, viewers::Viewers};
+use crate::{access::Access, cats::history::History, notifications::Notifier, viewers::Viewers};
 
 /// Where the service keeps its data, unless told otherwise.
 pub const USUAL_DATA_DIR: &str = "/var/lib/kittycam";
 
 /// Builds the service. `find_asset` looks up a web app file by path, such as `index.html`.
+/// `history` holds the cats' visits, if they are kept.
 pub fn router(
     find_asset: fn(&str) -> Option<Asset>,
     viewers: Viewers,
     access: Access,
     notifier: Notifier,
+    history: Option<History>,
 ) -> Router {
     let is_https = access.origin().scheme() == "https";
     let serve = move |path: &str| web_app::serve(find_asset, path).ok_or(StatusCode::NOT_FOUND);
 
-    api::routes(viewers, access, notifier)
+    api::routes(viewers, access, notifier, history)
         .route("/", get(move || async move { serve("index.html") }))
         .route(
             "/{*path}",

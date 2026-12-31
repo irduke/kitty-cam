@@ -47,7 +47,16 @@ impl Service {
     }
 
     fn start_writing(data_dir: &Path, output: impl Into<Stdio>, log: impl Into<Stdio>) -> Self {
-        let service = program()
+        Self::start_command(program(), data_dir, output, log)
+    }
+
+    fn start_command(
+        mut command: Command,
+        data_dir: &Path,
+        output: impl Into<Stdio>,
+        log: impl Into<Stdio>,
+    ) -> Self {
+        let service = command
             .arg("--data-dir")
             .arg(data_dir)
             .args(["serve", "--addr", "127.0.0.1:0"])
@@ -393,4 +402,23 @@ fn the_secret_update_link_is_never_shown() {
     let help = String::from_utf8(help.stdout).unwrap();
     assert!(help.contains("KITTYCAM_UPDATE_LINK"), "{help}");
     assert!(!logs.contains("SECRET") && !help.contains("SECRET"));
+}
+
+#[test]
+fn wrap_up_reaches_the_service_that_looks_for_cats_all_day() {
+    for (detection, works) in [("all-day", true), ("off", false)] {
+        let data = TempDir::new().unwrap();
+        let mut command = program();
+        command
+            .env("KITTYCAM_CAT_DETECTION", detection)
+            // A camera that shows nothing, so that no cat comes.
+            .env("KITTYCAM_CAMERA", "videotestsrc");
+        let _service = Service::start_command(command, data.path(), Stdio::null(), Stdio::null());
+        let output = kittycam(data.path(), &["wrap-up", "--silent"]);
+        let said = if works { output.stdout } else { output.stderr };
+        let said = String::from_utf8(said).unwrap();
+        assert_eq!(output.status.success(), works, "{detection}: {said}");
+        let expected = if works { "No visits" } else { "all day" };
+        assert!(said.contains(expected), "{detection}: {said}");
+    }
 }

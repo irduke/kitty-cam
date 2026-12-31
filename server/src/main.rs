@@ -14,7 +14,7 @@ use kittycam::{
     access::{Access, Moment},
     admin::{self, Command},
     camera::Camera,
-    cats::{Cat, visits, yolox::Yolox},
+    cats::{Cat, history::History, visits, yolox::Yolox},
     film_command,
     gstreamer_camera::{self, Rotation, Source},
     notifications::Notifier,
@@ -64,6 +64,12 @@ enum Task {
     Phones,
     /// Lock out a lost phone at once.
     Revoke { name: String },
+    /// Send a notification about the cats' visits that none has told of yet.
+    WrapUp {
+        /// Without a sound.
+        #[arg(long)]
+        silent: bool,
+    },
     /// Send a notification to every phone that has them on.
     Notify {
         /// At most 60 characters.
@@ -191,6 +197,7 @@ fn main() -> ExitCode {
         Task::Pair => tell(admin::send(&data_dir, &Command::Pair)),
         Task::Phones => tell(admin::send(&data_dir, &Command::Phones)),
         Task::Revoke { name } => tell(admin::send(&data_dir, &Command::Revoke { name })),
+        Task::WrapUp { silent } => tell(admin::send(&data_dir, &Command::WrapUp { silent })),
         Task::Notify {
             title,
             body,
@@ -243,8 +250,10 @@ async fn serve(
     let notifier = Notifier::open(data_dir, access.clone());
     let all_day = camera.cat_detection == CatDetection::AllDay;
     let (camera, cats) = camera.open();
-    if all_day {
-        tokio::spawn(visits::announce(cats.clone(), notifier.clone()));
+    let history = all_day.then(|| History::open(data_dir, Arc::new(Moment::now)));
+    if let Some(history) = &history {
+        let announcing = visits::announce(cats.clone(), notifier.clone(), history.clone());
+        tokio::spawn(announcing);
     }
     let viewers = Viewers::bind(addr, camera, cats).await?;
     let stopped = async {
@@ -258,9 +267,21 @@ async fn serve(
     let certificate = remote.as_ref().map(Remote::certificate);
     notify_command::listen(data_dir, notifier.clone())?;
     film_command::listen(data_dir, viewers.clone())?;
-    admin::listen(data_dir, access.clone(), certificate)?;
+    admin::listen(
+        data_dir,
+        access.clone(),
+        certificate,
+        notifier.clone(),
+        history.clone(),
+    )?;
     println!("kitty-cam listening on {}://{addr}", origin.scheme());
-    let app = router(find_asset, viewers.clone(), access.clone(), notifier);
+    let app = router(
+        find_asset,
+        viewers.clone(),
+        access.clone(),
+        notifier,
+        history,
+    );
     match remote {
         Some(remote) => {
             remote

@@ -4,10 +4,11 @@ use std::{io, time::Duration};
 
 use tokio::{
     sync::watch,
+    task::spawn_blocking,
     time::{Instant, timeout_at},
 };
 
-use super::Cat;
+use super::{Cat, history::History};
 use crate::{
     notifications::{Notification, Notifier},
     notify_command::summary,
@@ -26,13 +27,24 @@ enum Visit {
     Ended,
 }
 
-/// Sends a notification for each visit in what `cats` hears, and logs when each starts and ends.
-/// Goes on until the sender of `cats` is gone.
-pub async fn announce(cats: watch::Receiver<Vec<Cat>>, notifier: Notifier) {
-    follow(cats, |visit| match visit {
-        // By itself, so that slow sending does not hold up following the looks.
-        Visit::Started => drop(tokio::spawn(tell_phones(notifier.clone()))),
-        Visit::Ended => write_line(io::stdout(), "The cat's visit has ended."),
+/// Sends a notification for each visit in what `cats` hears, keeps the visit in `history`, and logs
+/// when each starts and ends. Goes on until the sender of `cats` is gone.
+pub async fn announce(cats: watch::Receiver<Vec<Cat>>, notifier: Notifier, history: History) {
+    follow(cats, |visit, since_the_cat| {
+        match visit {
+            Visit::Started => {
+                history.started();
+                // By itself, so that slow sending does not hold up following the looks.
+                drop(tokio::spawn(tell_phones(notifier.clone())));
+            }
+            Visit::Ended => {
+                history.ended(since_the_cat);
+                write_line(io::stdout(), "The cat's visit has ended.");
+            }
+        }
+        // Nor the disk.
+        let history = history.clone();
+        drop(spawn_blocking(move || history.save()));
     })
     .await;
 }
@@ -48,8 +60,9 @@ async fn tell_phones(notifier: Notifier) {
     write_line(io::stdout(), line);
 }
 
-/// Reports the visits in what `cats` hears after every look, until its sender is gone.
-async fn follow(mut cats: watch::Receiver<Vec<Cat>>, mut report: impl FnMut(Visit)) {
+/// Reports the visits in what `cats` hears after every look, until its sender is gone. With each
+/// comes how long ago the cat was last on show.
+async fn follow(mut cats: watch::Receiver<Vec<Cat>>, mut report: impl FnMut(Visit, Duration)) {
     loop {
         let mut looks_with_a_cat = 0;
         while looks_with_a_cat < LOOKS_TO_START {
@@ -59,36 +72,45 @@ async fn follow(mut cats: watch::Receiver<Vec<Cat>>, mut report: impl FnMut(Visi
             let is_empty = cats.borrow_and_update().is_empty();
             looks_with_a_cat = if is_empty { 0 } else { looks_with_a_cat + 1 };
         }
-        report(Visit::Started);
-        // When the visit ends, unless a cat is seen again. There is no end while one is on show.
-        let mut end = None;
+        report(Visit::Started, Duration::ZERO);
+        // Since when no cat has been on show, if none is.
+        let mut gone_since: Option<Instant> = None;
         loop {
-            let look = match end {
-                Some(end) => match timeout_at(end, cats.changed()).await {
+            let look = match gone_since {
+                Some(since) => match timeout_at(since + GONE_AFTER, cats.changed()).await {
                     Ok(look) => look,
-                    Err(_) => break,
+                    Err(_) => {
+                        report(Visit::Ended, since.elapsed());
+                        break;
+                    }
                 },
                 None => cats.changed().await,
             };
             if look.is_err() {
                 return;
             }
-            end = if cats.borrow_and_update().is_empty() {
-                end.or_else(|| Some(Instant::now() + GONE_AFTER))
+            gone_since = if cats.borrow_and_update().is_empty() {
+                gone_since.or_else(|| Some(Instant::now()))
             } else {
                 None
             };
         }
-        report(Visit::Ended);
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::{sync::Arc, time::UNIX_EPOCH};
+
+    use tempfile::TempDir;
     use tokio::{sync::mpsc, time::sleep};
 
     use super::*;
-    use crate::test_pattern::CAT;
+    use crate::{
+        access::{Access, Clock, Moment},
+        cats::history::Recent,
+        test_pattern::CAT,
+    };
 
     const MINUTE: Duration = Duration::from_secs(60);
 
@@ -102,7 +124,7 @@ mod tests {
         fn new() -> Self {
             let (looks, cats) = watch::channel(vec![]);
             let (report, visits) = mpsc::unbounded_channel();
-            tokio::spawn(follow(cats, move |visit| {
+            tokio::spawn(follow(cats, move |visit, _| {
                 let _ = report.send(visit);
             }));
             Self { looks, visits }
@@ -178,5 +200,62 @@ mod tests {
         assert_eq!(home.visits(), [Visit::Started]);
         sleep(4 * MINUTE).await;
         assert_eq!(home.visits(), [Visit::Ended]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_visit_is_kept_until_the_cat_was_last_on_show() {
+        let data = TempDir::new().unwrap();
+        // Both clocks run with the paused time.
+        let began = Moment::now();
+        let paused = Instant::now();
+        let clock: Clock = Arc::new(move || {
+            let mut now = began;
+            now += paused.elapsed();
+            now
+        });
+        let origin = "http://localhost:8080".parse().unwrap();
+        let access = Access::open(data.path(), &origin, clock.clone()).unwrap();
+        let notifier = Notifier::open(data.path(), access);
+        let history = History::open(data.path(), clock.clone());
+        let (looks, cats) = watch::channel(vec![]);
+        tokio::spawn(announce(cats, notifier, history.clone()));
+        let look = async |cats: &[Cat]| {
+            looks.send(cats.to_vec()).expect("still followed");
+            sleep(Duration::from_millis(200)).await;
+        };
+
+        for _ in 0..8 {
+            look(&[CAT]).await;
+        }
+        let since_epoch = began.date.duration_since(UNIX_EPOCH).unwrap();
+        let second = |time: Duration| (since_epoch + time).as_secs();
+        let start = second(Duration::from_millis(1400));
+        let ongoing = Recent {
+            start,
+            end: None,
+            is_ongoing: true,
+        };
+        assert_eq!(history.recent(), [ongoing]);
+
+        sleep(3 * MINUTE).await;
+        let gone = paused.elapsed();
+        look(&[]).await;
+        sleep(11 * MINUTE).await;
+        let over = Recent {
+            start,
+            end: Some(second(gone)),
+            is_ongoing: false,
+        };
+        assert_eq!(history.recent(), [over]);
+        // Saved on another thread.
+        let mut saved = vec![];
+        while saved
+            .first()
+            .is_none_or(|visit: &Recent| visit.end.is_none())
+        {
+            tokio::task::yield_now().await;
+            saved = History::open(data.path(), clock.clone()).recent();
+        }
+        assert_eq!(saved[0].end, Some(second(gone)));
     }
 }

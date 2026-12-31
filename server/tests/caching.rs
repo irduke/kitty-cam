@@ -40,7 +40,7 @@ async fn headers(origin: &str, method: Method, path: &str) -> HeaderMap {
     let viewers = Viewers::bind(address, camera, no_cats).await.unwrap();
     let request = Request::builder().method(method).uri(path);
     let request = request.body(Body::empty()).unwrap();
-    let response = router(asset, viewers, access, notifier)
+    let response = router(asset, viewers, access, notifier, None)
         .oneshot(request)
         .await;
     response.unwrap().headers().clone()
