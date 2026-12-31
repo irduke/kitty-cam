@@ -55,7 +55,19 @@ takes processor time all day, so the server gets warmer. Watch how warm it gets,
 a heatsink.
 
 With `"all-day"`, the phones with [notifications](#5-get-notifications) on also get "Cat spotted" when
-a cat comes, and again only after no cat has been seen for 10 minutes.
+a cat comes, and again only after no cat has been seen for 10 minutes. The app then also has a list of
+the visits of the last 7 days.
+
+For a notification that sums up the visits since the last one, say when to send it:
+
+```nix
+services.kitty-cam.wrapUp.schedule = "21:00";
+```
+
+Twice a day is `"8,20:00"`, and once a week `"Sun 18:00"`. `systemd-analyze calendar "Sun 18:00"` shows
+when such a time comes next. The time zone is the server's own, which is UTC unless you set
+`time.timeZone`. The notification makes no sound, unless you also set `wrapUp.silent = false;`. Without
+visits, none is sent. One that was missed while the server was off is sent when it is back.
 
 After rebuilding, put the secret link that keeps your name up to date in
 `/var/lib/kittycam/environment`, which stays out of the Nix store. Create it as root, for example
@@ -127,6 +139,7 @@ times at once and then once a minute, together.
 | See paired phones | `sudo kittycam phones` |
 | Lock out a lost phone | `sudo kittycam revoke "My iPhone"` |
 | Send a notification | `sudo kittycam notify --title "Cat spotted"` |
+| Sum up the latest visits now | `sudo kittycam wrap-up` |
 | Start the camera for a while | `sudo kittycam film --minutes 3` |
 | See what is going on | `journalctl -u kittycam -e` |
 
@@ -162,4 +175,5 @@ Automated tests cannot cover these.
 - [ ] The bell shows in the Home Screen app, and iOS asks to allow notifications
 - [ ] A notification reaches the locked phone with sound, and with `--silent` without
 - [ ] Tapping it shows live video, with the app closed and with it in the background
+- [ ] Tapping a wrap-up shows the list of visits, with the app closed and with it in the background
 - [ ] It arrives on cellular, and no longer after turning the bell off
