@@ -1,10 +1,10 @@
-# Nice to have
+# Roadmap
 
-Ideas for later. They are not part of a slice until they move into [the design](design.md).
+Ideas for later. They are not part of a slice until they move into [the design](docs/design.md).
 
 ## Knowing what the cats are up to
 In this order, because each step needs the one before. The camera can already
-[look for cats all day, and say when one comes](design.md#how-the-slices-work).
+[look for cats all day, and say when one comes](docs/design.md#how-the-slices-work).
 
 - [ ] **More than "Cat spotted".** The app shows when the last cat was seen. Perhaps quiet hours,
       "first cat since this morning" or "no cat for 12 hours".
