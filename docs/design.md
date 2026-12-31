@@ -136,4 +136,4 @@ between phone and server, and no cloud software handles it.
 Real iPhone Safari, the physical camera, the router, and cellular viewing. The list is in
 [Setting up](setup.md#check-by-hand).
 
-Later ideas are in [nice to have](nice-to-have.md).
+Later ideas are in [the roadmap](../ROADMAP.md).
