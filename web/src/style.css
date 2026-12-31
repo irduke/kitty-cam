@@ -257,6 +257,7 @@ form:not([hidden]) ~ #hint { display: none; }
   flex: none;
   align-self: center;
   z-index: -2;
+  overflow: visible; /* Its head goes on behind the surface, for when it bounces. */
   width: 88px;
   pointer-events: none;
 }
