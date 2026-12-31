@@ -76,31 +76,13 @@ test.describe('when the server looks for cats all day', () => {
     await expect(sheet(page)).toBeVisible();
     expect(await page.evaluate(() => 'wasHere' in window)).toBe(true);
 
-    // The next notification, or coming back to the app, brings the list up to date.
-    const pretendsVisits = (count: number) => page.route('**/api/visits', (route) => {
-      const visits = Array.from({ length: count }, () => ({ start: Date.now() / 1000, isOngoing: false }));
-      return route.fulfill({ json: { visits } });
-    });
-    await pretendsVisits(3);
+    // The next notification brings the list up to date.
+    const visits = [1, 2, 3].map(() => ({ start: Date.now() / 1000, isOngoing: false }));
+    await page.route('**/api/visits', (route) => route.fulfill({ json: { visits } }));
     await page.evaluate(() => { location.hash = 'visits'; });
     await expect(sheet(page).getByRole('listitem')).toHaveCount(3);
-    await pretendsVisits(4);
-    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
-    await expect(sheet(page).getByRole('listitem')).toHaveCount(4);
     await page.goBack();
     expect(await page.evaluate(() => 'wasHere' in window), 'the video goes on').toBe(true);
-  });
-
-  test('a link that cannot load the visits says so at once, and not some time later', async ({ phone: { page } }) => {
-    await expect(button(page)).toBeVisible();
-    await page.route('**/api/visits', (route) => route.abort());
-    await page.evaluate(() => { location.hash = 'visits'; });
-    await expect(sheet(page)).toContainText('Couldn’t load the visits.');
-    await page.unroute('**/api/visits');
-    await close(page).click();
-    await page.getByRole('switch', { name: 'Data saver' }).click(); // Connects again.
-    await expect(page.getByLabel('Live camera')).toHaveJSProperty('videoWidth', 640, { timeout: 8000 });
-    await expect(sheet(page)).toBeHidden();
   });
 
   test('a cat that stays past midnight is not missing today', async ({ phone: { page } }) => {
@@ -126,18 +108,6 @@ test.describe('when the server looks for cats all day', () => {
     await logIn(page).click();
     await expect(sheet(page)).toBeVisible();
     await expect(sheet(page).getByRole('heading', { name: 'Today' })).toBeVisible();
-  });
-
-  test('the sheet makes way for the login form, and comes back after it', async ({ server, phone: { page } }) => {
-    await button(page).click();
-    await expect(sheet(page)).toBeVisible();
-    await page.context().clearCookies();
-    await server.switchOff(); // The video is lost, and the next one needs a login.
-    await server.switchOn();
-    await expect(logIn(page)).toBeVisible({ timeout: 15_000 });
-    await expect(sheet(page)).toBeHidden();
-    await logIn(page).click();
-    await expect(sheet(page)).toBeVisible();
   });
 
   test('the sheet says so when the visits cannot be loaded', async ({ phone: { page } }) => {
@@ -167,6 +137,11 @@ test.describe('when the server looks for cats all day', () => {
       await expect(last).not.toBeInViewport();
       await last.scrollIntoViewIfNeeded();
       await expect(last).toBeInViewport();
+      // The largest text that iOS offers.
+      await page.evaluate(() => { document.documentElement.style.fontSize = '53px'; });
+      const overflow = await sheet(page).locator('.days').evaluate((days) => days.scrollWidth - days.clientWidth);
+      expect(overflow, 'pixels cut off').toBe(0);
+      await page.evaluate(() => { document.documentElement.style.fontSize = ''; });
       await expect(close(page), 'stays while the list scrolls').toBeInViewport({ ratio: 1 });
       await close(page).click();
       await expect(sheet(page)).toBeHidden();

@@ -320,7 +320,7 @@ body:has(#visits[open]) #cat { visibility: hidden; }
   width: 100%;
   height: 12px;
   border-radius: 6px;
-  background: linear-gradient(90deg, #1e1b4b 15%, #7c4a5e 26%, #3f6a94 36% 66%, #8a4f4a 77%, #1e1b4b 88%);
+  background: linear-gradient(90deg, #1e1b4b 15%, #7c4a5e 26%, #2f5578 36% 66%, #8a4f4a 77%, #1e1b4b 88%);
 }
 
 .strip rect { fill: var(--good); }
@@ -344,9 +344,10 @@ body:has(#visits[open]) #cat { visibility: hidden; }
 
 #visits li {
   display: flex;
+  flex-wrap: wrap; /* For large text. */
   align-items: center;
   justify-content: space-between;
-  gap: 1rem;
+  gap: 0 1rem;
   padding: 0.625rem 0;
   font-variant-numeric: tabular-nums;
 }

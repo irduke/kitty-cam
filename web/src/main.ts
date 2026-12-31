@@ -68,22 +68,20 @@ function askToPair(code: string) {
 }
 
 async function askToLogIn(earlierProblem: string) {
-  visits.makeWay();
+  visits.close();
   screen.loggingIn();
   await ask(find('#login'), () => logIn(browserPasskeys, fetcher), earlierProblem);
-  void visits.refresh(); // Not left to the video, which may not come.
 }
 
 // A link opened in this same tab changes only the hash, which does not load the page again. The one to
 // the visits needs no new page, but a pairing link does.
 window.addEventListener('hashchange', () => {
-  if (location.hash === VISITS_HASH) visits.want();
+  if (location.hash === VISITS_HASH) void visits.refresh();
   else location.reload();
 });
 onWake(refreshPill);
 onWake(player.play);
 onWake(bell.refresh);
-onWake(visits.refresh);
 find('#snapshot').addEventListener('click', async () => {
   blink(video);
   await saveFile(await takeSnapshot(video));

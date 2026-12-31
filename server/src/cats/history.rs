@@ -6,16 +6,12 @@ use std::{
     io,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, UNIX_EPOCH},
 };
 
 use serde::{Deserialize, Serialize};
 
-use crate::{
-    access::{Clock, Moment},
-    private_files::PrivateFiles,
-    problem_log::write_line,
-};
+use crate::{access::Clock, private_files::PrivateFiles, problem_log::write_line};
 
 const FILE: &str = "visits.json";
 const WEEK: Duration = Duration::from_secs(7 * 24 * 60 * 60);
@@ -37,16 +33,14 @@ pub struct Recent {
 
 /// A visit that no wrap-up has told of yet.
 pub(crate) struct Untold {
-    pub id: u64,
+    pub start: u64,
     /// How long it lasted, or has lasted so far, if that is known.
     pub length: Option<Duration>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
 struct Kept {
-    /// Tells visits apart while the program runs. The clock cannot, as it may jump.
-    #[serde(skip)]
-    id: u64,
+    /// Also tells visits apart, as they are at least minutes from each other.
     start: u64,
     end: Option<u64>,
     told: bool,
@@ -55,9 +49,8 @@ struct Kept {
 #[derive(Default)]
 struct State {
     visits: Vec<Kept>,
-    last_id: u64,
-    /// The visit that goes on, and when it started by the clock that never jumps.
-    ongoing: Option<(u64, Instant)>,
+    /// The start of the visit that goes on.
+    ongoing: Option<u64>,
 }
 
 /// Clones refer to the same visits.
@@ -80,10 +73,10 @@ impl History {
             write_line(io::stderr(), problem);
             vec![]
         });
-        let mut state = State::default();
-        for visit in visits {
-            state.add(visit);
-        }
+        let state = State {
+            visits,
+            ongoing: None,
+        };
         Self {
             data_dir: data_dir.to_owned(),
             clock,
@@ -93,28 +86,26 @@ impl History {
     }
 
     pub fn started(&self) {
-        let now = (self.clock)();
-        let visit = Kept {
-            id: 0,
-            start: seconds(now.date),
+        let start = self.now();
+        let mut state = self.state();
+        state.visits.push(Kept {
+            start,
             end: None,
             told: false,
-        };
-        let mut state = self.state();
-        let id = state.add(visit);
-        state.ongoing = Some((id, now.elapsed));
+        });
+        state.ongoing = Some(start);
     }
 
     /// Ends the visit that goes on. Its cat was last on show this long ago.
     pub fn ended(&self, last_seen_ago: Duration) {
-        let now = (self.clock)();
-        let end = seconds(before(now.date, last_seen_ago));
-        let mut state = self.state_at(now);
-        let Some((id, _)) = state.ongoing.take() else {
-            return;
-        };
-        if let Some(visit) = state.visits.iter_mut().find(|visit| visit.id == id) {
-            visit.end = Some(end.max(visit.start));
+        let end = self.now().saturating_sub(last_seen_ago.as_secs());
+        let mut state = self.state();
+        let ongoing = state.ongoing.take();
+        for visit in &mut state.visits {
+            if Some(visit.start) == ongoing {
+                // The clock may have been set back meanwhile.
+                visit.end = Some(end.max(visit.start));
+            }
         }
     }
 
@@ -123,8 +114,8 @@ impl History {
         // Else a slower, older save could undo this one.
         let _one_at_a_time = self.saving.lock().unwrap_or_else(PoisonError::into_inner);
         let visits = {
-            let now = (self.clock)();
-            let mut state = self.state_at(now);
+            let now = self.now();
+            let mut state = self.state();
             state
                 .visits
                 .retain(|visit| visit.started_within(KEPT_FOR, now));
@@ -138,16 +129,15 @@ impl History {
 
     /// Newest first.
     pub fn recent(&self) -> Vec<Recent> {
-        let now = (self.clock)();
-        let state = self.state_at(now);
-        let ongoing = state.ongoing.map(|(id, _)| id);
+        let now = self.now();
+        let state = self.state();
         let visits = state.visits.iter();
         let mut recent: Vec<_> = visits
             .filter(|visit| visit.started_within(LISTED_FOR, now))
             .map(|visit| Recent {
                 start: visit.start,
                 end: visit.end,
-                is_ongoing: ongoing == Some(visit.id),
+                is_ongoing: state.ongoing == Some(visit.start),
             })
             .collect();
         recent.sort_by_key(|visit| Reverse(visit.start));
@@ -155,22 +145,17 @@ impl History {
     }
 
     pub(crate) fn untold(&self) -> Vec<Untold> {
-        let now = (self.clock)();
-        let state = self.state_at(now);
+        let now = self.now();
+        let state = self.state();
         let visits = state.visits.iter();
         visits
             .filter(|visit| !visit.told && visit.started_within(KEPT_FOR, now))
             .map(|visit| {
-                let so_far = state
-                    .ongoing
-                    .filter(|&(id, _)| id == visit.id)
-                    .map(|(_, since)| now.elapsed.saturating_duration_since(since));
-                let lasted = visit
-                    .end
-                    .map(|end| Duration::from_secs(end.saturating_sub(visit.start)));
+                let is_ongoing = state.ongoing == Some(visit.start);
+                let end = visit.end.or(is_ongoing.then_some(now));
                 Untold {
-                    id: visit.id,
-                    length: so_far.or(lasted),
+                    start: visit.start,
+                    length: end.map(|end| Duration::from_secs(end.saturating_sub(visit.start))),
                 }
             })
             .collect()
@@ -180,21 +165,14 @@ impl History {
     pub(crate) fn tell(&self, told: &[Untold]) {
         let mut state = self.state();
         for visit in &mut state.visits {
-            visit.told |= told.iter().any(|told| told.id == visit.id);
+            visit.told |= told.iter().any(|told| told.start == visit.start);
         }
     }
 
-    /// The state, with the start of the visit that goes on as the clock would now have it. The clock
-    /// may have been set since then, as happens soon after a start.
-    fn state_at(&self, now: Moment) -> MutexGuard<'_, State> {
-        let mut state = self.state();
-        if let Some((id, since)) = state.ongoing {
-            let start = before(now.date, now.elapsed.saturating_duration_since(since));
-            for visit in state.visits.iter_mut().filter(|visit| visit.id == id) {
-                visit.start = seconds(start);
-            }
-        }
-        state
+    /// In seconds since 1970.
+    fn now(&self) -> u64 {
+        let since = (self.clock)().date.duration_since(UNIX_EPOCH);
+        since.unwrap_or_default().as_secs()
     }
 
     /// Every change to the state is made in one step, so it is sound even after a panic.
@@ -203,28 +181,10 @@ impl History {
     }
 }
 
-impl State {
-    fn add(&mut self, mut visit: Kept) -> u64 {
-        self.last_id += 1;
-        visit.id = self.last_id;
-        self.visits.push(visit);
-        self.last_id
-    }
-}
-
 impl Kept {
-    fn started_within(&self, time: Duration, now: Moment) -> bool {
-        seconds(now.date).saturating_sub(self.start) <= time.as_secs()
+    fn started_within(&self, time: Duration, now: u64) -> bool {
+        now.saturating_sub(self.start) <= time.as_secs()
     }
-}
-
-fn before(date: SystemTime, time: Duration) -> SystemTime {
-    date.checked_sub(time).unwrap_or(UNIX_EPOCH)
-}
-
-fn seconds(date: SystemTime) -> u64 {
-    let since = date.duration_since(UNIX_EPOCH);
-    since.unwrap_or_default().as_secs()
 }
 
 fn load(data_dir: &Path) -> io::Result<Vec<Kept>> {
@@ -240,11 +200,12 @@ fn store(data_dir: &Path, visits: &[Kept]) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
+    use std::{fs, time::Instant};
 
     use tempfile::TempDir;
 
     use super::*;
+    use crate::access::Moment;
 
     const MINUTE: Duration = Duration::from_secs(60);
     const DAY: Duration = Duration::from_secs(24 * 60 * 60);
@@ -361,23 +322,13 @@ mod tests {
     }
 
     #[test]
-    fn a_clock_that_is_set_during_a_visit_changes_neither_its_length_nor_that_it_is_kept() {
-        for set_to in [NOON - 60 * 60, NOON + 5 * 60 * 60, NOON + 30 * 24 * 60 * 60] {
-            let home = Home::new();
-            let history = home.history();
-            history.started();
-            home.wait(2 * MINUTE);
-            home.set_clock(set_to);
-            home.wait(13 * MINUTE);
-            let start = set_to - 2 * 60;
-            history.save();
-            let [ongoing] = &history.recent()[..] else {
-                panic!("the visit is lost at {set_to}");
-            };
-            assert_eq!((ongoing.start, ongoing.is_ongoing), (start, true));
-            history.ended(10 * MINUTE);
-            assert_eq!(history.recent(), [over(start, start + 5 * 60)]);
-        }
+    fn a_clock_that_jumps_back_gives_no_negative_length() {
+        let home = Home::new();
+        let history = home.history();
+        history.started();
+        home.set_clock(NOON - 60 * 60);
+        history.ended(10 * MINUTE);
+        assert_eq!(history.recent(), [over(NOON, NOON)]);
     }
 
     #[test]

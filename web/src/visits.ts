@@ -8,92 +8,56 @@ const SVG = 'http://www.w3.org/2000/svg';
 /** The narrowest visit in a day's strip, in percent, so that a short one can still be seen. */
 const NARROWEST = 1.5;
 
-const FAILED = 'Couldn’t load the visits. Close this and try again.';
-
 export interface Visits {
-  /** Shows the button if the server keeps visits, and brings the sheet up to date if it is open. */
+  /** Shows the button if the server keeps visits, and the sheet if a link asks for it. */
   refresh(): Promise<void>;
-  /** Shows the sheet as soon as the phone is logged in. */
-  want(): void;
-  /** Closes the sheet for the login form, to open it again afterwards. */
-  makeWay(): void;
+  close(): void;
 }
 
 /** Lets `button` open `sheet`, which lists the cats' visits. */
 export function createVisits(button: HTMLElement, sheet: HTMLDialogElement, fetcher: Fetcher): Visits {
   const list = sheet.querySelector('.days')!;
-  let isWanted = false;
-  let latest = 0;
-
   const ask = () => fetcher('/api/visits').catch(() => undefined);
-
-  function forget() {
-    if (location.hash === VISITS_HASH) history.replaceState(null, '', location.pathname);
-  }
+  const close = () => sheet.close();
+  const setHash = (hash: string) => history.replaceState(null, '', location.pathname + hash);
 
   async function open() {
-    isWanted = false;
-    const opening = ++latest;
-    forget(); // So that the same link counts as new the next time.
-    if (!sheet.open) {
-      list.replaceChildren(notice('Loading…'));
-      sheet.showModal();
-    }
+    setHash(''); // So that the same link counts as new the next time.
+    list.replaceChildren(element('p', 'Loading…'));
+    if (!sheet.open) sheet.showModal();
     const response = await ask();
     if (response?.status === 401) {
       // The page starts over, which asks for Face ID and then opens the sheet.
-      history.replaceState(null, '', VISITS_HASH);
+      setHash(VISITS_HASH);
       location.reload();
-      return;
-    }
-    let shown: HTMLElement[];
-    try {
-      if (!response?.ok) throw new Error(`no visits: ${response?.status}`);
+    } else if (response?.ok) {
       const { visits } = (await response.json()) as { visits: Visit[] };
       const isHere = visits.some(({ isOngoing }) => isOngoing);
-      shown = byDay(visits, new Date()).map((day) => section(day, isHere));
-      button.hidden = false;
-    } catch (error) {
-      console.error(error);
-      shown = [notice(FAILED)];
+      list.replaceChildren(...byDay(visits, new Date()).map((day) => section(day, isHere)));
+    } else {
+      list.replaceChildren(element('p', 'Couldn’t load the visits. Close this and try again.'));
     }
-    if (opening === latest) list.replaceChildren(...shown);
   }
 
   async function refresh() {
-    const status = (await ask())?.status;
-    if (status === 401) return; // The login form comes by itself, and then this is called again.
-    if (status === 404) {
-      isWanted = false;
-      forget();
-    } else if (isWanted || sheet.open) {
-      await open(); // Also after a failure, which it tells of.
-    }
-    if (status === 200 || status === 404) button.hidden = status === 404;
+    button.hidden = (await ask())?.status === 404;
+    if (location.hash !== VISITS_HASH) return;
+    if (button.hidden) setHash('');
+    else await open();
   }
 
-  function want() {
-    isWanted = true;
-    void refresh();
-  }
-
-  button.addEventListener('click', () => void open());
-  sheet.querySelector('button')!.addEventListener('click', () => sheet.close());
+  button.addEventListener('click', open);
+  sheet.querySelector('button')!.addEventListener('click', close);
   // A tap outside lands on the sheet itself, which its contents cover entirely.
   sheet.addEventListener('click', ({ target }) => {
-    if (target === sheet) sheet.close();
+    if (target === sheet) close();
   });
-  if (location.hash === VISITS_HASH) want();
+  // Else the list would be old when the app comes back.
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) close();
+  });
 
-  return {
-    refresh,
-    want,
-    makeWay() {
-      if (!sheet.open) return;
-      isWanted = true;
-      sheet.close();
-    },
-  };
+  return { refresh, close };
 }
 
 function section({ heading, visits }: Day, isHere: boolean) {
@@ -103,13 +67,6 @@ function section({ heading, visits }: Day, isHere: boolean) {
   const words = visits.length ? list : element('p', isHere ? 'Still here from before midnight.' : 'No cats today. Suspicious.');
   section.append(element('h3', heading), strip(visits), hours(), words);
   return section;
-}
-
-/** Words in place of the list, which screen readers read out. */
-function notice(text: string) {
-  const notice = element('p', text);
-  notice.setAttribute('aria-live', 'polite');
-  return notice;
 }
 
 function row({ time, length, isOngoing }: ShownVisit) {

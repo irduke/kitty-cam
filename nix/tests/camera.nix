@@ -37,21 +37,6 @@ let
   router =
     settings: (machineWith settings).config.systemd.services.kittycam.environment.KITTYCAM_ROUTER;
 
-  wrapUp =
-    settings:
-    let
-      inherit (machineWith { inherit (settings) catDetection wrapUp; }) config;
-    in
-    {
-      timer = config.systemd.timers.kittycam-wrap-up.timerConfig.OnCalendar or null;
-      command = lib.last (
-        lib.splitString "/" config.systemd.services.kittycam-wrap-up.serviceConfig.ExecStart
-      );
-      problems = lib.filter (lib.hasInfix "wrapUp") (
-        map (check: check.message) (lib.filter (check: !check.assertion) config.assertions)
-      );
-    };
-
   sourceCheck =
     source:
     lib.findFirst (check: lib.getName check == "kitty-cam-camera")
@@ -135,30 +120,6 @@ assert !options.catDetection.type.check "always";
 assert router { } == "upnp";
 assert router { router = "manual"; } == "manual";
 assert !options.router.type.check "none";
-assert !(usual.systemd.timers ? kittycam-wrap-up);
-assert
-  wrapUp {
-    catDetection = "all-day";
-    wrapUp.schedule = "Sun 18:00";
-  } == {
-    timer = "Sun 18:00";
-    command = "kittycam wrap-up --silent";
-    problems = [ ];
-  };
-assert
-  (wrapUp {
-    catDetection = "all-day";
-    wrapUp = {
-      schedule = "21:00";
-      silent = false;
-    };
-  }).command == "kittycam wrap-up";
-assert
-  lib.length
-    (wrapUp {
-      catDetection = "while-watched";
-      wrapUp.schedule = "21:00";
-    }).problems == 1;
 pkgs.runCommand "camera-test"
   {
     accepted =

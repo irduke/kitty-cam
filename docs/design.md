@@ -136,7 +136,8 @@ between phone and server, and no cloud software handles it.
   keeps it for an hour for a phone that it cannot reach, and the server does not send it again.
 - Apple sees the server's address, the app's address, and when which phone gets a message of what
   size, but not the text.
-- Right after a power cut the server's clock may be wrong, and Apple then refuses notifications.
+- Right after a power cut the server's clock may be wrong, and Apple then refuses notifications. A
+  visit at that time may get a wrong start or length.
 - A user in `helpers` can send any text, within the limit. The log says who sent what.
 - A user in `helpers` can keep others, root included, from sending notifications, but not from
   `pair` and `revoke`. The limit starts anew when the service restarts.

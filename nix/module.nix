@@ -102,7 +102,7 @@ in
           When to send a notification that sums up the cats' visits since the last one, such as
           `21:00` for every day, `8,20:00` for twice a day, or `Sun 18:00` for once a week. Without
           visits, none is sent. Any calendar expression of systemd will do (see
-          {manpage}`systemd.time(7)`), and it follows the time zone of the machine. Visits are kept
+          {manpage}`systemd.time(7)`), without a time zone: it follows the machine's. Visits are kept
           for 14 days, so a longer wait misses some. Needs `catDetection` to be `all-day`.
         '';
       };
@@ -229,16 +229,6 @@ in
         User = "kittycam";
         Restart = "on-failure";
         RestartSec = "1min";
-        # It only talks to kitty-cam, through a socket.
-        CapabilityBoundingSet = "";
-        NoNewPrivileges = true;
-        PrivateDevices = true;
-        PrivateNetwork = true;
-        PrivateTmp = true;
-        ProtectHome = true;
-        ProtectSystem = "strict";
-        RestrictAddressFamilies = "AF_UNIX";
-        SystemCallArchitectures = "native";
       };
     };
   };
