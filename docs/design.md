@@ -88,7 +88,12 @@ between phone and server, and no cloud software handles it.
   One starts when a cat has been on show for 8 looks in a row, more than a single glimpse stays for,
   and sends every phone with notifications on a "Cat spotted". It ends once no cat has been on show
   for 10 minutes. The server's own messages do not count against the limit of `helpers`. The
-  start and end of each visit are logged. Visits are kept in memory only.
+  start and end of each visit are logged.
+- **Wrap-up (14).** The start and end of each visit are kept in a file for 7 days, without pictures,
+  and the app lists them. `kittycam wrap-up` sends one notification about the visits that none has
+  told of yet, so any schedule tells of each visit once. One that reached no phone is tried again.
+  A tap opens the list. The program knows no schedule: the module's `wrapUp.schedule` makes a
+  systemd timer, which follows the time zone of the machine and makes up for a time that was missed.
 
 ## Slices
 | # | Slice | First failing test | State |
@@ -107,6 +112,7 @@ between phone and server, and no cloud software handles it.
 | 11 | Notifications | A phone that turned them on gets what `kittycam notify` sends | Done |
 | 12 | Cats all day | A cat is found while nobody watches | Done |
 | 13 | Cat spotted | A cat that comes sends one notification | Done |
+| 14 | Wrap-up | Each visit is told of once | Done |
 
 ## Known limits
 - A paired phone, or someone on the network path who repeats a packet they saw, can make the server
@@ -123,6 +129,8 @@ between phone and server, and no cloud software handles it.
   real visits go unannounced. A sleeping cat that it loses for 10 minutes sends a second one, and so
   does a restart with a cat in view. A message that could not be sent is lost. A cat in view for
   under about 2 seconds is missed.
+- A restart ends a visit without its length, and a cat still in view then counts as a second one. A
+  visit that goes on during a wrap-up is told of only then, with its length so far.
 - A notification that Apple took may still not arrive, and the server does not learn of it. Apple
   keeps it for an hour for a phone that it cannot reach, and the server does not send it again.
 - Apple sees the server's address, the app's address, and when which phone gets a message of what
