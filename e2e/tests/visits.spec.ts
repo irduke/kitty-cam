@@ -75,8 +75,46 @@ test.describe('when the server looks for cats all day', () => {
     });
     await expect(sheet(page)).toBeVisible();
     expect(await page.evaluate(() => 'wasHere' in window)).toBe(true);
-    await page.reload();
-    await expect(sheet(page)).toBeVisible();
+
+    // The next notification, or coming back to the app, brings the list up to date.
+    const pretendsVisits = (count: number) => page.route('**/api/visits', (route) => {
+      const visits = Array.from({ length: count }, () => ({ start: Date.now() / 1000, isOngoing: false }));
+      return route.fulfill({ json: { visits } });
+    });
+    await pretendsVisits(3);
+    await page.evaluate(() => { location.hash = 'visits'; });
+    await expect(sheet(page).getByRole('listitem')).toHaveCount(3);
+    await pretendsVisits(4);
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await expect(sheet(page).getByRole('listitem')).toHaveCount(4);
+    await page.goBack();
+    expect(await page.evaluate(() => 'wasHere' in window), 'the video goes on').toBe(true);
+  });
+
+  test('a link that cannot load the visits says so at once, and not some time later', async ({ phone: { page } }) => {
+    await expect(button(page)).toBeVisible();
+    await page.route('**/api/visits', (route) => route.abort());
+    await page.evaluate(() => { location.hash = 'visits'; });
+    await expect(sheet(page)).toContainText('Couldn’t load the visits.');
+    await page.unroute('**/api/visits');
+    await close(page).click();
+    await page.getByRole('switch', { name: 'Data saver' }).click(); // Connects again.
+    await expect(page.getByLabel('Live camera')).toHaveJSProperty('videoWidth', 640, { timeout: 8000 });
+    await expect(sheet(page)).toBeHidden();
+  });
+
+  test('a cat that stays past midnight is not missing today', async ({ phone: { page } }) => {
+    await expect(button(page)).toBeVisible();
+    const start = Date.now() / 1000 - 24 * 60 * 60;
+    let isOngoing = true;
+    await page.route('**/api/visits', (route) => route.fulfill({ json: { visits: [{ start, isOngoing }] } }));
+    await button(page).click();
+    await expect(sheet(page)).toContainText('Still here from before midnight.');
+    await expect(sheet(page)).not.toContainText('No cats today');
+    isOngoing = false;
+    await close(page).click();
+    await button(page).click();
+    await expect(sheet(page)).toContainText('No cats today');
   });
 
   test('a login that has ended is asked for again, and then the sheet opens', async ({ phone: { page } }) => {

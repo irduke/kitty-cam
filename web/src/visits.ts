@@ -11,7 +11,7 @@ const NARROWEST = 1.5;
 const FAILED = 'Couldn’t load the visits. Close this and try again.';
 
 export interface Visits {
-  /** Shows the button if the server keeps visits, and then the sheet if that is still to do. */
+  /** Shows the button if the server keeps visits, and brings the sheet up to date if it is open. */
   refresh(): Promise<void>;
   /** Shows the sheet as soon as the phone is logged in. */
   want(): void;
@@ -34,8 +34,11 @@ export function createVisits(button: HTMLElement, sheet: HTMLDialogElement, fetc
   async function open() {
     isWanted = false;
     const opening = ++latest;
-    list.replaceChildren();
-    if (!sheet.open) sheet.showModal();
+    forget(); // So that the same link counts as new the next time.
+    if (!sheet.open) {
+      list.replaceChildren(notice('Loading…'));
+      sheet.showModal();
+    }
     const response = await ask();
     if (response?.status === 401) {
       // The page starts over, which asks for Face ID and then opens the sheet.
@@ -47,25 +50,26 @@ export function createVisits(button: HTMLElement, sheet: HTMLDialogElement, fetc
     try {
       if (!response?.ok) throw new Error(`no visits: ${response?.status}`);
       const { visits } = (await response.json()) as { visits: Visit[] };
-      shown = byDay(visits, new Date()).map(section);
+      const isHere = visits.some(({ isOngoing }) => isOngoing);
+      shown = byDay(visits, new Date()).map((day) => section(day, isHere));
+      button.hidden = false;
     } catch (error) {
       console.error(error);
-      shown = [element('p', FAILED)];
+      shown = [notice(FAILED)];
     }
     if (opening === latest) list.replaceChildren(...shown);
   }
 
   async function refresh() {
     const status = (await ask())?.status;
-    // Anything else, such as a login that has ended, says nothing about whether there are visits.
-    if (status !== 200 && status !== 404) return;
-    button.hidden = status === 404;
+    if (status === 401) return; // The login form comes by itself, and then this is called again.
     if (status === 404) {
       isWanted = false;
       forget();
-    } else if (isWanted) {
-      await open();
+    } else if (isWanted || sheet.open) {
+      await open(); // Also after a failure, which it tells of.
     }
+    if (status === 200 || status === 404) button.hidden = status === 404;
   }
 
   function want() {
@@ -78,9 +82,6 @@ export function createVisits(button: HTMLElement, sheet: HTMLDialogElement, fetc
   // A tap outside lands on the sheet itself, which its contents cover entirely.
   sheet.addEventListener('click', ({ target }) => {
     if (target === sheet) sheet.close();
-  });
-  sheet.addEventListener('close', () => {
-    if (!isWanted) forget();
   });
   if (location.hash === VISITS_HASH) want();
 
@@ -95,13 +96,20 @@ export function createVisits(button: HTMLElement, sheet: HTMLDialogElement, fetc
   };
 }
 
-function section({ heading, visits }: Day) {
+function section({ heading, visits }: Day, isHere: boolean) {
   const section = document.createElement('section');
   const list = document.createElement('ul');
   list.append(...visits.map(row));
-  const words = visits.length ? list : element('p', 'No cats today. Suspicious.');
+  const words = visits.length ? list : element('p', isHere ? 'Still here from before midnight.' : 'No cats today. Suspicious.');
   section.append(element('h3', heading), strip(visits), hours(), words);
   return section;
+}
+
+/** Words in place of the list, which screen readers read out. */
+function notice(text: string) {
+  const notice = element('p', text);
+  notice.setAttribute('aria-live', 'polite');
+  return notice;
 }
 
 function row({ time, length, isOngoing }: ShownVisit) {

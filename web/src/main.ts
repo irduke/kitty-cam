@@ -83,6 +83,7 @@ window.addEventListener('hashchange', () => {
 onWake(refreshPill);
 onWake(player.play);
 onWake(bell.refresh);
+onWake(visits.refresh);
 find('#snapshot').addEventListener('click', async () => {
   blink(video);
   await saveFile(await takeSnapshot(video));

@@ -89,8 +89,8 @@ between phone and server, and no cloud software handles it.
   and sends every phone with notifications on a "Cat spotted". It ends once no cat has been on show
   for 10 minutes. The server's own messages do not count against the limit of `helpers`. The
   start and end of each visit are logged.
-- **Wrap-up (14).** The start and end of each visit are kept in a file for 7 days, without pictures,
-  and the app lists them. `kittycam wrap-up` sends one notification about the visits that none has
+- **Wrap-up (14).** The start and end of each visit are kept in a file for 14 days, without pictures,
+  and the app lists the last 7. `kittycam wrap-up` sends one notification about the visits that none has
   told of yet, so any schedule tells of each visit once. One that reached no phone is tried again.
   A tap opens the list. The program knows no schedule: the module's `wrapUp.schedule` makes a
   systemd timer, which follows the time zone of the machine and makes up for a time that was missed.
@@ -131,6 +131,7 @@ between phone and server, and no cloud software handles it.
   under about 2 seconds is missed.
 - A restart ends a visit without its length, and a cat still in view then counts as a second one. A
   visit that goes on during a wrap-up is told of only then, with its length so far.
+- While a wrap-up is on its way, `pair`, `phones` and `revoke` wait for it, at most about 10 seconds.
 - A notification that Apple took may still not arrive, and the server does not learn of it. Apple
   keeps it for an hour for a phone that it cannot reach, and the server does not send it again.
 - Apple sees the server's address, the app's address, and when which phone gets a message of what
