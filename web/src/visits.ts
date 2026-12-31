@@ -1,8 +1,12 @@
 import type { Fetcher } from './fetcher';
-import { byDay, type Day, type Visit } from './visit-days';
+import { byDay, type Day, type ShownVisit, type Visit } from './visit-days';
 
 /** Where the app opens with the visits on show, as the wrap-up's notification does. */
 export const VISITS_HASH = '#visits';
+
+const SVG = 'http://www.w3.org/2000/svg';
+/** The narrowest visit in a day's strip, in percent, so that a short one can still be seen. */
+const NARROWEST = 1.5;
 
 const FAILED = 'Couldn’t load the visits. Close this and try again.';
 
@@ -94,12 +98,47 @@ export function createVisits(button: HTMLElement, sheet: HTMLDialogElement, fetc
 function section({ heading, visits }: Day) {
   const section = document.createElement('section');
   const list = document.createElement('ul');
-  list.append(...visits.map((visit) => element('li', visit)));
-  section.append(element('h3', heading), visits.length ? list : element('p', 'No cats today'));
+  list.append(...visits.map(row));
+  const words = visits.length ? list : element('p', 'No cats today. Suspicious.');
+  section.append(element('h3', heading), strip(visits), hours(), words);
   return section;
 }
 
-function element(name: 'h3' | 'li' | 'p', text: string) {
+function row({ time, length, isOngoing }: ShownVisit) {
+  const row = element('li', `${time} `);
+  if (length) row.append(element('span', length));
+  row.classList.toggle('ongoing', isOngoing);
+  return row;
+}
+
+/** The 24 hours of a day as a strip, with the visits lit up. The rows say the same in words. */
+function strip(visits: ShownVisit[]) {
+  const strip = document.createElementNS(SVG, 'svg');
+  strip.classList.add('strip');
+  strip.setAttribute('aria-hidden', 'true');
+  for (const { from, to, isOngoing } of visits) {
+    const width = Math.max((to - from) * 100, NARROWEST);
+    const x = Math.min(from * 100, 100 - width);
+    const lit = document.createElementNS(SVG, 'rect');
+    const place = { x: `${x}%`, width: `${width}%`, height: '100%', rx: '3' };
+    for (const [name, value] of Object.entries(place)) lit.setAttribute(name, value);
+    lit.classList.toggle('ongoing', isOngoing);
+    strip.append(lit);
+  }
+  return strip;
+}
+
+/** What time it is at each quarter of the strip above. */
+function hours() {
+  const hours = document.createElement('div');
+  hours.className = 'hours';
+  hours.setAttribute('aria-hidden', 'true');
+  const hour = new Intl.DateTimeFormat(undefined, { hour: 'numeric' });
+  hours.append(...[6, 12, 18].map((at) => element('span', hour.format(new Date(2000, 0, 1, at)))));
+  return hours;
+}
+
+function element(name: 'h3' | 'li' | 'p' | 'span', text: string) {
   const element = document.createElement(name);
   element.textContent = text;
   return element;

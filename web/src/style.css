@@ -103,7 +103,8 @@ h1 {
   letter-spacing: -0.02em;
 }
 
-h1:focus { outline: none; }
+h1:focus,
+#visits h2:focus { outline: none; }
 
 p {
   margin: 0;
@@ -219,7 +220,7 @@ form:not([hidden]) ~ #hint { display: none; }
 }
 
 #controls svg,
-#visits svg {
+#visits button svg {
   width: 24px;
   fill: none;
   stroke: currentColor;
@@ -238,9 +239,14 @@ form:not([hidden]) ~ #hint { display: none; }
   padding: 0;
   overflow: hidden;
   border: 0;
-  border-radius: 24px;
-  background: var(--surface);
+  background: none;
   color: inherit;
+}
+
+#visits .peek {
+  flex: none;
+  align-self: center;
+  width: 88px;
 }
 
 #visits[open] {
@@ -255,6 +261,8 @@ form:not([hidden]) ~ #hint { display: none; }
   align-items: center;
   justify-content: space-between;
   padding: 8px 8px 4px 20px;
+  border-radius: 24px 24px 0 0;
+  background: var(--surface);
 }
 
 #visits h2 {
@@ -268,8 +276,8 @@ form:not([hidden]) ~ #hint { display: none; }
   display: grid;
   place-items: center;
   flex: none;
-  width: 44px;
-  min-height: 44px;
+  width: 48px;
+  min-height: 48px;
   padding: 0;
   border-radius: 50%;
   background: none;
@@ -282,14 +290,41 @@ form:not([hidden]) ~ #hint { display: none; }
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
+  /* Else a line of what is behind can show between it and the header. */
+  margin-top: -1px;
   padding: 0 20px 12px;
+  border-radius: 0 0 24px 24px;
+  background: var(--surface);
 }
 
+#visits section + section { margin-top: 28px; }
+
 #visits h3 {
-  margin: 12px 0 4px;
+  margin: 8px 0;
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+/* From night over day to night. */
+#visits .strip {
+  display: block;
+  width: 100%;
+  height: 12px;
+  border-radius: 6px;
+  background: linear-gradient(90deg, #1e1b4b 15%, #7c4a5e 26%, #3f6a94 36% 66%, #8a4f4a 77%, #1e1b4b 88%);
+}
+
+.strip rect { fill: var(--good); }
+
+/* Three columns around a quarter, a half and three quarters of the strip. */
+#visits .hours {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  width: 75%;
+  margin: 4px auto;
   color: var(--muted);
-  font-size: 0.875rem;
-  font-weight: 500;
+  font-size: 0.6875rem;
+  text-align: center;
 }
 
 #visits ul {
@@ -299,11 +334,29 @@ form:not([hidden]) ~ #hint { display: none; }
 }
 
 #visits li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
   padding: 0.625rem 0;
   font-variant-numeric: tabular-nums;
 }
 
 #visits li + li { border-top: 1px solid rgb(244 244 245 / 0.1); }
+#visits li span { color: var(--muted); }
+
+#visits .ongoing span {
+  padding: 0.125rem 0.625rem;
+  border-radius: 1em;
+  background: rgb(52 211 153 / 0.15);
+  color: var(--good);
+  font-weight: 500;
+}
+
+/* There is no height to spare for the cat. */
+@media (orientation: landscape) and (max-height: 480px) {
+  #visits .peek { display: none; }
+}
 
 /* Why the bell did not do as asked, above the controls. */
 #bell-notice {
@@ -402,12 +455,29 @@ form:not([hidden]) ~ #hint { display: none; }
 
   .eye { animation: blink 5s infinite; }
 
+  #visits { animation: rise 0.35s cubic-bezier(0.2, 0.9, 0.3, 1); }
+  #visits .peek { animation: peek 0.45s 0.25s cubic-bezier(0.3, 1.4, 0.5, 1) backwards; }
+  #visits rect.ongoing,
+  #visits .ongoing span { animation: glow 2s ease-in-out infinite; }
+
   main:not([data-state='live'], :has(form:not([hidden]))) .gaze,
   main:has([aria-disabled='true']) .gaze { animation: search 3s ease-in-out infinite; }
 }
 
 @keyframes appear {
   from { opacity: 0; }
+}
+
+@keyframes rise {
+  from { opacity: 0; transform: translateY(40px); }
+}
+
+@keyframes peek {
+  from { transform: translateY(100%); }
+}
+
+@keyframes glow {
+  50% { opacity: 0.6; }
 }
 
 @keyframes blink {

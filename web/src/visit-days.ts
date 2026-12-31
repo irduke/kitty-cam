@@ -7,11 +7,21 @@ export interface Visit {
 
 export interface Day {
   heading: string;
-  visits: string[];
+  visits: ShownVisit[];
+}
+
+export interface ShownVisit {
+  time: string;
+  /** How long it lasted, or nothing if that is not known. */
+  length: string;
+  isOngoing: boolean;
+  /** Its place in the day, from 0 at one midnight to 1 at the next, as clocks show it. */
+  from: number;
+  to: number;
 }
 
 /**
- * The visits as words, by day in the phone's time zone, newest first. Today comes first, also without
+ * The visits as the sheet shows them, by day in the phone's time zone, newest first. Today comes first, also without
  * a visit. `locale` is the phone's own, unless a test says.
  */
 export function byDay(visits: Visit[], now: Date, locale?: string): Day[] {
@@ -28,14 +38,25 @@ export function byDay(visits: Visit[], now: Date, locale?: string): Day[] {
     const heading = key === yesterday ? 'Yesterday' : date.format(started);
     const day = days.get(key) ?? { heading, visits: [] };
     days.set(key, day);
-    day.visits.push([time.format(started), length(visit)].filter(Boolean).join(' · '));
+    const ended = visit.isOngoing ? now : new Date((visit.end ?? visit.start) * 1000);
+    const from = shareOfDay(started);
+    day.visits.push({
+      time: time.format(started),
+      length: length(visit),
+      isOngoing: visit.isOngoing,
+      from,
+      // The clocks may have gone back meanwhile.
+      to: ended.toDateString() === key ? Math.max(from, shareOfDay(ended)) : 1,
+    });
   }
   return [...days.values()];
 }
 
+const shareOfDay = (time: Date) => (time.getHours() * 60 + time.getMinutes()) / (24 * 60);
+
 /** How long it lasted, as the wrap-up writes it, or nothing if that is not known. */
 function length({ start, end, isOngoing }: Visit): string {
-  if (isOngoing) return 'now';
+  if (isOngoing) return 'here now';
   if (end === undefined) return '';
   const minutes = Math.floor((end - start) / 60);
   if (minutes < 1) return 'under a minute';

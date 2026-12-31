@@ -15,7 +15,7 @@ const button = (page: Page) => page.getByRole('button', { name: 'Visits' });
 const sheet = (page: Page) => page.getByRole('dialog', { name: 'Cat visits' });
 const close = (page: Page) => sheet(page).getByRole('button', { name: 'Close' });
 const logIn = (page: Page) => page.getByRole('button', { name: 'Open with Face ID' });
-const ongoing = /^\d{1,2}:\d\d\s[AP]M · now$/;
+const ongoing = /^\d{1,2}:\d\d\s[AP]M here now$/;
 
 /** From now on, the server's list is one visit every hour of the last few days. */
 async function pretendsManyVisits(page: Page) {

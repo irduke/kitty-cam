@@ -12,12 +12,17 @@ const over = (start: number, minutes: number): Visit => ({ start, end: start + m
 /** The days as a person reads them, with the narrow spaces that some locales use made plain. */
 const read = (visits: Visit[], now: string, locale = 'en-US') =>
   byDay(visits, new Date(now), locale).map(({ heading, visits }) =>
-    [heading, ...visits.map((visit) => visit.replaceAll('\u202f', ' '))]);
+    [heading, ...visits.map(({ time, length }) =>
+      [time, length].filter(Boolean).join(' · ').replaceAll('\u202f', ' '))]);
+
+/** Where each visit is on the 24 hours of its day, in hours. */
+const hours = (visits: Visit[], now: string) =>
+  byDay(visits, new Date(now)).flatMap(({ visits }) => visits.map(({ from, to }) => [from * 24, to * 24]));
 
 test('shows the visits of the shared contract example', () => {
   const { visits } = JSON.parse(readFileSync('../api/examples/visits.json', 'utf8'));
   expect(read(visits, '2026-12-31T13:00:00-05:00')).toEqual([
-    ['Today', '12:42 PM · now', '7:30 AM · 12 min'],
+    ['Today', '12:42 PM · here now', '7:30 AM · 12 min'],
     ['Yesterday', '12:00 PM'],
   ]);
 });
@@ -53,6 +58,17 @@ test.each([
 ])('yesterday is the day before, also when %s', (_when, now, yesterday, earlier) => {
   const headings = read([over(at(yesterday), 1), over(at(earlier), 1)], now).map(([heading]) => heading);
   expect(headings).toEqual(['Today', 'Yesterday', expect.stringMatching(/day, (March 13|November 5)$/)]);
+});
+
+test('a visit has its place in the 24 hours of its day', () => {
+  const now = '2026-12-31T13:00:00-05:00';
+  const early = at('2026-12-31T06:00:00-05:00');
+  expect(hours([over(early, 90)], now)).toEqual([[6, 7.5]]);
+  expect(hours([{ start: early, isOngoing: true }], now), 'until now').toEqual([[6, 13]]);
+  expect(hours([{ start: early, isOngoing: false }], now), 'an unknown end').toEqual([[6, 6]]);
+  expect(hours([over(at('2026-12-30T23:00:00-05:00'), 120)], now), 'past midnight').toEqual([[23, 24]]);
+  const afterTheChange = over(at('2027-03-14T12:00:00-04:00'), 60);
+  expect(hours([afterTheChange], '2027-03-14T20:00:00-04:00'), 'as clocks show it').toEqual([[12, 13]]);
 });
 
 test('writes times as the phone does', () => {
