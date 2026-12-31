@@ -237,17 +237,32 @@ form:not([hidden]) ~ #hint { display: none; }
   max-height: calc(100% - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 24px);
   margin: auto auto calc(env(safe-area-inset-bottom) + 12px);
   padding: 0;
-  overflow: hidden;
+  overflow: visible;
   border: 0;
   background: none;
   color: inherit;
 }
 
+/* The surface, behind the header and the list, and in front of the cat. */
+#visits::before {
+  content: '';
+  position: absolute;
+  inset: 51px 0 0;
+  z-index: -1;
+  border-radius: 24px;
+  background: var(--surface);
+}
+
 #visits .peek {
   flex: none;
   align-self: center;
+  z-index: -2;
   width: 88px;
+  pointer-events: none;
 }
+
+/* One cat is enough. */
+body:has(#visits[open]) #cat { visibility: hidden; }
 
 #visits[open] {
   display: flex;
@@ -261,8 +276,6 @@ form:not([hidden]) ~ #hint { display: none; }
   align-items: center;
   justify-content: space-between;
   padding: 8px 8px 4px 20px;
-  border-radius: 24px 24px 0 0;
-  background: var(--surface);
 }
 
 #visits h2 {
@@ -290,11 +303,7 @@ form:not([hidden]) ~ #hint { display: none; }
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  /* Else a line of what is behind can show between it and the header. */
-  margin-top: -1px;
   padding: 0 20px 12px;
-  border-radius: 0 0 24px 24px;
-  background: var(--surface);
 }
 
 #visits section + section { margin-top: 28px; }
@@ -353,9 +362,22 @@ form:not([hidden]) ~ #hint { display: none; }
   font-weight: 500;
 }
 
-/* There is no height to spare for the cat. */
+/* There is no height to spare for the cat, so it peeks out sideways, 51px far. */
 @media (orientation: landscape) and (max-height: 480px) {
-  #visits .peek { display: none; }
+  #visits {
+    width: min(24rem + 51px, 100% - env(safe-area-inset-left) - env(safe-area-inset-right) - 24px);
+    padding-left: 51px;
+  }
+
+  #visits::before { inset: 0 0 0 51px; }
+
+  #visits .peek {
+    position: absolute;
+    top: 50%;
+    left: calc((51px - 88px) / 2);
+    translate: 0 -50%;
+    rotate: -90deg;
+  }
 }
 
 /* Why the bell did not do as asked, above the controls. */
