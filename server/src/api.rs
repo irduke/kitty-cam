@@ -3,6 +3,7 @@
 mod notifications;
 mod passkeys;
 mod session_cookie;
+mod visits;
 
 use std::{convert::Infallible, io, net::SocketAddr};
 
@@ -19,6 +20,7 @@ use tokio::task::spawn_blocking;
 
 use crate::{
     access::Access,
+    cats::history::History,
     notifications::Notifier,
     pass::Pass,
     quality::Quality,
@@ -36,9 +38,15 @@ struct Service {
     viewers: Viewers,
     access: Access,
     notifier: Notifier,
+    history: Option<History>,
 }
 
-pub fn routes(viewers: Viewers, access: Access, notifier: Notifier) -> Router {
+pub fn routes(
+    viewers: Viewers,
+    access: Access,
+    notifier: Notifier,
+    history: Option<History>,
+) -> Router {
     Router::new()
         .route("/api/status", get(status))
         .route("/api/stream", post(stream))
@@ -51,11 +59,13 @@ pub fn routes(viewers: Viewers, access: Access, notifier: Notifier) -> Router {
             "/api/notifications/subscription",
             put(notifications::subscribe).delete(notifications::unsubscribe),
         )
+        .route("/api/visits", get(visits::list))
         .layer(DefaultBodyLimit::max(MAX_BODY_SIZE))
         .with_state(Service {
             viewers,
             access,
             notifier,
+            history,
         })
 }
 

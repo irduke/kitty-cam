@@ -75,6 +75,11 @@ pkgs.testers.runNixOSTest {
       camera.source = "videotestsrc is-live=true ${oddName} ! video/x-raw,width=1280,height=720";
       helpers = [ "reporter" ];
     };
+    # Only for the end, because the camera then never rests.
+    specialisation.all-day.configuration.services.kitty-cam = {
+      catDetection = "all-day";
+      wrapUp.schedule = "Sun 18:00";
+    };
     users.users.visitor.isNormalUser = true;
     users.users.reporter.isNormalUser = true;
     # The secret link may be put in place before the service has ever run, by root.
@@ -182,6 +187,7 @@ pkgs.testers.runNixOSTest {
             ("reporter", "kittycam pair"),
             ("reporter", "kittycam phones"),
             ("reporter", "kittycam revoke 'My iPhone'"),
+            ("reporter", "kittycam wrap-up"),
             ("reporter", "ls /var/lib/kittycam"),
             ("reporter", "cat /var/lib/kittycam/phones.json"),
             ("reporter", "touch /run/kittycam/other.sock"),
@@ -216,5 +222,12 @@ pkgs.testers.runNixOSTest {
                 for unit in ["kittycam", "confined"]
             )
             assert ours == expected != "", f"{ours.strip()} instead of {expected.strip()}"
+
+    with subtest("the wrap-up has its time, and may reach the service"):
+        server.succeed("/run/booted-system/specialisation/all-day/bin/switch-to-configuration test")
+        timer = server.succeed("systemctl show --property TimersCalendar kittycam-wrap-up.timer")
+        assert "Sun *-*-* 18:00:00" in timer, timer
+        server.wait_until_succeeds("kittycam phones")
+        server.succeed("systemctl start kittycam-wrap-up")
   '';
 }

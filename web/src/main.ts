@@ -21,6 +21,7 @@ import { createScreen } from './screen';
 import { takeSnapshot } from './snapshot';
 import { fetchServerState } from './status';
 import { videoOpener } from './video-opener';
+import { createVisits, VISITS_HASH } from './visits';
 import { onWake, pauseUntilWoken } from './wake';
 
 const find = <T extends Element = HTMLElement>(selector: string) => document.querySelector<T>(selector)!;
@@ -45,6 +46,7 @@ const { pushManager } = window as Window & { pushManager?: Push };
 const isIosTab = (navigator as Navigator & { standalone?: boolean }).standalone === false;
 const push = isIosTab ? undefined : pushManager;
 const bell = createBell(find('#notifications'), find('#bell-notice'), push, fetcher);
+const visits = createVisits(find('#show-visits'), find<HTMLDialogElement>('#visits'), fetcher);
 const screen = createScreen(find('main'), player, notice, refreshPill, find('#hint'));
 
 function ask(
@@ -66,12 +68,17 @@ function askToPair(code: string) {
 }
 
 async function askToLogIn(earlierProblem: string) {
+  visits.close();
   screen.loggingIn();
   await ask(find('#login'), () => logIn(browserPasskeys, fetcher), earlierProblem);
 }
 
-// A pairing link opened in this same tab changes only the hash, which does not load the page again.
-window.addEventListener('hashchange', () => location.reload());
+// A link opened in this same tab changes only the hash, which does not load the page again. The one to
+// the visits needs no new page, but a pairing link does.
+window.addEventListener('hashchange', () => {
+  if (location.hash === VISITS_HASH) void visits.refresh();
+  else location.reload();
+});
 onWake(refreshPill);
 onWake(player.play);
 onWake(bell.refresh);
@@ -88,6 +95,7 @@ async function connectToServer() {
   screen.connecting();
   const stream = await connect(new RTCPeerConnection(), fetcher, quality.current, boxes.show);
   void bell.refresh(); // Only now is the phone sure to be logged in.
+  void visits.refresh();
   return stream;
 }
 

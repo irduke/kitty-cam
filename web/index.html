@@ -68,12 +68,43 @@
           <path d="M6 9a6 6 0 0 1 12 0c0 5.5 2.5 8 2.5 8h-17S6 14.5 6 9M10 20.5a2.5 2.5 0 0 0 4 0" />
         </svg>
       </button>
+      <button id="show-visits" aria-label="Visits" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <circle cx="12" cy="12" r="8.5" />
+          <path d="M12 7.5V12l3 2" />
+        </svg>
+      </button>
     </div>
     <div id="bell-notice" aria-live="polite"></div>
     <div id="status-bar-colour"></div>
     <!-- Not for screen readers, which would read out every second. They have the status below. -->
     <div id="live" aria-hidden="true" hidden></div>
     <div role="status"></div>
+    <dialog id="visits" aria-labelledby="visits-heading">
+      <!-- The same cat, which peeks over the edge. -->
+      <svg class="peek" viewBox="96 104 320 186" aria-hidden="true">
+        <g class="head">
+          <path d="M134 236 128 126c-1-16 17-25 29-14l86 74z" />
+          <path d="M378 236 384 126c1-16-17-25-29-14l-86 74z" />
+          <rect x="104" y="166" width="304" height="232" rx="84" />
+        </g>
+        <circle class="lens" cx="256" cy="284" r="84" />
+        <g class="eye">
+          <circle class="iris" cx="256" cy="284" r="62" />
+          <ellipse class="pupil" cx="256" cy="284" rx="17" ry="48" />
+          <circle class="glint" cx="282" cy="256" r="12" />
+        </g>
+      </svg>
+      <header>
+        <h2 id="visits-heading" tabindex="-1" autofocus>Cat visits</h2>
+        <button aria-label="Close">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M7 7l10 10M17 7 7 17" />
+          </svg>
+        </button>
+      </header>
+      <div class="days"></div>
+    </dialog>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

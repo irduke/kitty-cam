@@ -13,7 +13,11 @@ In this order, because each step needs the one before. The camera can already
       a USB SSD, because constant writing wears out an SD card: about 32 GB a day in high quality,
       6.5 GB in low. It also records people at home, so it stays on the server and can be turned
       off.
-- [ ] **A day in a minute.** The visits of a day as one short video.
+- [ ] **A day in a minute.** Every evening, the visits of the day as short clips to tap through, like
+      stories, so that a dull clip or a false alarm is quickly skipped. At first each clip is just
+      the first seconds of a visit. It does not need the last 24 hours.
+- [ ] **Pick the interesting moments.** Choose what is worth a clip, instead of always taking the
+      first seconds of a visit.
 - [ ] **Places.** Mark the food bowl or the litter box, and hear about visits there.
 - [ ] **Which cat it is.** Needs pictures of each cat, and probably a second model.
 - [ ] **See at night.** Needs a camera for infrared and a lamp. Try first whether the detector finds

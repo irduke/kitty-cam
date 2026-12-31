@@ -166,7 +166,8 @@ paths:
 
         What the server then sends through the push service is a Declarative Web Push message, encrypted
         for this phone (RFC 8291). See examples/notification.json. A tap opens the address in
-        `navigate`, which is always this app.
+        `navigate`, which is always this app. The wrap-up of the cats' visits opens it at `#visits`,
+        where the app shows them.
       requestBody:
         required: true
         content:
@@ -209,6 +210,34 @@ paths:
           description: Gone, or it was not there.
         '401':
           description: The phone is not logged in.
+  /api/visits:
+    get:
+      summary: The cats' visits of the last 7 days
+      responses:
+        '200':
+          description: >
+            Newest first. Times are seconds since 1970. A visit has no `end` while it goes on, or if
+            the server restarted during it, so that its end is not known. See examples/visits.json,
+            which both test suites use.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [visits]
+                properties:
+                  visits:
+                    type: array
+                    items:
+                      type: object
+                      required: [start, isOngoing]
+                      properties:
+                        start: { type: integer }
+                        end: { type: integer, description: When the cat was last on show. }
+                        isOngoing: { type: boolean }
+        '401':
+          description: The phone is not logged in.
+        '404':
+          description: The server does not look for cats all day, so it knows of no visits.
 components:
   schemas:
     Cats:

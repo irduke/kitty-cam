@@ -53,6 +53,12 @@ let
         Gst.parse_launchv(sys.argv[1:])' ${source} '!' fakesink
         touch $out
       '';
+
+  # systemd would only log that it does not understand a time, and never send anything.
+  scheduleCheck = pkgs.runCommand "kitty-cam-schedule" { inherit (cfg.wrapUp) schedule; } ''
+    ${lib.getExe' pkgs.systemd "systemd-analyze"} calendar -- "$schedule"
+    touch $out
+  '';
 in
 {
   options.services.kitty-cam = {
@@ -83,8 +89,29 @@ in
         them on the phones. `all-day` also looks while nobody watches, without making video, about
         twice a second, and sends a notification when a cat comes, to the phones that have
         notifications on. The camera is then on all day. The pictures stay in memory, and are not
-        kept.
+        kept. When the cats came and went is kept for 14 days, and the app shows the last 7.
       '';
+    };
+
+    wrapUp = {
+      schedule = lib.mkOption {
+        type = lib.types.nullOr lib.types.str;
+        default = null;
+        example = "Sun 18:00";
+        description = ''
+          When to send a notification that sums up the cats' visits since the last one, such as
+          `21:00` for every day, `8,20:00` for twice a day, or `Sun 18:00` for once a week. Without
+          visits, none is sent. Any calendar expression of systemd will do (see
+          {manpage}`systemd.time(7)`), without a time zone: it follows the machine's. Visits are kept
+          for 14 days, so a longer wait misses some. Needs `catDetection` to be `all-day`.
+        '';
+      };
+
+      silent = lib.mkOption {
+        type = lib.types.bool;
+        default = true;
+        description = "Whether that notification arrives without a sound.";
+      };
     };
 
     helpers = lib.mkOption {
@@ -143,7 +170,14 @@ in
   };
 
   config = lib.mkIf cfg.enable {
-    system.checks = [ sourceCheck ];
+    assertions = [
+      {
+        assertion = cfg.wrapUp.schedule != null -> cfg.catDetection == "all-day";
+        message = ''services.kitty-cam.wrapUp.schedule needs services.kitty-cam.catDetection = "all-day".'';
+      }
+    ];
+
+    system.checks = [ sourceCheck ] ++ lib.optional (cfg.wrapUp.schedule != null) scheduleCheck;
     environment.systemPackages = [ cfg.package ];
     systemd.packages = [ cfg.package ];
 
@@ -172,6 +206,30 @@ in
       }
       // gstreamerEnvironment;
       path = [ gst.gstreamer ];
+    };
+
+    systemd.timers.kittycam-wrap-up = lib.mkIf (cfg.wrapUp.schedule != null) {
+      wantedBy = [ "timers.target" ];
+      timerConfig = {
+        OnCalendar = cfg.wrapUp.schedule;
+        # Makes up for one that was missed while the machine was off.
+        Persistent = true;
+      };
+    };
+    systemd.services.kittycam-wrap-up = lib.mkIf (cfg.wrapUp.schedule != null) {
+      description = "Sum up the visits of the cats";
+      after = [ "kittycam.service" ];
+      # Soon after a start, kitty-cam may not listen yet, or the clock may still be wrong. This ends
+      # the attempts after ten, and leaves room for a wrap-up every few minutes.
+      startLimitIntervalSec = 15 * 60;
+      startLimitBurst = 10;
+      serviceConfig = {
+        Type = "oneshot";
+        ExecStart = "${lib.getExe cfg.package} wrap-up${lib.optionalString cfg.wrapUp.silent " --silent"}";
+        User = "kittycam";
+        Restart = "on-failure";
+        RestartSec = "1min";
+      };
     };
   };
 }

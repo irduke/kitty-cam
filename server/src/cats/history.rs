@@ -1,0 +1,346 @@
+//! The latest visits, kept in `visits.json` in the data directory, so that they last
+//! through a restart. Also remembers which of them a wrap-up has told of.
+
+use std::{
+    cmp::Reverse,
+    io,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    time::{Duration, UNIX_EPOCH},
+};
+
+use serde::{Deserialize, Serialize};
+
+use crate::{access::Clock, private_files::PrivateFiles, problem_log::write_line};
+
+const FILE: &str = "visits.json";
+const WEEK: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+/// How long phones see a visit.
+const LISTED_FOR: Duration = WEEK;
+/// Longer, so that a weekly wrap-up that comes late still tells of every visit.
+const KEPT_FOR: Duration = WEEK.saturating_mul(2);
+
+/// A visit as phones hear of it, with its times in seconds since 1970.
+#[derive(Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Recent {
+    pub start: u64,
+    /// When the cat was last on show, if the visit is over and that is known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub end: Option<u64>,
+    pub is_ongoing: bool,
+}
+
+/// A visit that no wrap-up has told of yet.
+pub(crate) struct Untold {
+    pub start: u64,
+    /// How long it lasted, or has lasted so far, if that is known.
+    pub length: Option<Duration>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+struct Kept {
+    /// Also tells visits apart, as they are at least minutes from each other.
+    start: u64,
+    end: Option<u64>,
+    told: bool,
+}
+
+#[derive(Default)]
+struct State {
+    visits: Vec<Kept>,
+    /// The start of the visit that goes on.
+    ongoing: Option<u64>,
+}
+
+/// Clones refer to the same visits.
+#[derive(Clone)]
+pub struct History {
+    data_dir: PathBuf,
+    clock: Clock,
+    /// Never held while the disk is busy, so that it can be taken anywhere.
+    state: Arc<Mutex<State>>,
+    saving: Arc<Mutex<()>>,
+}
+
+impl History {
+    /// Loads the visits from `data_dir`. A file that cannot be used counts as empty, as nothing here
+    /// is worth stopping the camera for.
+    pub fn open(data_dir: &Path, clock: Clock) -> Self {
+        let visits = load(data_dir).unwrap_or_else(|error| {
+            let problem =
+                format_args!("The cats' visits so far are lost, as {FILE} cannot be used: {error}");
+            write_line(io::stderr(), problem);
+            vec![]
+        });
+        let state = State {
+            visits,
+            ongoing: None,
+        };
+        Self {
+            data_dir: data_dir.to_owned(),
+            clock,
+            state: Arc::new(Mutex::new(state)),
+            saving: Arc::default(),
+        }
+    }
+
+    pub fn started(&self) {
+        let start = self.now();
+        let mut state = self.state();
+        state.visits.push(Kept {
+            start,
+            end: None,
+            told: false,
+        });
+        state.ongoing = Some(start);
+    }
+
+    /// Ends the visit that goes on. Its cat was last on show this long ago.
+    pub fn ended(&self, last_seen_ago: Duration) {
+        let end = self.now().saturating_sub(last_seen_ago.as_secs());
+        let mut state = self.state();
+        let ongoing = state.ongoing.take();
+        for visit in &mut state.visits {
+            if Some(visit.start) == ongoing {
+                // The clock may have been set back meanwhile.
+                visit.end = Some(end.max(visit.start));
+            }
+        }
+    }
+
+    /// Writes the visits to disk, which may take a while. A failure only goes to the log.
+    pub fn save(&self) {
+        // Else a slower, older save could undo this one.
+        let _one_at_a_time = self.saving.lock().unwrap_or_else(PoisonError::into_inner);
+        let visits = {
+            let now = self.now();
+            let mut state = self.state();
+            state
+                .visits
+                .retain(|visit| visit.started_within(KEPT_FOR, now));
+            state.visits.clone()
+        };
+        if let Err(error) = store(&self.data_dir, &visits) {
+            let problem = format_args!("The cats' visits could not be saved: {error}");
+            write_line(io::stderr(), problem);
+        }
+    }
+
+    /// Newest first.
+    pub fn recent(&self) -> Vec<Recent> {
+        let now = self.now();
+        let state = self.state();
+        let visits = state.visits.iter();
+        let mut recent: Vec<_> = visits
+            .filter(|visit| visit.started_within(LISTED_FOR, now))
+            .map(|visit| Recent {
+                start: visit.start,
+                end: visit.end,
+                is_ongoing: state.ongoing == Some(visit.start),
+            })
+            .collect();
+        recent.sort_by_key(|visit| Reverse(visit.start));
+        recent
+    }
+
+    pub(crate) fn untold(&self) -> Vec<Untold> {
+        let now = self.now();
+        let state = self.state();
+        let visits = state.visits.iter();
+        visits
+            .filter(|visit| !visit.told && visit.started_within(KEPT_FOR, now))
+            .map(|visit| {
+                let is_ongoing = state.ongoing == Some(visit.start);
+                let end = visit.end.or(is_ongoing.then_some(now));
+                Untold {
+                    start: visit.start,
+                    length: end.map(|end| Duration::from_secs(end.saturating_sub(visit.start))),
+                }
+            })
+            .collect()
+    }
+
+    /// Notes that a wrap-up has told of these visits. Save afterwards.
+    pub(crate) fn tell(&self, told: &[Untold]) {
+        let mut state = self.state();
+        for visit in &mut state.visits {
+            visit.told |= told.iter().any(|told| told.start == visit.start);
+        }
+    }
+
+    /// In seconds since 1970.
+    fn now(&self) -> u64 {
+        let since = (self.clock)().date.duration_since(UNIX_EPOCH);
+        since.unwrap_or_default().as_secs()
+    }
+
+    /// Every change to the state is made in one step, so it is sound even after a panic.
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl Kept {
+    fn started_within(&self, time: Duration, now: u64) -> bool {
+        now.saturating_sub(self.start) <= time.as_secs()
+    }
+}
+
+fn load(data_dir: &Path) -> io::Result<Vec<Kept>> {
+    let saved = PrivateFiles::in_directory(data_dir)?.read(FILE)?;
+    let visits = saved.map(|saved| serde_json::from_slice(&saved));
+    Ok(visits.transpose()?.unwrap_or_default())
+}
+
+fn store(data_dir: &Path, visits: &[Kept]) -> io::Result<()> {
+    let contents = serde_json::to_vec(visits)?;
+    PrivateFiles::in_directory(data_dir)?.write(FILE, &contents)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{fs, time::Instant};
+
+    use tempfile::TempDir;
+
+    use super::*;
+    use crate::access::Moment;
+
+    const MINUTE: Duration = Duration::from_secs(60);
+    const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+    /// Where the tests' clock starts, in seconds since 1970.
+    const NOON: u64 = 1_800_000_000;
+
+    struct Home {
+        data: TempDir,
+        now: Arc<Mutex<Moment>>,
+    }
+
+    impl Home {
+        fn new() -> Self {
+            let date = UNIX_EPOCH + Duration::from_secs(NOON);
+            let elapsed = Instant::now();
+            Self {
+                data: TempDir::new().unwrap(),
+                now: Arc::new(Mutex::new(Moment { date, elapsed })),
+            }
+        }
+
+        /// As the service does when it starts.
+        fn history(&self) -> History {
+            let now = Arc::clone(&self.now);
+            History::open(self.data.path(), Arc::new(move || *now.lock().unwrap()))
+        }
+
+        fn wait(&self, time: Duration) {
+            *self.now.lock().unwrap() += time;
+        }
+
+        fn set_clock(&self, seconds: u64) {
+            let date = UNIX_EPOCH + Duration::from_secs(seconds);
+            self.now.lock().unwrap().date = date;
+        }
+
+        fn file(&self) -> PathBuf {
+            self.data.path().join(FILE)
+        }
+    }
+
+    fn over(start: u64, end: u64) -> Recent {
+        Recent {
+            start,
+            end: Some(end),
+            is_ongoing: false,
+        }
+    }
+
+    #[test]
+    fn visits_last_through_a_restart_with_the_time_the_cat_was_last_on_show() {
+        let home = Home::new();
+        let history = home.history();
+        history.started();
+        home.wait(15 * MINUTE);
+        history.ended(10 * MINUTE);
+        home.wait(MINUTE);
+        history.started();
+        let ongoing = Recent {
+            start: NOON + 16 * 60,
+            end: None,
+            is_ongoing: true,
+        };
+        assert_eq!(history.recent(), [ongoing, over(NOON, NOON + 5 * 60)]);
+        history.save();
+
+        let cut_short = Recent {
+            start: NOON + 16 * 60,
+            end: None,
+            is_ongoing: false,
+        };
+        assert_eq!(
+            home.history().recent(),
+            [cut_short, over(NOON, NOON + 5 * 60)]
+        );
+    }
+
+    #[test]
+    fn a_damaged_file_counts_as_empty_and_is_replaced() {
+        let home = Home::new();
+        fs::write(home.file(), "[{\"start\":").unwrap();
+        let history = home.history();
+        assert_eq!(history.recent(), []);
+        history.started();
+        history.save();
+        assert_eq!(home.history().recent().len(), 1);
+    }
+
+    #[test]
+    fn a_disk_that_refuses_does_not_lose_the_list() {
+        let home = Home::new();
+        fs::create_dir(home.file()).unwrap();
+        let history = home.history();
+        history.started();
+        history.save();
+        assert_eq!(history.recent().len(), 1);
+    }
+
+    #[test]
+    fn old_visits_leave_the_list_after_a_week_and_the_file_after_two() {
+        let home = Home::new();
+        let history = home.history();
+        history.started();
+        history.ended(Duration::ZERO);
+        home.wait(7 * DAY);
+        assert_eq!(history.recent().len(), 1);
+        home.wait(MINUTE);
+        assert_eq!(history.recent(), []);
+        home.wait(7 * DAY);
+        history.started();
+        history.save();
+        let file = fs::read_to_string(home.file()).unwrap();
+        assert!(!file.contains(&NOON.to_string()), "{file}");
+    }
+
+    #[test]
+    fn a_clock_that_jumps_back_gives_no_negative_length() {
+        let home = Home::new();
+        let history = home.history();
+        history.started();
+        home.set_clock(NOON - 60 * 60);
+        history.ended(10 * MINUTE);
+        assert_eq!(history.recent(), [over(NOON, NOON)]);
+    }
+
+    #[test]
+    fn a_wrap_up_that_comes_late_still_tells_of_a_visit_that_the_list_has_dropped() {
+        let home = Home::new();
+        let history = home.history();
+        history.started();
+        history.ended(Duration::ZERO);
+        // A week with a change of the clocks, or a server that was off at the time.
+        home.wait(8 * DAY);
+        history.save();
+        assert_eq!(history.recent(), []);
+        assert_eq!(home.history().untold().len(), 1);
+    }
+}

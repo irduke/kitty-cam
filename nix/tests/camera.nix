@@ -43,6 +43,15 @@ let
       (throw "system.checks has no kitty-cam-camera")
       (machine { inherit source; }).config.system.checks;
 
+  scheduleCheck =
+    schedule:
+    lib.findFirst (check: lib.getName check == "kitty-cam-schedule")
+      (throw "system.checks has no kitty-cam-schedule")
+      (machineWith {
+        catDetection = "all-day";
+        wrapUp = { inherit schedule; };
+      }).config.system.checks;
+
   accepted = [
     "libcamerasrc af-mode=continuous ! video/x-raw,format=NV12,width=1280,height=720,framerate=30/1"
     "v4l2src device=/dev/v4l/by-id/usb-Cam-index0 ! image/jpeg,width=1280,height=720,framerate=30/1 ! jpegdec"
@@ -70,6 +79,7 @@ assert
     "origin"
     "package"
     "router"
+    "wrapUp"
   ];
 # What a cache is filled from has to be what the machine runs.
 assert lib.all (packages: lib.elem usual.services.kitty-cam.package packages) [
@@ -112,7 +122,13 @@ assert router { router = "manual"; } == "manual";
 assert !options.router.type.check "none";
 pkgs.runCommand "camera-test"
   {
-    accepted = map sourceCheck accepted;
+    accepted =
+      map sourceCheck accepted
+      ++ map scheduleCheck [
+        "21:00"
+        "8,20:00"
+        "Sun 18:00"
+      ];
   }
   ''
     ${lib.concatStrings (
@@ -120,5 +136,6 @@ pkgs.runCommand "camera-test"
         grep -F ${word} ${pkgs.testers.testBuildFailure (sourceCheck source)}/testBuildFailure.log
       '') refused
     )}
+    grep -F Sunn ${pkgs.testers.testBuildFailure (scheduleCheck "Sunn 18:00")}/testBuildFailure.log
     touch $out
   ''

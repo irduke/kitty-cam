@@ -6,7 +6,7 @@ pub mod push_service;
 use std::{
     path::Path,
     sync::{Arc, Mutex},
-    time::Duration,
+    time::{Duration, SystemTime},
 };
 
 use axum::{
@@ -16,7 +16,8 @@ use axum::{
 };
 use kittycam::{
     Asset,
-    access::{Access, Moment},
+    access::{Access, Clock, Moment},
+    cats::history::History,
     notifications::Notifier,
     router, test_pattern,
     viewers::Viewers,
@@ -60,6 +61,8 @@ impl Response {
 pub struct Server {
     pub access: Access,
     pub notifier: Notifier,
+    /// The cats' visits, unless the server does not look for cats all day.
+    pub history: Option<History>,
     pub data_dir: TempDir,
     now: Arc<Mutex<Moment>>,
     app: Router,
@@ -73,31 +76,46 @@ impl Server {
     /// A server that phones open at another address than usual.
     pub async fn start_at(origin: &str) -> Self {
         let origin = origin.parse().unwrap();
-        Self::start_with(&origin, TempDir::new().unwrap(), Moment::now()).await
+        Self::start_with(&origin, TempDir::new().unwrap(), Moment::now(), true).await
+    }
+
+    /// A server that does not look for cats all day.
+    pub async fn start_without_visits() -> Self {
+        let origin = ORIGIN.parse().unwrap();
+        Self::start_with(&origin, TempDir::new().unwrap(), Moment::now(), false).await
     }
 
     /// Switches the server off and on again.
     pub async fn restart(self) -> Self {
         let now = self.now();
-        Self::start_with(self.access.origin(), self.data_dir, now).await
+        let all_day = self.history.is_some();
+        Self::start_with(self.access.origin(), self.data_dir, now, all_day).await
     }
 
-    async fn start_with(origin: &Url, data_dir: TempDir, now: Moment) -> Self {
+    async fn start_with(origin: &Url, data_dir: TempDir, now: Moment, all_day: bool) -> Self {
         let now = Arc::new(Mutex::new(now));
         let clock = Arc::clone(&now);
         let data = data_dir.path().join("data");
-        let clock = Arc::new(move || *clock.lock().unwrap());
-        let access = Access::open(&data, origin, clock).unwrap();
+        let clock: Clock = Arc::new(move || *clock.lock().unwrap());
+        let access = Access::open(&data, origin, clock.clone()).unwrap();
+        let history = all_day.then(|| History::open(&data, clock));
         let notifier = Notifier::open(&data, access.clone());
         let camera = Arc::new(test_pattern::start());
         let (_, no_cats) = watch::channel(vec![]);
         let viewers = Viewers::bind("127.0.0.1:0".parse().unwrap(), camera, no_cats)
             .await
             .unwrap();
-        let app = router(fake_asset, viewers, access.clone(), notifier.clone());
+        let app = router(
+            fake_asset,
+            viewers,
+            access.clone(),
+            notifier.clone(),
+            history.clone(),
+        );
         Self {
             access,
             notifier,
+            history,
             data_dir,
             now,
             app,
@@ -115,6 +133,10 @@ impl Server {
     /// As happens when a server whose clock has no battery hears the right time after it started.
     pub fn set_clock_forward(&self, by: Duration) {
         self.now.lock().unwrap().date += by;
+    }
+
+    pub fn set_date(&self, date: SystemTime) {
+        self.now.lock().unwrap().date = date;
     }
 
     pub fn set_clock_back(&self, by: Duration) {

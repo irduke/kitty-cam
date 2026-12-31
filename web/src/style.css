@@ -103,7 +103,8 @@ h1 {
   letter-spacing: -0.02em;
 }
 
-h1:focus { outline: none; }
+h1:focus,
+#visits h2:focus { outline: none; }
 
 p {
   margin: 0;
@@ -188,6 +189,8 @@ form:not([hidden]) ~ #hint { display: none; }
   bottom: calc(env(safe-area-inset-bottom) + 12px);
   left: 50%;
   translate: -50%;
+  /* Else only the right half of the screen would count as room for it. */
+  width: max-content;
   display: flex;
   gap: 4px;
   padding: 4px;
@@ -216,13 +219,167 @@ form:not([hidden]) ~ #hint { display: none; }
   color: var(--ground);
 }
 
-#controls svg {
+#controls svg,
+#visits button svg {
   width: 24px;
   fill: none;
   stroke: currentColor;
   stroke-width: 1.75;
   stroke-linecap: round;
   stroke-linejoin: round;
+}
+
+/* The cats' visits, in a sheet at the bottom, over the video, which goes on. */
+#visits {
+  box-sizing: border-box;
+  width: min(24rem, 100% - env(safe-area-inset-left) - env(safe-area-inset-right) - 24px);
+  max-width: none;
+  max-height: calc(100% - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 24px);
+  margin: auto auto calc(env(safe-area-inset-bottom) + 12px);
+  padding: 0;
+  overflow: visible;
+  border: 0;
+  background: none;
+  color: inherit;
+}
+
+/* The surface, behind the header and the list, and in front of the cat. */
+#visits::before {
+  content: '';
+  position: absolute;
+  inset: 51px 0 0;
+  z-index: -1;
+  border-radius: 24px;
+  background: var(--surface);
+}
+
+#visits .peek {
+  flex: none;
+  align-self: center;
+  z-index: -2;
+  width: 88px;
+  pointer-events: none;
+}
+
+/* One cat is enough. */
+body:has(#visits[open]) #cat { visibility: hidden; }
+
+#visits[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+#visits::backdrop { background: rgb(0 0 0 / 0.4); }
+
+#visits header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 8px 4px 20px;
+}
+
+#visits h2 {
+  margin: 0;
+  font-size: 1.25rem;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+#visits button {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 48px;
+  min-height: 48px;
+  padding: 0;
+  border-radius: 50%;
+  background: none;
+  color: inherit;
+}
+
+#visits button:active { background: rgb(244 244 245 / 0.2); }
+
+#visits .days {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere; /* For large text. */
+  padding: 0 20px 12px;
+}
+
+#visits section + section { margin-top: 28px; }
+
+#visits h3 {
+  margin: 8px 0;
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+/* From night over day to night. */
+#visits .strip {
+  display: block;
+  width: 100%;
+  height: 12px;
+  border-radius: 6px;
+  background: linear-gradient(90deg, #1e1b4b 15%, #7c4a5e 26%, #2f5578 36% 66%, #8a4f4a 77%, #1e1b4b 88%);
+}
+
+.strip rect { fill: var(--good); }
+
+/* Three columns around a quarter, a half and three quarters of the strip. */
+#visits .hours {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  width: 75%;
+  margin: 4px auto;
+  color: var(--muted);
+  font-size: 0.6875rem;
+  text-align: center;
+}
+
+#visits ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+#visits li {
+  display: flex;
+  flex-wrap: wrap; /* For large text. */
+  align-items: center;
+  justify-content: space-between;
+  gap: 0 1rem;
+  padding: 0.625rem 0;
+  font-variant-numeric: tabular-nums;
+}
+
+#visits li + li { border-top: 1px solid rgb(244 244 245 / 0.1); }
+#visits li span { color: var(--muted); }
+
+#visits .ongoing span {
+  padding: 0.125rem 0.625rem;
+  border-radius: 1em;
+  background: rgb(52 211 153 / 0.15);
+  color: var(--good);
+  font-weight: 500;
+}
+
+/* There is no height to spare for the cat, so it peeks out sideways, 51px far. */
+@media (orientation: landscape) and (max-height: 480px) {
+  #visits {
+    width: min(24rem + 51px, 100% - env(safe-area-inset-left) - env(safe-area-inset-right) - 24px);
+    padding-left: 51px;
+  }
+
+  #visits::before { inset: 0 0 0 51px; }
+
+  #visits .peek {
+    position: absolute;
+    top: 50%;
+    left: calc((51px - 88px) / 2);
+    translate: 0 -50%;
+    rotate: -90deg;
+  }
 }
 
 /* Why the bell did not do as asked, above the controls. */
@@ -322,12 +479,29 @@ form:not([hidden]) ~ #hint { display: none; }
 
   .eye { animation: blink 5s infinite; }
 
+  #visits { animation: rise 0.35s cubic-bezier(0.2, 0.9, 0.3, 1); }
+  #visits .peek { animation: peek 0.45s 0.25s cubic-bezier(0.3, 1.4, 0.5, 1) backwards; }
+  #visits rect.ongoing,
+  #visits .ongoing span { animation: glow 2s ease-in-out infinite; }
+
   main:not([data-state='live'], :has(form:not([hidden]))) .gaze,
   main:has([aria-disabled='true']) .gaze { animation: search 3s ease-in-out infinite; }
 }
 
 @keyframes appear {
   from { opacity: 0; }
+}
+
+@keyframes rise {
+  from { opacity: 0; transform: translateY(40px); }
+}
+
+@keyframes peek {
+  from { transform: translateY(100%); }
+}
+
+@keyframes glow {
+  50% { opacity: 0.6; }
 }
 
 @keyframes blink {
