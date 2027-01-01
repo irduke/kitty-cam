@@ -17,8 +17,8 @@ test('each phone sees how many are watching, itself included', async ({ server, 
   await other.page.goto('about:blank'); // Which ends its call.
   await expect(watching(page, 1)).toHaveText('1');
 
-  await server.switchOff();
-  await expect(page.locator('#viewers'), 'it goes with the video').toBeHidden({ timeout: 8000 });
+  server.freeze();
+  await expect(page.locator('#viewers'), 'it goes with the video').toBeHidden({ timeout: 12_000 });
 });
 
 test('a phone that changes quality does not count itself twice', async ({ phone: { page } }) => {
