@@ -166,6 +166,11 @@ impl CameraOptions {
     /// Returns the camera and where it sees cats, which stays silent unless asked to look. Pictures
     /// that are looked at are kept in `keep_in`, if given.
     fn open(self, keep_in: Option<&Path>) -> (Arc<dyn Camera>, watch::Receiver<Vec<Cat>>) {
+        let keeps_none = || {
+            if keep_in.is_some() {
+                eprintln!("no pictures are kept, as that needs a real camera and cat detection");
+            }
+        };
         match self.camera {
             Some(source) => {
                 let (rotation, frame_rate) = (self.camera_rotation, self.camera_frame_rate);
@@ -195,11 +200,13 @@ impl CameraOptions {
                     );
                     (Arc::new(camera), cats)
                 } else {
+                    keeps_none();
                     let camera = gstreamer_camera::start(source, rotation, frame_rate);
                     (Arc::new(camera), no_cats())
                 }
             }
             None => {
+                keeps_none();
                 let cats = if self.cat_detection == CatDetection::Off {
                     no_cats()
                 } else {

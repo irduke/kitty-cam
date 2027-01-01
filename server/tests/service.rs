@@ -282,15 +282,17 @@ fn unusable_limits_for_kept_pictures_are_refused() {
 }
 
 #[test]
-fn says_that_pictures_are_kept_only_when_they_are() {
+fn says_whether_pictures_are_kept_when_asked_to_keep_them() {
     let stand_in = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/stand-in");
     let path = format!("{stand_in}:{}", std::env::var("PATH").unwrap());
-    for (camera, detection, keep, says) in [
-        (Some("videotestsrc"), "all-day", "true", true),
-        (Some("videotestsrc"), "all-day", "false", false),
-        (Some("videotestsrc"), "off", "true", false),
+    // How often it says that it keeps them, and that it keeps none.
+    for (camera, detection, keep, kept, none) in [
+        (Some("videotestsrc"), "all-day", "true", 1, 0),
+        (Some("videotestsrc"), "all-day", "false", 0, 0),
+        (Some("videotestsrc"), "off", "true", 0, 1),
         // The test pattern has no detector.
-        (None, "all-day", "true", false),
+        (None, "all-day", "true", 0, 1),
+        (None, "off", "false", 0, 0),
     ] {
         let dir = TempDir::new().unwrap();
         let mut asked = service(dir.path());
@@ -313,10 +315,16 @@ fn says_that_pictures_are_kept_only_when_they_are() {
         );
         assert_eq!(
             log.matches(&line).count(),
-            usize::from(says),
+            kept,
             "{detection} {keep}: {log}"
         );
-        if !says {
+        let refusal = "no pictures are kept";
+        assert_eq!(
+            log.matches(refusal).count(),
+            none,
+            "{detection} {keep}: {log}"
+        );
+        if kept == 0 {
             assert!(!directory.exists());
         }
     }
