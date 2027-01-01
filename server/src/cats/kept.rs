@@ -320,6 +320,7 @@ pub async fn tidy_regularly(data_dir: PathBuf, limits: Limits, clock: Clock) {
 mod tests {
     use std::{
         fs,
+        os::unix::fs::symlink,
         sync::Arc,
         time::{Duration, UNIX_EPOCH},
     };
@@ -582,6 +583,27 @@ mod tests {
 
         kept.sort();
         assert_eq!(names(directory.path()), kept);
+    }
+
+    #[test]
+    fn leaves_links_and_directories_alone() {
+        let directory = TempDir::new().unwrap();
+        let old = ago(4 * DAY);
+        let target = directory.path().join("notes.txt");
+        fs::write(&target, "x").unwrap();
+        let mut left = vec!["notes.txt".to_owned()];
+        for name in [format!("{old}-random.jpg"), format!("{old}-cat.jpg.new")] {
+            symlink(&target, directory.path().join(&name)).unwrap();
+            left.push(name);
+        }
+        let name = format!("{old}-cat.jpg");
+        fs::create_dir(directory.path().join(&name)).unwrap();
+        left.push(name);
+
+        tidy(directory.path(), LIMITS, at(NOW)).unwrap();
+
+        left.sort();
+        assert_eq!(names(directory.path()), left);
     }
 
     #[test]

@@ -145,10 +145,11 @@ async fn the_pictures_after_a_cat_that_is_on_show_are_kept_too() {
 }
 
 #[tokio::test]
-async fn pictures_that_cannot_be_written_stop_neither_the_looks_nor_the_video() {
+async fn a_disk_that_fails_stops_nothing_and_pictures_are_kept_once_it_works() {
     let home = TempDir::new().unwrap();
     // A file where the directory belongs.
-    fs::write(home.path().join("pictures"), "in the way").unwrap();
+    let in_the_way = home.path().join("pictures");
+    fs::write(&in_the_way, "in the way").unwrap();
     let looks = Arc::new(AtomicUsize::new(0));
     let keeper = Keeper::start(home.path(), Arc::new(Moment::now));
     let camera = command_camera::start_with_cats(
@@ -162,4 +163,7 @@ async fn pictures_that_cannot_be_written_stop_neither_the_looks_nor_the_video() 
     wait_for(|| (looks.load(Ordering::Relaxed) >= 20).then_some(())).await;
     sleep(Duration::from_millis(100)).await;
     next(&mut camera.watch(Quality::High)).await;
+
+    fs::remove_file(in_the_way).unwrap();
+    wait_for(|| (!kept(home.path()).is_empty()).then_some(())).await;
 }
