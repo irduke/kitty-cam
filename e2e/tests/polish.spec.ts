@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { seesMovingPicture, watchClosely } from './moving-picture';
 import { expect, Phone, test } from './server';
 import { canReceivePush } from './push';
+import { openSettings, settingsSheet } from './settings';
 
 const videoWidth = (page: Page) =>
   page.getByLabel('Live camera').evaluate((video: HTMLVideoElement) => video.videoWidth);
@@ -31,6 +32,8 @@ test('data saver changes only the phone that asked for it, which remembers it', 
   await seesMovingPicture(phone.page, 5000);
   await seesMovingPicture(other.page, 5000);
   expect(await videoWidth(phone.page)).toBe(1280);
+  await openSettings(phone.page);
+  await openSettings(other.page);
   const saver = phone.page.getByRole('switch', { name: 'Data saver' });
   await expect(saver).not.toBeChecked();
   const otherVideo = await watchClosely(other.page);
@@ -50,6 +53,7 @@ test('data saver changes only the phone that asked for it, which remembers it', 
   await expect(other.page.getByRole('switch', { name: 'Data saver' })).not.toBeChecked();
 
   await phone.page.reload();
+  await openSettings(phone.page);
   await expect(saver).toBeChecked();
   await expect.poll(() => videoWidth(phone.page), { timeout: 8000 }).toBe(640);
   await server.switchOff();
@@ -62,10 +66,12 @@ test('data saver changes only the phone that asked for it, which remembers it', 
 test('data saver asks for Face ID when the login has ended meanwhile', async ({ phone: { page } }) => {
   await seesMovingPicture(page, 5000);
   await page.context().clearCookies(); // The video goes on, but another call needs a login.
+  await openSettings(page);
   await page.getByRole('switch', { name: 'Data saver' }).click();
 
   const logIn = page.getByRole('button', { name: 'Open with Face ID' });
   await expect(logIn).toBeVisible();
+  await expect(settingsSheet(page), 'the form is reachable').toBeHidden();
   await expect(page.getByRole('main')).toHaveCSS('opacity', '1');
   await logIn.click({ timeout: 5000 });
   await expect(logIn).toBeHidden();
@@ -77,6 +83,7 @@ test('controls appear only with the video', async ({ newPhone: { page } }) => {
   await page.goto('/');
   await expect(page.getByRole('button', { name: 'Open with Face ID' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Take a snapshot' })).toBeHidden();
+  await expect(page.getByRole('button', { name: 'Settings' })).toBeHidden();
   await expect(page.getByRole('switch', { name: 'Data saver' })).toBeHidden();
 });
 
@@ -150,6 +157,7 @@ test('nothing breaks the security policy', async ({ server, newPhone }) => {
   await canReceivePush(newPhone.page, 'http://localhost:9/phone');
   await newPhone.pair(server, 'My iPhone');
   await seesMovingPicture(newPhone.page, 5000);
+  await openSettings(newPhone.page);
   const bell = newPhone.page.getByRole('switch', { name: 'Notifications' });
   await bell.click({ timeout: 5000 });
   await expect(bell).toBeChecked();

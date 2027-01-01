@@ -98,8 +98,8 @@ The app on the Home Screen asks for Face ID once more. If the top of an app adde
 blurred, delete its icon and add it again.
 
 ## 5. Get notifications
-This works only in the app on the Home Screen. Open it, and once the video plays, tap the bell and
-allow notifications. Each phone turns them on or off for itself. If you once refused, allow them in
+This works only in the app on the Home Screen. Open it, and once the video plays, tap Settings, turn
+Notifications on and allow them. Each phone turns them on or off for itself. If you once refused, allow them in
 the iPhone's Settings, under Notifications, kitty-cam.
 
 Then send one from the server:
@@ -206,7 +206,7 @@ Automated tests cannot cover these.
 - [ ] In the Home Screen app, the clock at the top of the iPhone is sharp, not faded
 - [ ] Opening the app after a long while shows the picture within a few seconds
 - [ ] A snapshot can be saved to Photos
-- [ ] Data saver changes the picture on that phone only, and still does after a reload
+- [ ] Data saver in Settings changes the picture on that phone only, and still does after a reload
 - [ ] With `catDetection` on, the box fits the cat with the phone upright, sideways and zoomed in
 - [ ] With `catDetection = "all-day"`, after hours unwatched the video starts within about a second, with the
       time of now on the clock, and the server is not too warm
@@ -216,8 +216,9 @@ Automated tests cannot cover these.
 - [ ] After pulling the server's power, it all comes back within a few minutes
 - [ ] After revoking a phone, its video stops at once
 - [ ] With no phone paired and no live code, the router lists no open kitty-cam port
-- [ ] The bell shows in the Home Screen app, and iOS asks to allow notifications
+- [ ] Settings in the Home Screen app has Notifications, and turning it on there makes iOS ask to allow
+      them
 - [ ] A notification reaches the locked phone with sound, and with `--silent` without
 - [ ] Tapping it shows live video, with the app closed and with it in the background
 - [ ] Tapping a wrap-up shows the list of visits, with the app closed and with it in the background
-- [ ] It arrives on cellular, and no longer after turning the bell off
+- [ ] It arrives on cellular, and no longer after turning Notifications off

@@ -1,4 +1,5 @@
 import type { Fetcher } from './fetcher';
+import { createSheet } from './sheet';
 import { byDay, type Day, type ShownVisit, type Visit } from './visit-days';
 
 /** Where the app opens with the visits on show, as the wrap-up's notification does. */
@@ -14,17 +15,17 @@ export interface Visits {
   close(): void;
 }
 
-/** Lets `button` open `sheet`, which lists the cats' visits. */
-export function createVisits(button: HTMLElement, sheet: HTMLDialogElement, fetcher: Fetcher): Visits {
-  const list = sheet.querySelector('.days')!;
+/** Lets `button` open `dialog`, which lists the cats' visits. */
+export function createVisits(button: HTMLElement, dialog: HTMLDialogElement, fetcher: Fetcher): Visits {
+  const sheet = createSheet(dialog);
+  const list = dialog.querySelector('.days')!;
   const ask = () => fetcher('/api/visits').catch(() => undefined);
-  const close = () => sheet.close();
   const setHash = (hash: string) => history.replaceState(null, '', location.pathname + hash);
 
   async function open() {
     setHash(''); // So that the same link counts as new the next time.
     list.replaceChildren(element('p', 'Loading…'));
-    if (!sheet.open) sheet.showModal();
+    sheet.open();
     const response = await ask();
     if (response?.status === 401) {
       // The page starts over, which asks for Face ID and then opens the sheet.
@@ -47,17 +48,12 @@ export function createVisits(button: HTMLElement, sheet: HTMLDialogElement, fetc
   }
 
   button.addEventListener('click', open);
-  sheet.querySelector('button')!.addEventListener('click', close);
-  // A tap outside lands on the sheet itself, which its contents cover entirely.
-  sheet.addEventListener('click', ({ target }) => {
-    if (target === sheet) close();
-  });
   // Else the list would be old when the app comes back.
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) close();
+    if (document.hidden) sheet.close();
   });
 
-  return { refresh, close };
+  return { refresh, close: sheet.close };
 }
 
 function section({ heading, visits }: Day, isHere: boolean) {

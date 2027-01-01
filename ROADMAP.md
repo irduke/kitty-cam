@@ -30,10 +30,8 @@ In this order, because each step needs the one before. The camera can already
       back boxes.
 
 ## The app
-- [ ] **A more useful dock.** Today it mixes what one does while watching with settings that one
-      touches once. The dock would hold Live, Snapshot and History, and turn into the timeline in
-      History. Data saver and notifications would move behind one settings button, with words next to
-      them. Best done just before the timeline, which decides its shape.
+- [ ] **A more useful dock.** With the last 24 hours, Live joins the dock, and Visits becomes
+      History, which turns into the timeline.
 
 ## Reliability
 - [ ] **Resiliency tests.** The slices already test a server restart, a camera that stops, and a
@@ -45,5 +43,5 @@ In this order, because each step needs the one before. The camera can already
 - [ ] **Retry logic, reviewed as a whole.** Video, camera, router and domain name each retry on their
       own. Check that they behave when several fail at once, such as after a power cut.
 - [ ] **Quality that fits by itself.** Each phone gets the sharp or the small video depending on its
-      connection, without anybody tapping the leaf. Today the leaf is each phone's own choice, which
+      connection, without anybody turning on data saver. Today that is each phone's own choice, which
       it remembers. This comes after the owner has tried that.

@@ -1,6 +1,7 @@
 import type { Locator, Page } from '@playwright/test';
 import { seesMovingPicture } from './moving-picture';
 import { expect, test } from './server';
+import { openSettings } from './settings';
 
 interface Cat { x: number; y: number; width: number; height: number }
 
@@ -79,6 +80,7 @@ test.describe('when the server looks for cats', () => {
   test('the box is back with the other video of data saver, and gone from the login form', async ({ phone: { page } }) => {
     const saver = page.getByRole('switch', { name: 'Data saver' });
     await seesBoxesAround(page, [PRETEND_CAT]);
+    await openSettings(page);
     await saver.click();
     await expect(page.getByLabel('Live camera')).toHaveJSProperty('videoWidth', 640, { timeout: 8000 });
     await seesBoxesAround(page, [PRETEND_CAT]);
