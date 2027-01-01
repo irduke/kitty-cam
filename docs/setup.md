@@ -50,7 +50,8 @@ To have boxes drawn around cats, add `services.kitty-cam.catDetection = "while-w
 processor time while the camera films.
 
 To have cats looked for also while nobody watches, use `"all-day"` instead. The camera is then on all
-day, about two pictures a second are looked at, without making video, and they stay in memory. It
+day, about two pictures a second are looked at, without making video, and they stay in memory,
+unless you [keep some](#keep-pictures-of-your-cats). It
 takes processor time all day, so the server gets warmer. Watch how warm it gets, and give a small one
 a heatsink.
 
@@ -131,6 +132,38 @@ It films for 1 to 10 minutes, goes on for 30 seconds more, as after watching, an
 to whoever asked. A new request replaces the time left. The reply only says that it was asked: if
 the camera has a problem, the log says so. The users in `helpers` may run it without `sudo`, 20
 times at once and then once a minute, together.
+
+## Keep pictures of your cats
+To test and improve the detector with pictures of your own cats, the server can keep some of those
+that it looks at. This is off unless you turn it on, with `catDetection = "all-day"`:
+
+```nix
+services.kitty-cam.keepPictures = true;
+```
+
+**People may be in the pictures.** Tell whoever lives there or visits. The server sends them
+nowhere.
+
+It keeps the pictures in which it saw something that may be a cat, and those of the 10 seconds
+after, up to 300 at once and then one every 10 seconds. Besides, it keeps one every 5 minutes
+whatever is in it. They are small, 416x234 JPEG files in `/var/lib/kittycam/pictures`, named by the
+time in milliseconds since 1970 and `-cat` or `-random`, and only kitty-cam and root can read them.
+
+They are deleted after 3 days, and the oldest earlier once all take more than 2 GB. To change that:
+
+```nix
+services.kitty-cam.pictureDays = 7;
+services.kitty-cam.pictureMegabytes = 500;
+```
+
+To delete them all now, turn `keepPictures` off, rebuild, and run
+`sudo rm -r /var/lib/kittycam/pictures`. With it off and the files left there, they still go when
+their time is up. A backup of `/var/lib/kittycam` holds the pictures too.
+
+Without NixOS, the same is set with `--keep-pictures`, `--picture-days` and `--picture-megabytes`, or
+`KITTYCAM_KEEP_PICTURES=true`, `KITTYCAM_PICTURE_DAYS` and `KITTYCAM_PICTURE_MEGABYTES`, on
+`kittycam serve` with `--cat-detection all-day`. The pictures are in `pictures` in the data
+directory.
 
 ## Every day
 | To | Run on the server |
