@@ -49,6 +49,23 @@ impl PrivateFiles {
         fs::rename(&unfinished, self.directory.join(name))?;
         File::open(&self.directory)?.sync_all()
     }
+
+    /// Like `write`, for what is not worth waiting for the disk: after a power cut, the file may be
+    /// incomplete.
+    pub fn add(&self, name: &str, contents: &[u8]) -> io::Result<()> {
+        let unfinished = self.directory.join(format!("{name}.new"));
+        let added = create_private(&unfinished).and_then(|mut file| {
+            // Whatever the umask is.
+            file.set_permissions(Permissions::from_mode(0o600))?;
+            file.write_all(contents)?;
+            fs::rename(&unfinished, self.directory.join(name))
+        });
+        if added.is_err() {
+            // On a full disk, what was started would keep the space.
+            let _ = fs::remove_file(&unfinished);
+        }
+        added
+    }
 }
 
 /// Creates a file in place of any that a power cut left behind.

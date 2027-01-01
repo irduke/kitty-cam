@@ -148,6 +148,7 @@ impl CameraOptions {
                         detector,
                         found,
                         self.cat_detection == CatDetection::AllDay,
+                        None,
                     );
                     (Arc::new(camera), cats)
                 } else {

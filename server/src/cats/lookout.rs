@@ -14,6 +14,7 @@ pub struct Lookout<D> {
     detector: D,
     turned: bool,
     boxes: Steady,
+    saw_something: bool,
     problems: ProblemLog,
 }
 
@@ -23,6 +24,7 @@ impl<D: Detector> Lookout<D> {
             detector,
             turned: false,
             boxes: Steady::default(),
+            saw_something: false,
             problems: ProblemLog::default(),
         }
     }
@@ -44,10 +46,16 @@ impl<D: Detector> Lookout<D> {
         } else {
             (self.sightings(picture), APPEARS_AT)
         };
+        self.saw_something = !seen.is_empty();
         if !self.boxes.update(&seen, appears_at) {
             self.turned = !self.turned;
         }
         self.boxes.cats()
+    }
+
+    /// Whether the detector saw anything in the last picture, however unlikely a cat.
+    pub fn saw_something(&self) -> bool {
+        self.saw_something
     }
 
     fn sightings(&mut self, picture: &[u8]) -> Vec<Sighting> {
