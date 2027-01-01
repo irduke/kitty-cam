@@ -185,6 +185,7 @@ What to do with them is in [Models that find cats](models.md).
 | Sum up the latest visits now | `sudo kittycam wrap-up` |
 | Start the camera for a while | `sudo kittycam film --minutes 3` |
 | See what is going on | `journalctl -u kittycam -e` |
+| See who got in or was refused | `journalctl -u kittycam -g "logged in\|was paired\|refused"` |
 
 At least ten phones can watch at once, if your upload allows it: each takes about 3 Mbit/s, or 0.6
 with data saver.

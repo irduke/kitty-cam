@@ -37,3 +37,8 @@ RestrictNamespaces=yes
 RestrictSUIDSGID=yes
 LockPersonality=yes
 SystemCallArchitectures=native
+# What ordinary services use. Anything else fails like something that is not allowed, and ends nothing.
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+# Of other users' programs, it sees nothing.
+ProtectProc=invisible

@@ -391,3 +391,48 @@ async fn a_passkey_cannot_log_in_as_another_phone() {
         assert_eq!(response.code, StatusCode::UNAUTHORIZED, "{stolen:?}");
     }
 }
+
+/// Sends JSON from an address on the internet.
+async fn post_from(server: &Server, address: &str, path: &str, body: &Value) -> Response {
+    let address: SocketAddr = address.parse().unwrap();
+    let request = Request::post(path)
+        .header("content-type", "application/json")
+        .extension(ConnectInfo(address));
+    server
+        .send(request.body(Body::from(body.to_string())).unwrap())
+        .await
+}
+
+#[tokio::test]
+async fn the_log_tells_who_got_in_and_who_was_refused() {
+    let (server, elsewhere) = (Server::start().await, Server::start().await);
+    let (mut owner, session) = Phone::paired(&server, "Mine").await;
+    let (mut stranger, _) = Phone::paired(&elsewhere, "Strange").await;
+    for (phone, address) in [
+        (&mut owner, "192.0.2.1:5000"),
+        (&mut stranger, "[2001:db8::7]:5000"),
+    ] {
+        let start = start_login(&server).await;
+        let credential = phone.use_passkey(start["options"].clone()).await;
+        let body = json!({ "id": start["id"], "credential": credential });
+        post_from(&server, address, "/api/login/finish", &body).await;
+        post_from(&server, address, "/api/login/finish", &body).await;
+    }
+    let guess = json!({ "code": "a guess", "name": "Strange" });
+    post_from(&server, "203.0.113.9:5000", "/api/pairing/start", &guess).await;
+
+    let log = server.log.lock().unwrap();
+    assert_eq!(
+        *log,
+        [
+            "\"Mine\" was paired, from an unknown address",
+            "\"Mine\" logged in, from 192.0.2.1",
+            "refused a login that was unknown or too late, from 192.0.2.1",
+            "refused a login, from 2001:db8::/64",
+            "refused a login that was unknown or too late, from 2001:db8::/64",
+            "refused to pair a phone, from 203.0.113.9",
+        ]
+    );
+    let token = session.split('=').nth(1).unwrap();
+    assert!(!log.concat().contains(token));
+}

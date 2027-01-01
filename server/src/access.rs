@@ -5,6 +5,7 @@ mod pending_logins;
 mod phone;
 mod phone_file;
 mod secret;
+mod visitor_log;
 
 use std::{
     io::{self, ErrorKind},
@@ -24,13 +25,14 @@ use webauthn_rs::{
 };
 use webauthn_rs_proto::ResidentKeyRequirement;
 
-pub use self::{RevokeError::NoSuchPhone, phone::SESSION_LIFETIME};
+pub use self::{RevokeError::NoSuchPhone, phone::SESSION_LIFETIME, visitor_log::Log};
 use self::{
     pairing_code::{Attempt, PairingCode},
     pending_logins::PendingLogins,
     phone::{Phone, usable_name},
     phone_file::PhoneFile,
     secret::SecretHash,
+    visitor_log::VisitorLog,
 };
 use crate::{notifications::Subscription, pass::Pass, source::Source};
 
@@ -119,6 +121,7 @@ pub struct Access {
     origin: Url,
     webauthn: Arc<Webauthn>,
     clock: Clock,
+    visitors: Arc<VisitorLog>,
     state: Arc<Mutex<State>>,
 }
 
@@ -151,8 +154,16 @@ impl Access {
             origin: origin.clone(),
             webauthn: Arc::new(webauthn),
             clock,
+            visitors: Arc::default(),
             state: Arc::new(Mutex::new(state)),
         })
+    }
+
+    /// Tells `log` who got in and who was refused, instead of the error output.
+    #[must_use]
+    pub fn logging_to(mut self, log: Log) -> Self {
+        self.visitors = Arc::new(VisitorLog::new(log));
+        self
     }
 
     /// The address that phones open.
@@ -207,6 +218,17 @@ impl Access {
         &self,
         code: &str,
         name: &str,
+        source: Source,
+    ) -> Result<CreationChallengeResponse, PairingError> {
+        let options = self.pairing_options(code, name);
+        self.log_refused_pairing(options.as_ref().err(), source);
+        options
+    }
+
+    fn pairing_options(
+        &self,
+        code: &str,
+        name: &str,
     ) -> Result<CreationChallengeResponse, PairingError> {
         let mut state = self.state();
         let is_taken = state.phones.iter().any(|phone| phone.name == name.trim());
@@ -232,7 +254,28 @@ impl Access {
         &self,
         code: &str,
         passkey: &RegisterPublicKeyCredential,
+        source: Source,
     ) -> Result<String, PairingError> {
+        let paired = self.pair(code, passkey);
+        self.log_refused_pairing(paired.as_ref().err(), source);
+        let (name, session) = paired?;
+        self.visitors.let_in(&name, "was paired", source);
+        Ok(session)
+    }
+
+    fn log_refused_pairing(&self, error: Option<&PairingError>, source: Source) {
+        // Whoever gets any other error had the right code.
+        if let Some(PairingError::Refused) = error {
+            self.visitors.refused("to pair a phone", source);
+        }
+    }
+
+    /// Returns the name of the phone and a session token.
+    fn pair(
+        &self,
+        code: &str,
+        passkey: &RegisterPublicKeyCredential,
+    ) -> Result<(String, String), PairingError> {
         let mut state = self.state();
         let mut phones = state.phones.clone();
         let code = state.valid_code(code, self.now().elapsed)?;
@@ -241,6 +284,7 @@ impl Access {
             .webauthn
             .finish_passkey_registration(passkey, &attempt.registration)?;
 
+        let name = attempt.name.clone();
         let mut phone = Phone::new(attempt.name, code.user_id, passkey);
         let session = phone.log_in(self.now().date);
         phones.push(phone);
@@ -248,7 +292,7 @@ impl Access {
             .replace_phones(phones)
             .map_err(PairingError::NotSaved)?;
         state.code = None;
-        Ok(session)
+        Ok((name, session))
     }
 
     /// Returns an id for this attempt, and the options for using a passkey.
@@ -269,7 +313,26 @@ impl Access {
         &self,
         id: &str,
         passkey: &PublicKeyCredential,
+        source: Source,
     ) -> Result<String, LoginError> {
+        let logged_in = self.log_in(id, passkey);
+        match &logged_in {
+            Ok((name, _)) => self.visitors.let_in(name, "logged in", source),
+            Err(LoginError::Expired) => self
+                .visitors
+                .refused("a login that was unknown or too late", source),
+            Err(LoginError::Refused) => self.visitors.refused("a login", source),
+            Err(LoginError::NotSaved(_)) => {}
+        }
+        logged_in.map(|(_, session)| session)
+    }
+
+    /// Returns the name of the phone and a session token.
+    fn log_in(
+        &self,
+        id: &str,
+        passkey: &PublicKeyCredential,
+    ) -> Result<(String, String), LoginError> {
         let mut state = self.state();
         let challenge = state.logins.take(id, self.now().elapsed);
         let challenge = challenge.ok_or(LoginError::Expired)?;
@@ -286,9 +349,10 @@ impl Access {
             &phone.passkey,
         )?;
         phone.passkey.update_credential(&result);
+        let name = phone.name.clone();
         let session = phone.log_in(self.now().date);
         state.replace_phones(phones).map_err(LoginError::NotSaved)?;
-        Ok(session)
+        Ok((name, session))
     }
 
     /// The pass of the phone that this session token was given to, for as long as the session

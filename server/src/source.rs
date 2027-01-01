@@ -1,6 +1,9 @@
 //! Tells apart who requests come from, for limits that one visitor may not use up for everyone.
 
-use std::net::{IpAddr, Ipv6Addr};
+use std::{
+    fmt::{self, Display, Formatter},
+    net::{IpAddr, Ipv6Addr},
+};
 
 /// The part of an IPv6 address that one home or phone has to itself is the last half.
 const NETWORK: u128 = u128::MAX << 64;
@@ -16,6 +19,16 @@ impl From<IpAddr> for Source {
             IpAddr::V6(address) => Ipv6Addr::from_bits(address.to_bits() & NETWORK).into(),
             address => address,
         }))
+    }
+}
+
+impl Display for Source {
+    fn fmt(&self, formatter: &mut Formatter) -> fmt::Result {
+        match self.0 {
+            Some(IpAddr::V6(network)) => write!(formatter, "{network}/64"),
+            Some(address) => write!(formatter, "{address}"),
+            None => write!(formatter, "an unknown address"),
+        }
     }
 }
 
