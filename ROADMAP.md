@@ -15,13 +15,16 @@ In this order, because each step needs the one before. The camera can already
       off.
 - [ ] **A day in a minute.** Every evening, the visits of the day as short clips to tap through, like
       stories, so that a dull clip or a false alarm is quickly skipped. At first each clip is just
-      the first seconds of a visit. It does not need the last 24 hours.
+      the first seconds of a visit. It may miss about the first 4 seconds, and it is off until
+      somebody turns it on. It does not need the last 24 hours.
 - [ ] **Pick the interesting moments.** Choose what is worth a clip, instead of always taking the
       first seconds of a visit.
 - [ ] **Places.** Mark the food bowl or the litter box, and hear about visits there.
 - [ ] **Which cat it is.** Needs pictures of each cat, and probably a second model.
 - [ ] **See at night.** Needs a camera for infrared and a lamp. Try first whether the detector finds
-      cats in such pictures.
+      cats in such pictures. Then a USB camera that has the lamp built in and switches by itself is
+      enough for a room, such as Arducam's with 850 nm LEDs, for about $35. For a dim room, 15
+      pictures a second instead of 30 let in up to twice the light, without a new camera.
 - [ ] **A stronger detector.** If the small model misses too many cats: the next larger one on the
       server, an accelerator board, or a computer with a GPU at home, which gets the video and sends
       back boxes.
