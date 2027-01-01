@@ -55,8 +55,10 @@ impl Detector for Yolox {
 fn input(picture: &[u8]) -> Vec<f32> {
     let plane = INPUT_SIZE.0 * INPUT_SIZE.1;
     let mut input = vec![PADDING; 3 * plane];
-    for (row, pixels) in picture.chunks_exact(PICTURE_SIZE.0 * 3).enumerate() {
-        for (column, pixel) in pixels.chunks_exact(3).enumerate() {
+    let (rows, _) = picture.as_chunks::<{ PICTURE_SIZE.0 * 3 }>();
+    for (row, pixels) in rows.iter().enumerate() {
+        let (pixels, _) = pixels.as_chunks::<3>();
+        for (column, pixel) in pixels.iter().enumerate() {
             for (colour, &value) in pixel.iter().enumerate() {
                 input[colour * plane + row * INPUT_SIZE.0 + column] = f32::from(value);
             }
@@ -68,7 +70,7 @@ fn input(picture: &[u8]) -> Vec<f32> {
 /// Reads the model's output, `NUMBERS` for each cell. Each cat is there once.
 fn sightings(output: &[f32]) -> Vec<Sighting> {
     let found = cells()
-        .zip(output.chunks_exact(NUMBERS))
+        .zip(output.as_chunks::<NUMBERS>().0)
         .filter_map(|(cell, numbers)| cell.sighting(numbers))
         .collect();
     without_repeats(found)
