@@ -11,7 +11,7 @@ use std::{
 
 use bytes::Bytes;
 use jpeg_encoder::{ColorType, Encoder, SamplingFactor};
-use rustix::process::nice;
+use rustix::{fs::statvfs, process::nice};
 use tokio::{
     task::spawn_blocking,
     time::{Instant, MissedTickBehavior, interval},
@@ -42,6 +42,9 @@ const CAUGHT_UP_AFTER: usize = 2 * WAITING;
 /// Writing gives way to looking, and to the rest of the machine.
 const NICENESS: i32 = 15;
 const QUALITY: u8 = 95;
+/// No picture is kept while the disk has less than this free, which pairings, visits and the rest
+/// of the machine need more.
+const LEFT_FREE: u64 = 500_000_000;
 const TIDIED_EVERY: Duration = Duration::from_secs(60 * 60);
 /// A file that has been in the making for longer was left behind.
 const LONGEST_WRITE: Duration = Duration::from_secs(60);
@@ -134,7 +137,11 @@ impl Keeper {
     pub fn start(data_dir: &Path, clock: Clock) -> Self {
         let (queue, waiting) = mpsc::sync_channel(WAITING);
         let directory = data_dir.join(DIRECTORY);
-        thread::spawn(move || write(&directory, &waiting));
+        thread::spawn(move || {
+            // On Linux this is for this thread only. Giving way is always allowed.
+            let _ = nice(NICENESS);
+            write(&directory, &waiting, free_space);
+        });
         Self {
             choice: Choice::default(),
             clock,
@@ -177,19 +184,31 @@ impl Keeper {
     }
 }
 
-fn write(directory: &Path, waiting: &Receiver<Picture>) {
-    // On Linux this is for this thread only. Giving way is always allowed.
-    let _ = nice(NICENESS);
+/// Bytes that may still be written to the disk that holds `directory`.
+fn free_space(directory: &Path) -> io::Result<u64> {
+    let disk = statvfs(directory)?;
+    Ok(disk.f_bavail.saturating_mul(disk.f_frsize))
+}
+
+fn write(
+    directory: &Path,
+    waiting: &Receiver<Picture>,
+    mut free_space: impl FnMut(&Path) -> io::Result<u64>,
+) {
     let mut problems = ProblemLog::default();
     for picture in waiting {
-        match store(directory, &picture) {
+        match store(directory, &picture, &mut free_space) {
             Ok(()) => problems.solved(),
             Err(problem) => problems.log(format!("cannot keep pictures: {problem}")),
         }
     }
 }
 
-fn store(directory: &Path, picture: &Picture) -> io::Result<()> {
+fn store(
+    directory: &Path,
+    picture: &Picture,
+    free_space: impl FnOnce(&Path) -> io::Result<u64>,
+) -> io::Result<()> {
     let mut jpeg = vec![];
     let mut encoder = Encoder::new(&mut jpeg, QUALITY);
     // Colour for every pixel, not for every four.
@@ -201,7 +220,11 @@ fn store(directory: &Path, picture: &Picture) -> io::Result<()> {
     let taken = milliseconds(picture.taken);
     let name = format!("{taken}-{}.jpg", picture.kind.name());
     // Again each time, as the directory may have been deleted.
-    PrivateFiles::in_directory(directory)?.add(&name, &jpeg)
+    let files = PrivateFiles::in_directory(directory)?;
+    if free_space(directory)? < LEFT_FREE {
+        return Err(io::Error::other("less than 500 MB are free on the disk"));
+    }
+    files.add(&name, &jpeg)
 }
 
 /// Since 1970, or 0 for a clock that is set before then.
@@ -481,6 +504,29 @@ mod tests {
             keeper.looked_at(&picture, true, true);
         }
         assert_eq!(keeper.problems.current(), None, "it has caught up");
+    }
+
+    #[test]
+    fn keeps_none_while_the_disk_is_nearly_full_and_goes_on_once_there_is_room() {
+        let home = TempDir::new().unwrap();
+        let directory = home.path().join("pictures");
+        let (queue, waiting) = mpsc::sync_channel(3);
+        for number in 1..=3 {
+            queue
+                .send(Picture {
+                    pixels: Bytes::from(vec![0; PICTURE_BYTES]),
+                    taken: at(number),
+                    kind: Kind::Cat,
+                })
+                .ok()
+                .unwrap();
+        }
+        drop(queue);
+        let mut free = [499_999_999, 0, 500_000_000].into_iter();
+
+        write(&directory, &waiting, |_| Ok(free.next().unwrap()));
+
+        assert_eq!(names(&directory), ["3-cat.jpg"]);
     }
 
     /// A day long after 1970, in milliseconds.
