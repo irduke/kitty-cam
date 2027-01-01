@@ -45,6 +45,9 @@ let
     RestrictSUIDSGID=yes
     LockPersonality=yes
     SystemCallArchitectures=native
+    SystemCallFilter=@system-service
+    SystemCallErrorNumber=EPERM
+    ProtectProc=invisible
   '';
 
   # Browsers refuse video from port 443 of a private address, like the ones that machines have here.

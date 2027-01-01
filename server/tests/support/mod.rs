@@ -64,6 +64,8 @@ pub struct Server {
     /// The cats' visits, unless the server does not look for cats all day.
     pub history: Option<History>,
     pub data_dir: TempDir,
+    /// What the log says of who got in and who was refused.
+    pub log: Arc<Mutex<Vec<String>>>,
     now: Arc<Mutex<Moment>>,
     app: Router,
 }
@@ -97,7 +99,13 @@ impl Server {
         let clock = Arc::clone(&now);
         let data = data_dir.path().join("data");
         let clock: Clock = Arc::new(move || *clock.lock().unwrap());
-        let access = Access::open(&data, origin, clock.clone()).unwrap();
+        let log = Arc::new(Mutex::new(vec![]));
+        let lines = Arc::clone(&log);
+        let access = Access::open(&data, origin, clock.clone())
+            .unwrap()
+            .logging_to(Arc::new(move |line| {
+                lines.lock().unwrap().push(line.to_owned())
+            }));
         let history = all_day.then(|| History::open(&data, clock));
         let notifier = Notifier::open(&data, access.clone());
         let camera = Arc::new(test_pattern::start());
@@ -117,6 +125,7 @@ impl Server {
             notifier,
             history,
             data_dir,
+            log,
             now,
             app,
         }

@@ -28,6 +28,10 @@ between phone and server, and no cloud software handles it.
 - **Login (4).** Passkeys through `webauthn-rs`, with Face ID required. A login gives a random
   session token in a `Secure`, `HttpOnly`, `SameSite=Strict` cookie. The server stores only its
   hash. Every route except the app's own files, status, pairing and login needs a session.
+- **Who got in.** The log names each phone that is paired or logs in, and tells of refused codes and
+  logins, with the address, of IPv6 only the network. Refusals are limited to 20 at once and then one
+  a minute, and the next line counts those left out, so that a flood can neither fill the disk nor
+  hide a login. Connections that never try to log in are not logged.
 - **Lost phone (5).** Revoking a phone deletes its passkey and sessions and closes its live video.
 - **Real camera (6).** A camera is only a source of pictures: the start of a GStreamer pipeline,
   which covers ribbon, USB and network cameras. One `gst-launch-1.0` makes a large and a small

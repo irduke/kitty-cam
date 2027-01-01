@@ -43,18 +43,20 @@ pub struct FinishLogin {
 }
 
 pub async fn start_pairing(
+    source: Source,
     State(access): State<Access>,
     Json(StartPairing { code, name }): Json<StartPairing>,
 ) -> Result<Json<CreationChallengeResponse>, StatusCode> {
-    let options = unblocked(move || access.start_pairing(&code, &name)).await?;
+    let options = unblocked(move || access.start_pairing(&code, &name, source)).await?;
     Ok(Json(options?))
 }
 
 pub async fn finish_pairing(
+    source: Source,
     State(access): State<Access>,
     Json(FinishPairing { code, credential }): Json<FinishPairing>,
 ) -> Result<impl IntoResponse, StatusCode> {
-    let session = unblocked(move || access.finish_pairing(&code, &credential)).await?;
+    let session = unblocked(move || access.finish_pairing(&code, &credential, source)).await?;
     Ok(logged_in(&session?))
 }
 
@@ -67,10 +69,11 @@ pub async fn start_login(
 }
 
 pub async fn finish_login(
+    source: Source,
     State(access): State<Access>,
     Json(FinishLogin { id, credential }): Json<FinishLogin>,
 ) -> Result<impl IntoResponse, StatusCode> {
-    let session = unblocked(move || access.finish_login(&id, &credential)).await?;
+    let session = unblocked(move || access.finish_login(&id, &credential, source)).await?;
     Ok(logged_in(&session?))
 }
 
