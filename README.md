@@ -4,7 +4,8 @@ Watch a camera at home live from an iPhone. See
 [how to set it up](docs/setup.md) and
 [the design](docs/design.md).
 
-Installing it needs NixOS. Working on it needs Rust, Node 26, Make, ffmpeg and GStreamer.
+Installing it needs NixOS. Working on it needs Rust, Node 26, Make, ffmpeg and GStreamer. `nix develop`
+has them all, and a browser for the tests, so there skip `npx playwright install`.
 
 ```
 make setup
