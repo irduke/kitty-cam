@@ -1,6 +1,7 @@
 //! Cats in the camera's picture.
 
 pub mod history;
+pub mod kept;
 mod lookout;
 mod steady;
 pub mod visits;

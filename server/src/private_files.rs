@@ -49,6 +49,21 @@ impl PrivateFiles {
         fs::rename(&unfinished, self.directory.join(name))?;
         File::open(&self.directory)?.sync_all()
     }
+
+    /// Like `write`, for what is not worth waiting for the disk: after a power cut, the file may be
+    /// incomplete.
+    pub fn add(&self, name: &str, contents: &[u8]) -> io::Result<()> {
+        let unfinished = self.directory.join(format!("{name}.new"));
+        let added = create_private(&unfinished).and_then(|mut file| {
+            file.write_all(contents)?;
+            fs::rename(&unfinished, self.directory.join(name))
+        });
+        if added.is_err() {
+            // On a full disk, what was started would keep the space.
+            let _ = fs::remove_file(&unfinished);
+        }
+        added
+    }
 }
 
 /// Creates a file in place of any that a power cut left behind.
@@ -71,7 +86,7 @@ pub fn unless_missing(removed: io::Result<()>) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use std::{fs, os::unix::fs::PermissionsExt};
+    use std::{fs, os::unix::fs::PermissionsExt, process::Command};
 
     use tempfile::TempDir;
 
@@ -110,5 +125,39 @@ mod tests {
             assert_eq!(files.read("key").unwrap().as_deref(), Some(contents));
         }
         assert_eq!(home.path().read_dir().unwrap().count(), 1);
+    }
+
+    /// Runs itself again in a shell that lets no file grow beyond one block, so that a write stops
+    /// halfway: by killing the program, as a power cut would, or else with an error.
+    #[test]
+    fn a_file_that_cannot_be_written_whole_never_gets_its_name() {
+        const DIRECTORY: &str = "KITTYCAM_TEST_SMALL_FILES";
+        const NAME: &str =
+            "private_files::tests::a_file_that_cannot_be_written_whole_never_gets_its_name";
+        if let Some(directory) = std::env::var_os(DIRECTORY) {
+            let files = PrivateFiles::in_directory(Path::new(&directory)).unwrap();
+            files.add("picture", &[0; 10_000]).unwrap_err();
+            return;
+        }
+        for (ignoring_the_signal, left) in [("", &["picture.new"][..]), ("trap '' XFSZ;", &[])] {
+            let home = TempDir::new().unwrap();
+            let script =
+                format!(r#"ulimit -c 0; ulimit -f 1; {ignoring_the_signal} exec "$0" "$@""#);
+            let run = Command::new("sh")
+                .args(["-c", &script])
+                .arg(std::env::current_exe().unwrap())
+                .args(["--exact", NAME])
+                .env(DIRECTORY, home.path())
+                .output()
+                .unwrap();
+
+            let killed = ignoring_the_signal.is_empty();
+            assert_eq!(run.status.success(), !killed, "{run:?}");
+            let names: Vec<_> = fs::read_dir(home.path())
+                .unwrap()
+                .map(|file| file.unwrap().file_name())
+                .collect();
+            assert_eq!(names, left);
+        }
     }
 }

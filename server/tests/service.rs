@@ -4,10 +4,10 @@ use std::{
     fs,
     io::{BufRead, BufReader, ErrorKind},
     net::UdpSocket,
-    path::Path,
+    path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     thread::sleep,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use serde_json::{Value, json};
@@ -213,6 +213,130 @@ fn a_camera_that_looks_all_day_is_tried_again_while_nobody_watches() {
         }
         stop(&mut service);
         assert_eq!(count() >= 3, tried_again, "{detection}: {}", count());
+    }
+}
+
+/// A picture as if kept this many days ago.
+fn old_picture(data_dir: &Path, days: u64, bytes: u64) -> PathBuf {
+    let directory = data_dir.join("pictures");
+    fs::create_dir_all(&directory).unwrap();
+    let taken = SystemTime::now() - Duration::from_secs(days * 24 * 60 * 60);
+    let taken = taken.duration_since(UNIX_EPOCH).unwrap().as_millis();
+    let picture = directory.join(format!("{taken}-cat.jpg"));
+    fs::File::create(&picture).unwrap().set_len(bytes).unwrap();
+    picture
+}
+
+/// Waits until `service` has deleted a picture, and stops it before failing otherwise.
+fn goes(picture: &Path, service: &mut Child) {
+    let waiting = Instant::now();
+    while picture.exists() {
+        if waiting.elapsed() >= Duration::from_secs(5) {
+            stop(service);
+            panic!("still there: {picture:?}");
+        }
+        sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn old_pictures_are_deleted_also_while_none_are_kept() {
+    let dir = TempDir::new().unwrap();
+    let old = old_picture(dir.path(), 4, 1);
+    let mut service = start(&mut service(dir.path()));
+    goes(&old, &mut service);
+    stop(&mut service);
+}
+
+#[test]
+fn the_limits_for_kept_pictures_can_be_set() {
+    let dir = TempDir::new().unwrap();
+    let too_old = old_picture(dir.path(), 8, 1);
+    let too_much = old_picture(dir.path(), 5, 60_000_000);
+    let young = old_picture(dir.path(), 4, 60_000_000);
+    let mut service = start(
+        service(dir.path())
+            .env("KITTYCAM_PICTURE_DAYS", "7")
+            .env("KITTYCAM_PICTURE_MEGABYTES", "100"),
+    );
+    goes(&too_old, &mut service);
+    goes(&too_much, &mut service);
+    sleep(Duration::from_millis(100));
+    stop(&mut service);
+    assert!(young.exists());
+}
+
+#[test]
+fn unusable_limits_for_kept_pictures_are_refused() {
+    let dir = TempDir::new().unwrap();
+    for (option, value) in [
+        ("--picture-days", "0"),
+        ("--picture-days", "3651"),
+        ("--picture-megabytes", "99"),
+    ] {
+        let mut asked = service(dir.path());
+        asked.args([option, value]);
+        asked.stdout(Stdio::null()).stderr(Stdio::piped());
+        let mut asked = asked.spawn().unwrap();
+        // One that takes the value would go on as a server.
+        let waiting = Instant::now();
+        while asked.try_wait().unwrap().is_none() && waiting.elapsed() < Duration::from_secs(5) {
+            sleep(Duration::from_millis(10));
+        }
+        let _ = asked.kill();
+        let output = asked.wait_with_output().unwrap();
+        let text = String::from_utf8(output.stderr).unwrap();
+        let complaint = format!("'{option} <");
+        assert!(text.contains(&complaint), "{option} {value}: {text}");
+    }
+}
+
+#[test]
+fn says_whether_pictures_are_kept_when_asked_to_keep_them() {
+    let stand_in = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/stand-in");
+    let path = format!("{stand_in}:{}", std::env::var("PATH").unwrap());
+    // How often it says that it keeps them, and that it keeps none.
+    for (camera, detection, keep, kept, none) in [
+        (Some("videotestsrc"), "all-day", "true", 1, 0),
+        (Some("videotestsrc"), "all-day", "false", 0, 0),
+        (Some("videotestsrc"), "off", "true", 0, 1),
+        // The test pattern has no detector.
+        (None, "all-day", "true", 0, 1),
+        (None, "off", "false", 0, 0),
+    ] {
+        let dir = TempDir::new().unwrap();
+        let mut asked = service(dir.path());
+        asked
+            .env("PATH", &path)
+            .env("STAND_IN_NOTES", dir.path().join("notes"))
+            .env("KITTYCAM_CAT_DETECTION", detection)
+            .env("KITTYCAM_KEEP_PICTURES", keep)
+            .stderr(Stdio::piped());
+        if let Some(camera) = camera {
+            asked.env("KITTYCAM_CAMERA", camera);
+        }
+        let mut service = start(&mut asked);
+        stop(&mut service);
+        let log = std::io::read_to_string(service.stderr.take().unwrap()).unwrap();
+        let directory = dir.path().join("pictures");
+        let line = format!(
+            "keeping pictures of what it looks at in {}",
+            directory.display()
+        );
+        assert_eq!(
+            log.matches(&line).count(),
+            kept,
+            "{detection} {keep}: {log}"
+        );
+        let refusal = "no pictures are kept";
+        assert_eq!(
+            log.matches(refusal).count(),
+            none,
+            "{detection} {keep}: {log}"
+        );
+        if kept == 0 {
+            assert!(!directory.exists());
+        }
     }
 }
 

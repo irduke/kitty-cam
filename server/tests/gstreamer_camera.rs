@@ -127,8 +127,9 @@ async fn small_pictures(
     });
     let source = source.parse().unwrap();
     let found = watch::Sender::new(vec![]);
-    let _camera =
-        gstreamer_camera::start_with_cats(source, rotation, frame_rate, detector, found, false);
+    let _camera = gstreamer_camera::start_with_cats(
+        source, rotation, frame_rate, detector, found, false, None,
+    );
     let mut first = vec![];
     while first.len() < 6 {
         let picture = timeout(Duration::from_secs(30), pictures.recv()).await;
@@ -207,6 +208,7 @@ async fn the_detector_gets_the_same_pictures_about_twice_a_second_while_nobody_w
         detector,
         watch::Sender::new(vec![]),
         true,
+        None,
     );
     let mut take = async || {
         let picture = timeout(Duration::from_secs(30), pictures.recv()).await;
@@ -277,6 +279,7 @@ async fn no_old_picture_is_shown_after_a_long_wait() {
         Watcher(|_: &[u8]| Ok(vec![])),
         watch::Sender::new(vec![]),
         true,
+        None,
     );
     camera.set_watched(Quality::Low, true);
     for quality in [Quality::High, Quality::Low] {

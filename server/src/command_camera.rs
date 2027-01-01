@@ -21,7 +21,7 @@ use tokio::{
 
 use crate::{
     camera::{Feeds, Frame, LONGEST_SILENCE, LiveCamera},
-    cats::{Cat, Detector, Watching},
+    cats::{Cat, Detector, Watching, kept::Keeper},
     h264::{Picture, Pictures},
     wanted::until_told,
 };
@@ -62,13 +62,16 @@ pub fn start(command: Vec<String>) -> LiveCamera {
 /// With `all_day`, the command goes on while neither feed is wanted, and cats are looked for less
 /// often then. Its video is not read meanwhile, and pictures that end or stay away are a problem.
 /// Once the detector has crashed, it rests again.
+///
+/// `keeper`, if there is one, keeps some of the pictures that were looked at.
 pub fn start_with_cats(
     command: Vec<String>,
     detector: impl Detector,
     found: watch::Sender<Vec<Cat>>,
     all_day: bool,
+    keeper: Option<Keeper>,
 ) -> LiveCamera {
-    let watching = Watching::start(detector, found);
+    let watching = Watching::start(detector, found, keeper);
     LiveCamera::start(move |frames, watched| {
         keep_running(command, Some(watching), all_day, frames, watched)
     })

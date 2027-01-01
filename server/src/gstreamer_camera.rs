@@ -7,7 +7,7 @@ use tokio::sync::watch;
 
 use crate::{
     camera::LiveCamera,
-    cats::{Cat, Detector, PICTURE_SIZE},
+    cats::{Cat, Detector, PICTURE_SIZE, kept::Keeper},
     command_camera,
     quality::Quality,
 };
@@ -47,6 +47,7 @@ pub fn start(source: Source, rotation: Rotation, frame_rate: u32) -> LiveCamera 
 
 /// Like `start`, and has `detector` look for cats while it films. `found` hears after every look
 /// which ones to show, and that there are none when the camera rests. With `all_day`, it never does.
+/// `keeper`, if there is one, keeps some of the pictures that were looked at.
 pub fn start_with_cats(
     source: Source,
     rotation: Rotation,
@@ -54,9 +55,10 @@ pub fn start_with_cats(
     detector: impl Detector,
     found: watch::Sender<Vec<Cat>>,
     all_day: bool,
+    keeper: Option<Keeper>,
 ) -> LiveCamera {
     let command = command(source, rotation, frame_rate, true);
-    command_camera::start_with_cats(command, detector, found, all_day)
+    command_camera::start_with_cats(command, detector, found, all_day, keeper)
 }
 
 /// The start of a branch from the `tee`, which keeps only the newest picture.

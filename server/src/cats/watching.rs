@@ -15,7 +15,7 @@ use tokio::{
     time::{Instant, sleep_until},
 };
 
-use super::{Cat, Detector, PICTURE_BYTES, lookout::Lookout};
+use super::{Cat, Detector, PICTURE_BYTES, kept::Keeper, lookout::Lookout};
 use crate::{camera::LONGEST_SILENCE, wanted::until_told};
 
 /// How much the detector gives way to the rest of the machine.
@@ -40,11 +40,16 @@ pub struct Watching {
 }
 
 impl Watching {
-    /// `found` hears after every look which cats to show. Must be called within a Tokio runtime.
-    pub fn start(detector: impl Detector, found: watch::Sender<Vec<Cat>>) -> Self {
+    /// `found` hears after every look which cats to show, and `keeper` of every picture looked at.
+    /// Must be called within a Tokio runtime.
+    pub fn start(
+        detector: impl Detector,
+        found: watch::Sender<Vec<Cat>>,
+        keeper: Option<Keeper>,
+    ) -> Self {
         let latest = watch::Sender::default();
         let (pictures, theirs, runtime) = (latest.subscribe(), found.clone(), Handle::current());
-        thread::spawn(move || look(detector, pictures, &theirs, &runtime));
+        thread::spawn(move || look(detector, pictures, &theirs, keeper, &runtime));
         Self { latest, found }
     }
 
@@ -151,6 +156,7 @@ fn look(
     detector: impl Detector,
     mut pictures: watch::Receiver<Latest>,
     found: &watch::Sender<Vec<Cat>>,
+    mut keeper: Option<Keeper>,
     runtime: &Handle,
 ) {
     // On Linux this is for this thread only. Giving way is always allowed.
@@ -166,6 +172,9 @@ fn look(
             lookout.forget_boxes();
         }
         let cats = lookout.look(&picture);
+        if let Some(keeper) = &mut keeper {
+            keeper.looked_at(&picture, lookout.saw_something(), !cats.is_empty());
+        }
         found.send_if_modified(|shown| {
             let in_time = pictures.borrow().given_up == given_up;
             if in_time {

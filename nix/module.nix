@@ -88,8 +88,42 @@ in
         When to look for cats. `while-watched` looks while somebody watches, and draws boxes around
         them on the phones. `all-day` also looks while nobody watches, without making video, about
         twice a second, and sends a notification when a cat comes, to the phones that have
-        notifications on. The camera is then on all day. The pictures stay in memory, and are not
-        kept. When the cats came and went is kept for 14 days, and the app shows the last 7.
+        notifications on. The camera is then on all day. The pictures stay in memory, and none are
+        kept unless `keepPictures` is on. When the cats came and went is kept for 14 days, and the
+        app shows the last 7.
+      '';
+    };
+
+    keepPictures = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = ''
+        Whether to keep some of the pictures that cats are looked for in, to test and improve the
+        detector with pictures of your own cats. Kept are those in which it saw something that may
+        be a cat, and while it shows a box around one, and for 10 seconds after, all that it looks
+        at, within a limit, and besides one every 5 minutes whatever is in it. None are kept while
+        the disk has less than 500 MB free. People may be in the pictures. They are kept for `pictureDays`
+        days, in `pictures` in {file}`/var/lib/kittycam`, which only kitty-cam and root can read,
+        and kitty-cam sends them nowhere. Needs `catDetection` to be `all-day`.
+      '';
+    };
+
+    pictureDays = lib.mkOption {
+      type = lib.types.ints.between 1 3650;
+      default = 3;
+      description = ''
+        Days after which a kept picture is deleted. Also holds for pictures that are left after
+        `keepPictures` was turned off.
+      '';
+    };
+
+    pictureMegabytes = lib.mkOption {
+      type = lib.types.addCheck lib.types.int (megabytes: megabytes >= 100);
+      default = 2000;
+      description = ''
+        Space that the kept pictures may take together, in millions of bytes, at least 100. Beyond
+        it the oldest are deleted, which is checked every hour. Also holds after `keepPictures` was
+        turned off.
       '';
     };
 
@@ -175,6 +209,10 @@ in
         assertion = cfg.wrapUp.schedule != null -> cfg.catDetection == "all-day";
         message = ''services.kitty-cam.wrapUp.schedule needs services.kitty-cam.catDetection = "all-day".'';
       }
+      {
+        assertion = cfg.keepPictures -> cfg.catDetection == "all-day";
+        message = ''services.kitty-cam.keepPictures needs services.kitty-cam.catDetection = "all-day".'';
+      }
     ];
 
     system.checks = [ sourceCheck ] ++ lib.optional (cfg.wrapUp.schedule != null) scheduleCheck;
@@ -203,6 +241,9 @@ in
         KITTYCAM_CAMERA_FRAME_RATE = toString cfg.camera.frameRate;
         KITTYCAM_CAT_DETECTION = cfg.catDetection;
         KITTYCAM_ROUTER = cfg.router;
+        KITTYCAM_KEEP_PICTURES = lib.boolToString cfg.keepPictures;
+        KITTYCAM_PICTURE_DAYS = toString cfg.pictureDays;
+        KITTYCAM_PICTURE_MEGABYTES = toString cfg.pictureMegabytes;
       }
       // gstreamerEnvironment;
       path = [ gst.gstreamer ];
