@@ -100,8 +100,9 @@ in
       description = ''
         Whether to keep some of the pictures that cats are looked for in, to test and improve the
         detector with pictures of your own cats. Kept are those in which it saw something that may
-        be a cat, and those of the 10 seconds after, within a limit, and besides one every 5
-        minutes whatever is in it. People may be in the pictures. They are kept for `pictureDays`
+        be a cat, and while it shows a box around one, and for 10 seconds after, all that it looks
+        at, within a limit, and besides one every 5 minutes whatever is in it. None are kept while
+        the disk has less than 500 MB free. People may be in the pictures. They are kept for `pictureDays`
         days, in `pictures` in {file}`/var/lib/kittycam`, which only kitty-cam and root can read,
         and kitty-cam sends them nowhere. Needs `catDetection` to be `all-day`.
       '';

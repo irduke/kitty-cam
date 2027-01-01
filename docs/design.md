@@ -97,14 +97,17 @@ between phone and server, and no cloud software handles it.
 - **Kept pictures (15).** Pictures of your own cats, to test and improve the detector with. Off
   unless `--keep-pictures` is given. A kept picture is the one that the camera gave, 416x234, never
   the turned copy, saved as a JPEG of quality 95 with colour for every pixel, in `pictures` in the
-  data directory, which only kitty-cam's user and root can read. After a look that saw anything, even
-  far too unlikely for a box, every picture looked at is kept until 10 seconds after the last such
-  look, so that a visit can be played back: 300 at once, and then one every 10 seconds. Besides, one
-  every 5 minutes is kept whatever is in it, to find the cats that the detector misses. Movement
-  alone keeps nothing. A low-priority thread writes them from a short queue and drops what does not
-  fit, so that a slow disk never holds up a look. Pictures go after 3 days, and the oldest once all
-  take more than 2 GB, both of which can be set. This goes on while nothing is kept any more. People
-  may be in the pictures.
+  data directory, which only kitty-cam's user and root can read. A picture in which the detector saw
+  anything, even far too unlikely for a box, is kept. While a cat is on show, and for 10 seconds
+  after, every picture looked at is kept, so that a visit can be played back. A faint sighting alone
+  keeps no more than its own picture, or something like that now and then would use up what real
+  visits need: 300 at once, and then one every 10 seconds. Besides, one every 5 minutes is kept
+  whatever is in it, to find the cats that the detector misses. Movement alone keeps nothing. A
+  low-priority thread writes them from a short queue and drops what does not fit, so that a slow disk
+  never holds up a look; a random one stays due until the queue takes it. None is kept while the disk
+  has less than 500 MB free, which pairings and visits need more. Pictures go after 3 days, and the
+  oldest once all take more than 2 GB, both of which can be set. This goes on while nothing is kept
+  any more. People may be in the pictures.
 
 ## Slices
 | # | Slice | First failing test | State |
@@ -141,9 +144,10 @@ between phone and server, and no cloud software handles it.
   real visits go unannounced. A sleeping cat that it loses for 10 minutes sends a second one, and so
   does a restart with a cat in view. A message that could not be sent is lost. A cat in view for
   under about 2 seconds is missed.
-- A kept picture's age is told by the time in its name. While a server's clock is wrong, as it may
-  be right after a power cut, pictures can seem younger than they are, and one taken then may be
-  deleted early once the clock is right. The limits are checked once an hour.
+- A kept picture's age is told by the time in its name, and a server's clock may jump. Once it is
+  ahead by more than the days that pictures are kept, all of them are deleted. Pictures from a time
+  when it was ahead stay that much longer. One taken while it was behind, as it may be right after a
+  power cut, can be deleted early once it is right. The limits are checked once an hour.
 - A restart ends a visit without its length, and a cat still in view then counts as a second one. A
   visit that goes on during a wrap-up is told of only then, with its length so far.
 - While a wrap-up is on its way, `pair`, `phones` and `revoke` wait for it, at most about 10 seconds.

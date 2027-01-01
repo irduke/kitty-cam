@@ -144,9 +144,9 @@ services.kitty-cam.keepPictures = true;
 **People may be in the pictures.** Tell whoever lives there or visits. The server sends them
 nowhere.
 
-It keeps the pictures in which it saw something that may be a cat, and those of the 10 seconds
-after, up to 300 at once and then one every 10 seconds. Besides, it keeps one every 5 minutes
-whatever is in it. They are small, 416x234 JPEG files in `/var/lib/kittycam/pictures`, named by the
+It keeps the pictures in which it saw something that may be a cat, and while it shows a box around
+one, and for 10 seconds after, every picture that it looks at: up to 300 at once and then one every
+10 seconds. Besides, it keeps one every 5 minutes whatever is in it. They are small, 416x234 JPEG files in `/var/lib/kittycam/pictures`, named by the
 time in milliseconds since 1970 and `-cat` or `-random`, and only kitty-cam and root can read them.
 
 They are deleted after 3 days, and the oldest earlier once all take more than 2 GB. To change that:
@@ -155,6 +155,13 @@ They are deleted after 3 days, and the oldest earlier once all take more than 2 
 services.kitty-cam.pictureDays = 7;
 services.kitty-cam.pictureMegabytes = 500;
 ```
+
+Days can be 1 to 3650, and megabytes at least 100. No picture is kept while the disk has less than
+500 MB free, so on a small disk set a lower `pictureMegabytes`, or other things may leave no room
+for pictures. The log says when none are kept for this.
+
+The age of a picture goes by the server's clock. If the clock jumps ahead by more than
+`pictureDays`, all pictures are deleted, and those taken while it was ahead stay longer.
 
 To delete them all now, turn `keepPictures` off, rebuild, and run
 `sudo rm -r /var/lib/kittycam/pictures`. With it off and the files left there, they still go when
