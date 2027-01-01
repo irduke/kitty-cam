@@ -1,11 +1,13 @@
 //! Keeps the home's domain name pointing at its current address.
 
 mod public_address;
+mod public_ipv6;
 mod update_link;
 
 use std::{
     io,
-    net::{IpAddr, Ipv4Addr},
+    net::{IpAddr, Ipv4Addr, Ipv6Addr},
+    sync::{Mutex, PoisonError},
     time::Duration,
 };
 
@@ -21,11 +23,37 @@ const RETRY_AFTER: Duration = Duration::from_secs(60);
 const LOOK_UP_EVERY: Duration = Duration::from_secs(60);
 
 /// Calls the domain provider's update link now and every five minutes. The provider sees where
-/// the call comes from. Never returns.
+/// the call comes from, and is told this machine's IPv6 address if the link asks for it. Never
+/// returns.
 pub async fn keep_updated(update_link: Url) {
+    keep_updated_with(update_link, public_ipv6::find).await;
+}
+
+async fn keep_updated_with(update_link: Url, find_ipv6: impl Fn() -> Option<Ipv6Addr>) {
     // The rest of the link is secret.
     let host = update_link.host_str().unwrap_or_default();
-    keep_calling(host, || update_link::call(&update_link)).await;
+    let log = Mutex::new(ProblemLog::default());
+    let find_and_tell = || {
+        let found = find_ipv6();
+        let mut log = log.lock().unwrap_or_else(PoisonError::into_inner);
+        match found {
+            Some(_) => log.solved(),
+            None => log.log("this machine has no public IPv6 address for the update link".into()),
+        }
+        found
+    };
+    keep_calling(host, || {
+        let links = update_link::filled_in(&update_link, find_and_tell);
+        async move {
+            // One that fails does not stop the next. The first problem is the one to tell.
+            let mut result = Ok(());
+            for link in &links {
+                result = result.and(update_link::call(link).await);
+            }
+            result
+        }
+    })
+    .await;
 }
 
 async fn keep_calling<Answer>(host: &str, call: impl Fn() -> Answer)
@@ -88,9 +116,11 @@ mod tests {
         cell::{Cell, RefCell},
         collections::VecDeque,
         future::ready,
+        sync::Arc,
     };
 
-    use tokio::time::timeout;
+    use axum::{Router, extract::RawQuery, routing::get};
+    use tokio::{net::TcpListener, sync::mpsc, time, time::timeout};
 
     use super::*;
 
@@ -108,6 +138,69 @@ mod tests {
             calling.await.expect_err("it never returns");
             assert!((calls.get() - 60 / minutes_between).abs() <= 1, "{calls:?}");
         }
+    }
+
+    /// A domain provider that tells what each call asked for, and gives each the same answer.
+    async fn provider(answer: &'static str) -> (Url, mpsc::UnboundedReceiver<String>) {
+        let (calls, called) = mpsc::unbounded_channel();
+        let answer = move |RawQuery(query): RawQuery| async move {
+            calls.send(query.unwrap_or_default()).unwrap();
+            answer
+        };
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let app = Router::new().route("/update", get(answer));
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        let link = format!("http://{address}/update?token=secret&ipv6={{ipv6}}");
+        (link.parse().unwrap(), called)
+    }
+
+    async fn next(called: &mut mpsc::UnboundedReceiver<String>) -> String {
+        let call = timeout(Duration::from_secs(5), called.recv()).await;
+        call.expect("the provider is called").unwrap()
+    }
+
+    /// Skips the wait for the next round, once the calls of this one have been answered.
+    async fn five_minutes_later() {
+        sleep(Duration::from_secs(1)).await;
+        time::pause();
+        time::advance(UPDATE_EVERY).await;
+        time::resume();
+    }
+
+    #[tokio::test]
+    async fn the_provider_gets_the_ipv6_address_that_the_machine_has_at_each_call() {
+        let (link, mut called) = provider("OK").await;
+        let address = Arc::new(Mutex::new("2606:4700::1".parse().unwrap()));
+        let current = Arc::clone(&address);
+        let find = move || Some(*current.lock().unwrap());
+        tokio::spawn(keep_updated_with(link, find));
+        // IPv4 first: a provider may not look for it in a call that names an IPv6 address.
+        assert_eq!(next(&mut called).await, "token=secret&ipv6=");
+        assert_eq!(next(&mut called).await, "token=secret&ipv6=2606:4700::1");
+
+        *address.lock().unwrap() = "2606:4700::2".parse().unwrap();
+        five_minutes_later().await;
+        assert_eq!(next(&mut called).await, "token=secret&ipv6=");
+        assert_eq!(next(&mut called).await, "token=secret&ipv6=2606:4700::2");
+    }
+
+    #[tokio::test]
+    async fn a_refused_call_does_not_keep_the_ipv6_address_from_the_provider() {
+        let (link, mut called) = provider("KO").await;
+        tokio::spawn(keep_updated_with(link, || "2606:4700::1".parse().ok()));
+        assert_eq!(next(&mut called).await, "token=secret&ipv6=");
+        assert_eq!(next(&mut called).await, "token=secret&ipv6=2606:4700::1");
+    }
+
+    #[tokio::test]
+    async fn without_an_ipv6_address_the_provider_is_still_called() {
+        let (link, mut called) = provider("OK").await;
+        tokio::spawn(keep_updated_with(link, || None));
+        assert_eq!(next(&mut called).await, "token=secret&ipv6=");
+        five_minutes_later().await;
+        assert_eq!(next(&mut called).await, "token=secret&ipv6=");
+        assert!(called.is_empty());
     }
 
     #[tokio::test(start_paused = true)]

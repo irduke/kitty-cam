@@ -1,12 +1,15 @@
 //! Calls a domain provider's update link. The link holds a secret, so no error may quote it.
 
-use std::{net::Ipv4Addr, time::Duration};
+use std::{
+    net::{Ipv4Addr, Ipv6Addr},
+    time::Duration,
+};
 
 use axum::http::Request;
 use bytes::Bytes;
 use http_body_util::Empty;
 use hyper_util::client::legacy::connect::HttpConnector;
-use url::Url;
+use url::{Position, Url};
 
 use crate::{
     outgoing::{self, Failure},
@@ -15,6 +18,8 @@ use crate::{
 
 const PATIENCE: Duration = Duration::from_secs(30);
 const LONGEST_ANSWER: usize = 64 * 1024;
+/// Stands for this machine's IPv6 address. The second is how it reads in a link's path.
+const PLACEHOLDERS: [&str; 2] = ["{ipv6}", "%7Bipv6%7D"];
 /// How providers refuse with a successful status: DuckDNS with the first, and those that speak
 /// the DynDNS protocol with the others.
 const REFUSALS: [&str; 12] = [
@@ -35,6 +40,28 @@ pub fn parse(typed: &str) -> Result<Url, String> {
         true => Ok(link),
         false => Err("the update link must start with https, to keep it secret".into()),
     }
+}
+
+/// The links to call for one update, in order. Without the placeholder, that is the link itself.
+/// With it, the link is first called with nothing in its place, and then with the address, if there
+/// is one. The first call is for the IPv4 address, which a provider such as DuckDNS does not look
+/// for in a call that names an IPv6 address.
+pub fn filled_in(link: &Url, find_ipv6: impl FnOnce() -> Option<Ipv6Addr>) -> Vec<Url> {
+    // The placeholder only counts after the server's name, so it cannot change who is called.
+    let server = &link[..Position::BeforePath];
+    let rest = &link[Position::BeforePath..];
+    if !PLACEHOLDERS.iter().any(|&name| rest.contains(name)) {
+        return vec![link.clone()];
+    }
+    let with = |value: &str| {
+        let rest = PLACEHOLDERS
+            .iter()
+            .fold(rest.to_owned(), |rest, &name| rest.replace(name, value));
+        Url::parse(&format!("{server}{rest}")).expect("the server is the same as before")
+    };
+    let mut links = vec![with("")];
+    links.extend(find_ipv6().map(|ip| with(&ip.to_string())));
+    links
 }
 
 /// Asks the provider to point the name at whoever is calling.
@@ -126,6 +153,64 @@ mod tests {
         ] {
             let problem = parse(link).unwrap_err();
             assert!(!problem.contains("TOKEN"), "{problem}");
+        }
+    }
+
+    fn filled(link: &str, ipv6: Option<&str>) -> Vec<String> {
+        let link = parse(link).unwrap();
+        let links = filled_in(&link, || ipv6.map(|ip| ip.parse().unwrap()));
+        links.into_iter().map(String::from).collect()
+    }
+
+    #[test]
+    fn the_address_can_go_in_the_query_and_in_the_path() {
+        let links = filled(
+            "https://example.com/{ipv6}/update?token=T&ipv6={ipv6}",
+            Some("2606:4700::1"),
+        );
+        assert_eq!(
+            links,
+            [
+                "https://example.com//update?token=T&ipv6=",
+                "https://example.com/2606:4700::1/update?token=T&ipv6=2606:4700::1",
+            ]
+        );
+    }
+
+    #[test]
+    fn the_address_never_changes_who_is_called() {
+        for link in [
+            "https://{ipv6}.example.com/update",
+            "https://{ipv6}@example.com/update",
+            "https://example.com{ipv6}",
+        ] {
+            let parsed = parse(link).unwrap();
+            let links = filled_in(&parsed, || panic!("{link} asks for no address"));
+            assert_eq!(links, [parsed]);
+        }
+    }
+
+    #[test]
+    fn a_link_without_the_placeholder_is_left_alone() {
+        for link in [
+            "https://example.com/update?domains=cam&token=a%20b&ip=",
+            "https://example.com/{ip}?x=ipv6",
+        ] {
+            let parsed = parse(link).unwrap();
+            let links = filled_in(&parsed, || panic!("nothing to look up"));
+            assert_eq!(links, [parsed]);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_filled_in_link_is_not_quoted_either() {
+        let address = provider(StatusCode::OK, "KO").await;
+        let link = format!("http://{address}/update?token=secret&ipv6={{ipv6}}");
+        let links = filled_in(&parse(&link).unwrap(), || "2606:4700::1".parse().ok());
+        assert_eq!(links.len(), 2);
+        for link in links {
+            let problem = call(&link).await.unwrap_err();
+            assert!(!problem.contains("secret"), "{problem}");
         }
     }
 

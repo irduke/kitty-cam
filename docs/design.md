@@ -48,7 +48,10 @@ between phone and server, and no cloud software handles it.
     while a pairing code is live or a phone is paired. The first pairing needs this, because a
     passkey needs HTTPS, and the certificate needs an open port.
   - *Name.* The server calls the domain provider's update link every few minutes, so the name
-    follows the home address.
+    follows the home address. It calls over IPv4, so the provider sees the home's IPv4 address.
+    Phones at home use the server's own IPv6 address, which `{ipv6}` in the link stands for: the
+    lasting public one from `/proc/net/if_inet6`. Such a link is called with it empty and then
+    filled in, because DuckDNS looks for no IPv4 address in a call that names an IPv6 one.
   - *Video.* The server looks up its own name to learn the public address it must offer to phones.
 - **Polish (8).** Snapshots are made on the phone. Data saver asks for the small video, only for the
   phone that taps it, which remembers the choice. What one touches once, such as data saver and
