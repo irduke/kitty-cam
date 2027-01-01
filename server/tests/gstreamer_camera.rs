@@ -3,11 +3,14 @@
 mod video;
 mod watcher;
 
-use std::time::{Duration, Instant};
+use std::{
+    error::Error,
+    time::{Duration, Instant},
+};
 
 use kittycam::{
     camera::{Camera, Frame},
-    cats::{Cat, Sighting},
+    cats::{Cat, Detector, PictureSize, Sighting, Thresholds},
     gstreamer_camera::{self, Rotation, Source},
     quality::Quality,
 };
@@ -168,6 +171,50 @@ async fn cats_are_looked_for_in_small_pictures_that_are_the_right_way_up() {
         let grey = [true; 3];
         assert_eq!(bars, [blue, red, magenta, green, cyan, yellow, grey]);
     }
+}
+
+/// Looks at square pictures, and passes them on.
+struct Square(mpsc::UnboundedSender<Vec<u8>>);
+
+impl Detector for Square {
+    fn picture_size(&self) -> PictureSize {
+        PictureSize {
+            width: 64,
+            height: 64,
+        }
+    }
+
+    fn thresholds(&self) -> Thresholds {
+        Watcher(|_: &[u8]| Ok(vec![])).thresholds()
+    }
+
+    fn sightings(&mut self, picture: &[u8]) -> Result<Vec<Sighting>, Box<dyn Error>> {
+        let _ = self.0.send(picture.to_vec());
+        Ok(vec![])
+    }
+}
+
+/// With borders, the boxes would be in the wrong place.
+#[tokio::test]
+async fn a_detector_gets_the_whole_picture_in_the_size_that_it_asks_for() {
+    let white = "videotestsrc is-live=true pattern=white ! video/x-raw,width=1280,height=720";
+    let (send, mut pictures) = mpsc::unbounded_channel();
+    let _camera = gstreamer_camera::start_with_cats(
+        white.parse().unwrap(),
+        Rotation::None,
+        30,
+        Square(send),
+        watch::Sender::new(vec![]),
+        false,
+        None,
+    );
+    let picture = timeout(Duration::from_secs(30), pictures.recv()).await;
+    let picture = picture.expect("a picture in time").unwrap();
+    assert_eq!(picture.len(), 64 * 64 * 3);
+    assert!(
+        picture.iter().all(|&value| value > 200),
+        "there are borders"
+    );
 }
 
 #[tokio::test]

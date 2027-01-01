@@ -94,6 +94,19 @@ in
       '';
     };
 
+    model = lib.mkOption {
+      type = lib.types.nullOr lib.types.path;
+      default = null;
+      example = "/var/lib/kittycam/model.onnx";
+      description = ''
+        A model to look for cats with, an ONNX file as in kitty-cam's `docs/models.md`, in place of the
+        one that comes with kitty-cam. If it cannot be used, the log says why, and that one is used
+        after all. It is read when kitty-cam starts, and kitty-cam's user must be able to read it,
+        which it cannot in {file}`/home`. A path in quotes is read from there. One without quotes is
+        copied to the Nix store, which every user of the machine can read.
+      '';
+    };
+
     keepPictures = lib.mkOption {
       type = lib.types.bool;
       default = false;
@@ -240,6 +253,9 @@ in
         KITTYCAM_CAMERA_ROTATION = toString cfg.camera.rotation;
         KITTYCAM_CAMERA_FRAME_RATE = toString cfg.camera.frameRate;
         KITTYCAM_CAT_DETECTION = cfg.catDetection;
+        # In a string, a path without quotes leads to its copy in the store.
+        KITTYCAM_MODEL =
+          if cfg.model == null then null else lib.replaceStrings [ "%" ] [ "%%" ] "${cfg.model}";
         KITTYCAM_ROUTER = cfg.router;
         KITTYCAM_KEEP_PICTURES = lib.boolToString cfg.keepPictures;
         KITTYCAM_PICTURE_DAYS = toString cfg.pictureDays;

@@ -1,0 +1,8 @@
+yolox-nano-416x234.onnx is a changed copy of yolox_nano.onnx from YOLOX 0.1.1rc0, by Megvii:
+https://github.com/Megvii-BaseDetection/YOLOX/releases/tag/0.1.1rc0
+Its licence, Apache 2.0, is in yolox-nano-416x234.LICENSE.
+
+What changed: the model takes and gives what docs/models.md says. In front, it fills the picture up
+with grey below, from 234 to 256 pixels, as it needs a multiple of 32. Behind, it turns its cells into
+boxes, and leaves out all that is not a cat. Its input was 416 pixels high, and the shapes noted for
+that are gone. The weights are no longer listed as inputs. The weights themselves are the same.

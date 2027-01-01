@@ -55,7 +55,7 @@ pub fn start(command: Vec<String>) -> LiveCamera {
 }
 
 /// Like `start`, for a command that also writes pictures to file descriptor 3, for `detector` to
-/// look at. They are raw, and `PICTURE_BYTES` long. `found` hears after every look which cats to
+/// look at. They are raw, and of the size that it asks for. `found` hears after every look which cats to
 /// show, and that there are none when the command ends. The video goes on whatever the detector
 /// does, and whether or not there are pictures.
 ///

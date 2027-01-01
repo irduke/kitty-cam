@@ -1,6 +1,7 @@
 //! The service that runs on the server, and the commands to manage it.
 
 use std::{
+    error::Error,
     io::{self, Write},
     net::SocketAddr,
     path::{Path, PathBuf},
@@ -15,11 +16,11 @@ use kittycam::{
     admin::{self, Command},
     camera::Camera,
     cats::{
-        Cat,
+        Cat, Detector,
         history::History,
         kept::{self, Keeper},
-        visits,
-        yolox::Yolox,
+        model::Model,
+        trial, visits,
     },
     film_command,
     gstreamer_camera::{self, Rotation, Source},
@@ -99,6 +100,15 @@ enum Task {
         )]
         minutes: u8,
     },
+    /// Look for cats in pictures that were kept, as the service would, and tell of the visits that it
+    /// would have reported and how long a look takes. Needs no running service.
+    Try {
+        /// The model to try, an ONNX file, in place of the one that comes with kitty-cam.
+        #[arg(long)]
+        model: Option<PathBuf>,
+        /// The folder with the pictures, named as kitty-cam names them.
+        pictures: PathBuf,
+    },
 }
 
 #[derive(clap::Args)]
@@ -122,6 +132,10 @@ struct CameraOptions {
     /// When to look for cats. The test pattern always has one.
     #[arg(long, env = "KITTYCAM_CAT_DETECTION", value_enum, default_value_t = CatDetection::Off)]
     cat_detection: CatDetection,
+    /// A model to look for cats with, an ONNX file, in place of the one that comes with kitty-cam.
+    /// If it cannot be used, the log says why, and that one is used after all.
+    #[arg(long, env = "KITTYCAM_MODEL")]
+    model: Option<PathBuf>,
 }
 
 #[derive(clap::Args)]
@@ -176,18 +190,14 @@ impl CameraOptions {
                 let (rotation, frame_rate) = (self.camera_rotation, self.camera_frame_rate);
                 // Without the detector there is still the video, which matters more.
                 let looks = self.cat_detection != CatDetection::Off;
-                let detector = looks.then(Yolox::load).and_then(|loaded| {
-                    loaded
-                        .inspect_err(|problem| eprintln!("cannot look for cats: {problem}"))
-                        .ok()
-                });
+                let detector = looks.then(|| load_model(self.model.as_deref())).flatten();
                 if let Some(detector) = detector {
                     let (found, cats) = watch::channel(vec![]);
                     let keeper = keep_in.map(|data_dir| {
                         let directory = data_dir.join(kept::DIRECTORY);
                         let directory = directory.display();
                         eprintln!("keeping pictures of what it looks at in {directory}");
-                        Keeper::start(data_dir, Arc::new(Moment::now))
+                        Keeper::start(data_dir, detector.picture_size(), Arc::new(Moment::now))
                     });
                     let camera = gstreamer_camera::start_with_cats(
                         source,
@@ -216,6 +226,31 @@ impl CameraOptions {
             }
         }
     }
+}
+
+/// The model in `file`, or the one that is built in if there is no file or it cannot be used.
+fn load_model(file: Option<&Path>) -> Option<Model> {
+    if let Some(file) = file {
+        let name = file.display();
+        match Model::from_file(file) {
+            Ok(model) => {
+                eprintln!("looking for cats with the model in {name}");
+                return Some(model);
+            }
+            Err(problem) => eprintln!(
+                "cannot use the model in {name}, so the one that comes with kitty-cam looks for \
+                 cats: {problem}"
+            ),
+        }
+    }
+    Model::built_in()
+        .inspect_err(|problem| eprintln!("cannot look for cats: {problem}"))
+        .ok()
+}
+
+fn try_model(model: Option<&Path>, pictures: &Path) -> Result<(), Box<dyn Error>> {
+    let model = model.map_or_else(Model::built_in, Model::from_file)?;
+    trial::run(model, pictures, &mut io::stdout())
 }
 
 /// For a camera that nobody looks for cats in.
@@ -266,6 +301,8 @@ fn main() -> ExitCode {
             let request = film_command::Request { minutes };
             tell(film_command::send(&data_dir, &request))
         }
+        Task::Try { model, pictures } => try_model(model.as_deref(), &pictures)
+            .map_err(|problem| io::Error::other(problem.to_string())),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

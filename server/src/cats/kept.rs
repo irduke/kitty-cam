@@ -17,7 +17,7 @@ use tokio::{
     time::{Instant, MissedTickBehavior, interval},
 };
 
-use super::PICTURE_SIZE;
+use super::PictureSize;
 use crate::{
     access::Clock,
     allowance::Allowance,
@@ -117,14 +117,16 @@ impl Choice {
 }
 
 struct Picture {
-    /// As the camera gave them, `PICTURE_BYTES` of blue, green and red.
+    /// As the camera gave them, blue, green and red for each pixel.
     pixels: Bytes,
+    size: PictureSize,
     taken: SystemTime,
     kind: Kind,
 }
 
 /// Chooses pictures and hands them to a thread of its own, which writes them.
 pub struct Keeper {
+    size: PictureSize,
     choice: Choice,
     clock: Clock,
     queue: SyncSender<Picture>,
@@ -133,8 +135,8 @@ pub struct Keeper {
 }
 
 impl Keeper {
-    /// Keeps them in `data_dir`. The thread ends when this is dropped.
-    pub fn start(data_dir: &Path, clock: Clock) -> Self {
+    /// Keeps them in `data_dir`. All are of this `size`. The thread ends when this is dropped.
+    pub fn start(data_dir: &Path, size: PictureSize, clock: Clock) -> Self {
         let (queue, waiting) = mpsc::sync_channel(WAITING);
         let directory = data_dir.join(DIRECTORY);
         thread::spawn(move || {
@@ -143,6 +145,7 @@ impl Keeper {
             write(&directory, &waiting, free_space);
         });
         Self {
+            size,
             choice: Choice::default(),
             clock,
             queue,
@@ -160,6 +163,7 @@ impl Keeper {
         let pixels = picture.clone();
         match self.queue.try_send(Picture {
             pixels,
+            size: self.size,
             taken,
             kind,
         }) {
@@ -213,7 +217,7 @@ fn store(
     let mut encoder = Encoder::new(&mut jpeg, QUALITY);
     // Colour for every pixel, not for every four.
     encoder.set_sampling_factor(SamplingFactor::F_1_1);
-    let (width, height) = PICTURE_SIZE;
+    let PictureSize { width, height } = picture.size;
     encoder
         .encode(&picture.pixels, width as u16, height as u16, ColorType::Bgr)
         .map_err(io::Error::other)?;
@@ -235,7 +239,7 @@ fn milliseconds(time: SystemTime) -> u64 {
 
 /// When the picture in a file was taken, and whether the file is finished, if its name is one that
 /// we give.
-fn parse_name(name: &str) -> Option<(u64, bool)> {
+pub(super) fn parse_name(name: &str) -> Option<(u64, bool)> {
     let (name, finished) = match name.strip_suffix(".new") {
         Some(name) => (name, false),
         None => (name, true),
@@ -329,7 +333,7 @@ mod tests {
     use tokio::time::{Instant, advance, sleep};
 
     use super::*;
-    use crate::{access::Moment, cats::PICTURE_BYTES};
+    use crate::{access::Moment, cats::PICTURE_SIZE};
 
     const SECOND: Duration = Duration::from_secs(1);
     const DAY: Duration = Duration::from_secs(24 * 60 * 60);
@@ -432,13 +436,14 @@ mod tests {
     async fn a_full_queue_drops_pictures_and_never_waits() {
         let (queue, waiting) = mpsc::sync_channel(2);
         let mut keeper = Keeper {
+            size: PICTURE_SIZE,
             choice: Choice::default(),
             clock: Arc::new(Moment::now),
             queue,
             problems: ProblemLog::default(),
             taken_since_a_drop: 0,
         };
-        let picture = Bytes::from(vec![0; PICTURE_BYTES]);
+        let picture = Bytes::from(vec![0; PICTURE_SIZE.bytes()]);
         for _ in 0..10 {
             keeper.looked_at(&picture, true, true);
         }
@@ -447,6 +452,7 @@ mod tests {
 
     fn keeper(queue: SyncSender<Picture>) -> Keeper {
         Keeper {
+            size: PICTURE_SIZE,
             choice: Choice::default(),
             clock: Arc::new(Moment::now),
             queue,
@@ -459,8 +465,9 @@ mod tests {
     async fn a_random_picture_stays_due_until_the_queue_takes_it() {
         let (queue, waiting) = mpsc::sync_channel(1);
         let mut keeper = keeper(queue);
-        let picture = Bytes::from(vec![0; PICTURE_BYTES]);
+        let picture = Bytes::from(vec![0; PICTURE_SIZE.bytes()]);
         let filler = Picture {
+            size: PICTURE_SIZE,
             pixels: picture.clone(),
             taken: UNIX_EPOCH,
             kind: Kind::Cat,
@@ -482,7 +489,7 @@ mod tests {
     async fn says_once_that_pictures_are_dropped_and_again_after_it_has_passed() {
         let (queue, waiting) = mpsc::sync_channel(1);
         let mut keeper = keeper(queue);
-        let picture = Bytes::from(vec![0; PICTURE_BYTES]);
+        let picture = Bytes::from(vec![0; PICTURE_SIZE.bytes()]);
         keeper.looked_at(&picture, true, true);
         assert_eq!(keeper.problems.current(), None);
         keeper.looked_at(&picture, true, true);
@@ -516,7 +523,8 @@ mod tests {
         for number in 1..=3 {
             queue
                 .send(Picture {
-                    pixels: Bytes::from(vec![0; PICTURE_BYTES]),
+                    size: PICTURE_SIZE,
+                    pixels: Bytes::from(vec![0; PICTURE_SIZE.bytes()]),
                     taken: at(number),
                     kind: Kind::Cat,
                 })

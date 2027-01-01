@@ -7,7 +7,7 @@ use tokio::sync::watch;
 
 use crate::{
     camera::LiveCamera,
-    cats::{Cat, Detector, PICTURE_SIZE, kept::Keeper},
+    cats::{Cat, Detector, PictureSize, kept::Keeper},
     command_camera,
     quality::Quality,
 };
@@ -42,7 +42,7 @@ pub enum Rotation {
 /// Films with `gst-launch-1.0`, at `frame_rate` pictures a second. Must be called within a Tokio
 /// runtime.
 pub fn start(source: Source, rotation: Rotation, frame_rate: u32) -> LiveCamera {
-    command_camera::start(command(source, rotation, frame_rate, false))
+    command_camera::start(command(source, rotation, frame_rate, None))
 }
 
 /// Like `start`, and has `detector` look for cats while it films. `found` hears after every look
@@ -57,7 +57,7 @@ pub fn start_with_cats(
     all_day: bool,
     keeper: Option<Keeper>,
 ) -> LiveCamera {
-    let command = command(source, rotation, frame_rate, true);
+    let command = command(source, rotation, frame_rate, Some(detector.picture_size()));
     command_camera::start_with_cats(command, detector, found, all_day, keeper)
 }
 
@@ -65,22 +65,29 @@ pub fn start_with_cats(
 const BRANCH: &str =
     "both. ! queue leaky=downstream max-size-buffers=1 max-size-bytes=0 max-size-time=0";
 
-fn command(source: Source, rotation: Rotation, frame_rate: u32, with_cats: bool) -> Vec<String> {
+fn command(
+    source: Source,
+    rotation: Rotation,
+    frame_rate: u32,
+    for_cats: Option<PictureSize>,
+) -> Vec<String> {
     let mut command = vec!["gst-launch-1.0".to_owned(), "-q".to_owned()];
     command.extend(source.0);
     let rest = both_qualities(rotation, frame_rate);
     command.extend(rest.split_whitespace().map(str::to_owned));
-    if with_cats {
-        command.extend(small_pictures().split_whitespace().map(str::to_owned));
+    if let Some(size) = for_cats {
+        command.extend(small_pictures(size).split_whitespace().map(str::to_owned));
     }
     command
 }
 
-/// One more branch, for the pictures that cats are looked for in, five a second at most.
-fn small_pictures() -> String {
-    let (width, height) = PICTURE_SIZE;
+/// One more branch, for the pictures that cats are looked for in, five a second at most. One of
+/// another shape is stretched, as borders would move the boxes.
+fn small_pictures(size: PictureSize) -> String {
+    let PictureSize { width, height } = size;
     format!(
-        "{BRANCH} ! videorate drop-only=true max-rate=5 ! videoscale ! videoconvert \
+        "{BRANCH} ! videorate drop-only=true max-rate=5 \
+         ! videoscale add-borders=false ! videoconvert \
          ! video/x-raw,format=BGR,width={width},height={height},pixel-aspect-ratio=1/1 \
          ! fdsink fd=3"
     )
@@ -128,15 +135,19 @@ mod tests {
 
     #[test]
     fn looking_for_cats_only_adds_to_the_command() {
-        let command = |with_cats| {
+        let size = PictureSize {
+            width: 416,
+            height: 234,
+        };
+        let command = |for_cats| {
             let source = "videotestsrc is-live=true".parse().unwrap();
-            command(source, Rotation::Half, 30, with_cats)
+            command(source, Rotation::Half, 30, for_cats)
         };
         let outputs = |command: &[String]| -> Vec<String> {
             let outputs = command.iter().filter(|word| word.starts_with("fd="));
             outputs.cloned().collect()
         };
-        let (plain, with_cats) = (command(false), command(true));
+        let (plain, with_cats) = (command(None), command(Some(size)));
         assert_eq!(outputs(&plain), ["fd=1", "fd=0"]);
         assert_eq!(outputs(&with_cats), ["fd=1", "fd=0", "fd=3"]);
         assert!(with_cats.starts_with(&plain));

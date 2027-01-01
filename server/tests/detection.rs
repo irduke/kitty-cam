@@ -17,7 +17,7 @@ use std::{
 
 use kittycam::{
     camera::{Camera, LiveCamera},
-    cats::{Cat, PICTURE_BYTES, Sighting},
+    cats::{Cat, Sighting},
     command_camera,
     quality::Quality,
 };
@@ -27,7 +27,9 @@ use tokio::{
     time::{sleep, timeout},
 };
 use video::{film, next, next_within, rest, skip, wait_for};
-use watcher::Watcher;
+use watcher::{PICTURE_SIZE, Watcher};
+
+const PICTURE_BYTES: usize = PICTURE_SIZE.bytes();
 
 const CAT: Cat = Cat {
     x: 0.25,

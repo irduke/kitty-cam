@@ -4,8 +4,6 @@ use std::mem;
 
 use super::{Cat, Sighting};
 
-/// The score that keeps a box on show, where a cat is likely still to be.
-const STAYS_AT: f32 = 0.1;
 /// Boxes that overlap this much are taken to be around the same cat.
 const SAME_CAT: f32 = 0.3;
 /// How many looks a box stays without being seen: more than a missed look, one the other way round
@@ -25,15 +23,15 @@ pub struct Steady {
 }
 
 impl Steady {
-    /// Takes in what one look saw. A new cat needs a score of `appears_at`, and one on show much
-    /// less. Returns whether the look found any cat, new or on show.
-    pub fn update(&mut self, seen: &[Sighting], appears_at: f32) -> bool {
+    /// Takes in what one look saw. A new cat needs a score of `appears_at`, and one on show
+    /// only `stays_at`. Returns whether the look found any cat, new or on show.
+    pub fn update(&mut self, seen: &[Sighting], appears_at: f32, stays_at: f32) -> bool {
         let mut unseen = mem::take(&mut self.shown);
         unseen.retain(|shown| shown.missed < MOST_MISSES);
         let mut new = vec![];
         for sighting in seen {
             match same_cat(&unseen, &sighting.cat) {
-                Some(index) if sighting.score >= STAYS_AT => {
+                Some(index) if sighting.score >= stays_at => {
                     unseen.remove(index);
                     self.show(sighting.cat);
                 }
@@ -96,6 +94,7 @@ mod tests {
     use super::*;
 
     const APPEARS_AT: f32 = 0.3;
+    const STAYS_AT: f32 = 0.1;
 
     fn cat(x: f32) -> Cat {
         Cat {
@@ -114,7 +113,7 @@ mod tests {
                 .iter()
                 .map(|&(x, score)| Sighting { cat: cat(x), score })
                 .collect();
-            steady.update(&seen, APPEARS_AT);
+            steady.update(&seen, APPEARS_AT, STAYS_AT);
         }
         steady.cats()
     }
@@ -199,7 +198,7 @@ mod tests {
                 cat: cat(0.1),
                 score,
             };
-            steady.update(&[seen], APPEARS_AT)
+            steady.update(&[seen], APPEARS_AT, STAYS_AT)
         };
         assert!(!found(0.2), "too weak to appear");
         assert!(found(0.9));
