@@ -234,6 +234,7 @@ Automated tests cannot cover these.
 - [ ] With `catDetection = "all-day"`, a cat that comes sends one "Cat spotted", and no second one while it stays
 - [ ] In Low Power Mode the video plays, or "Tap to play" works
 - [ ] After a phone call, or switching apps, the video continues
+- [ ] After an update of the server, leaving the app and coming back loads the new version
 - [ ] After pulling the server's power, it all comes back within a few minutes
 - [ ] After revoking a phone, its video stops at once
 - [ ] With no phone paired and no live code, the router lists no open kitty-cam port

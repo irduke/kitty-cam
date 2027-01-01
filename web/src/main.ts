@@ -22,6 +22,7 @@ import { createScreen } from './screen';
 import { createSheet } from './sheet';
 import { takeSnapshot } from './snapshot';
 import { fetchServerState } from './status';
+import { keepUpToDate } from './updates';
 import { videoOpener } from './video-opener';
 import { createVisits } from './visits';
 import { onWake, pauseUntilWoken } from './wake';
@@ -94,6 +95,8 @@ window.addEventListener('hashchange', () => {
 onWake(refreshPill);
 onWake(player.play);
 onWake(bell.refresh);
+// Not when it would close what a notification opened, or lose a pairing code.
+void keepUpToDate(fetcher, () => !!document.querySelector('dialog[open], form:not([hidden])'));
 find('#snapshot').addEventListener('click', async () => {
   blink(video);
   await saveFile(await takeSnapshot(video));
