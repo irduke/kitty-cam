@@ -70,7 +70,7 @@ test('the bell follows the settings of the phone, also on a small one, while the
   await openSettings(page);
 
   await changesSettings(page, 'denied');
-  const words = page.getByText('Notifications are blocked. Allow them in Settings > Notifications > kitty-cam.');
+  const words = page.getByText('Notifications are blocked. Allow them in the iPhone’s Settings > Notifications > kitty-cam.');
   for (const [width, height] of [[320, 568], [568, 320]] as const) {
     await page.setViewportSize({ width, height });
     await bell(page).click();

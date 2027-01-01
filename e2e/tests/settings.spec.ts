@@ -8,7 +8,7 @@ const visits = (page: Page) => page.getByRole('dialog', { name: 'Cat visits' });
 const saver = (page: Page) => page.getByRole('switch', { name: 'Data saver' });
 const bell = (page: Page) => page.getByRole('switch', { name: 'Notifications' });
 const close = (page: Page) => sheet(page).getByRole('button', { name: 'Close' });
-const BLOCKED = 'Notifications are blocked. Allow them in Settings > Notifications > kitty-cam.';
+const BLOCKED = 'Notifications are blocked. Allow them in the iPhone’s Settings > Notifications > kitty-cam.';
 // Nothing is sent to it.
 const NOWHERE = 'http://localhost:9/phone';
 

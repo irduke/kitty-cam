@@ -322,6 +322,7 @@ body:has(.sheet[open]) #cat { visibility: hidden; }
 
 .setting[hidden] { display: none; }
 .setting:active { background: none; }
+.setting:focus-visible { outline-offset: -2px; } /* Else the edge of the list cuts it off. */
 .setting ~ .setting { border-top: 1px solid rgb(244 244 245 / 0.1); }
 
 .words {

@@ -99,8 +99,8 @@ blurred, delete its icon and add it again.
 
 ## 5. Get notifications
 This works only in the app on the Home Screen. Open it, and once the video plays, tap Settings, turn
-Notifications on and allow them. Each phone turns them on or off for itself. If you once refused, allow them in
-the iPhone's Settings, under Notifications, kitty-cam.
+Notifications on and allow them. Each phone turns them on or off for itself. If you once refused,
+allow them in the iPhone's Settings, under Notifications, kitty-cam.
 
 Then send one from the server:
 

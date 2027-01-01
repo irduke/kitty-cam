@@ -5,7 +5,7 @@ import { createBell } from './notifications';
 const example = JSON.parse(readFileSync('../api/examples/subscription.json', 'utf8'));
 const KEY: string = example.keys.p256dh; // Any valid key will do.
 const OTHER_KEY = `B${'A'.repeat(86)}`;
-const BLOCKED = 'Notifications are blocked. Allow them in Settings > Notifications > kitty-cam.';
+const BLOCKED = 'Notifications are blocked. Allow them in the iPhone’s Settings > Notifications > kitty-cam.';
 const FAILED = 'That did not work. Try again.';
 
 /** The push support of an iPhone, as strict as the real one. */
@@ -183,7 +183,8 @@ test('stays on, and says so, when the phone does not let go of its subscription'
   expect(notice.textContent).toBe(FAILED);
 });
 
-test('says for ten seconds how to allow notifications that were refused', async () => {
+// The switches would move under a finger if the words went away by themselves.
+test('says how to allow notifications that were refused, until they are allowed', async () => {
   vi.useFakeTimers();
   const { bell, tap, push, server, toggle, notice } = setUp();
   push.answer = 'denied';
@@ -192,9 +193,11 @@ test('says for ten seconds how to allow notifications that were refused', async 
   expect(toggle.ariaChecked).toBe('false');
   expect(server.subscriptions).toEqual([]);
   expect(notice.textContent).toBe(BLOCKED);
-  vi.advanceTimersByTime(9000);
+  vi.advanceTimersByTime(60_000);
+  await bell.refresh();
   expect(notice.textContent).toBe(BLOCKED);
-  vi.advanceTimersByTime(1000);
+  push.permission = 'granted';
+  await bell.refresh();
   expect(notice.textContent).toBe('');
 });
 
