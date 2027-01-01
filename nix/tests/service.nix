@@ -118,6 +118,9 @@ pkgs.testers.runNixOSTest {
 
     start_all()
     server.wait_for_unit("kittycam")
+    # Started is not ready yet.
+    server.wait_until_succeeds("kittycam phones")
+    server.wait_for_open_port(443)
 
     with subtest("a phone pairs and sees the camera"):
         # Browsers only allow passkeys on https or localhost. The video still goes straight to the server.
