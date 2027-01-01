@@ -2,6 +2,7 @@ import type { Page } from '@playwright/test';
 import { seesMovingPicture, watchClosely } from './moving-picture';
 import { expect, Phone, test as base } from './server';
 import { canReceivePush, changesSettings, type PushService, startPushService } from './push';
+import { openSettings, settingsSheet } from './settings';
 
 const test = base.extend<{ pushService: PushService }>({
   pushService: async ({}, use) => {
@@ -12,17 +13,13 @@ const test = base.extend<{ pushService: PushService }>({
 });
 
 const bell = (page: Page) => page.getByRole('switch', { name: 'Notifications' });
-/** Whether a tap on the place of the bell's message would land on it, and not on what is below. */
-const messageTakesTaps = (page: Page) => page.locator('#bell-notice').evaluate((message) => {
-  const { x, y, width, height } = message.getBoundingClientRect();
-  return document.elementFromPoint(x + width / 2, y + height / 2) === message;
-});
 const notify = ['notify', '--title', 'Cat spotted', '--body', 'In the kitchen'];
 
 test('a notification reaches exactly the phones with the bell on', async ({ server, newPhone, browser, pushService }) => {
   const mine = newPhone.page;
   await canReceivePush(mine, pushService.addressOf('mine'));
   await newPhone.pair(server, 'My iPhone');
+  await openSettings(mine);
   await expect(bell(mine)).not.toBeChecked();
   await bell(mine).click();
   await expect(bell(mine)).toBeChecked();
@@ -32,12 +29,14 @@ test('a notification reaches exactly the phones with the bell on', async ({ serv
   const other = await Phone.another(browser);
   await canReceivePush(other.page, pushService.addressOf('other'));
   await other.pair(server, 'Other iPhone');
+  await openSettings(other.page);
   await bell(other.page).click();
   await expect(bell(other.page)).toBeChecked();
 
   await mine.context().clearCookies(); // As after a day, when the login has ended.
   await mine.reload();
   await mine.getByRole('button', { name: 'Open with Face ID' }).click();
+  await openSettings(mine);
   await expect(bell(mine)).toBeChecked();
   await server.command(...notify);
   expect(pushService.takeReceived()).toEqual(['mine', 'other']);
@@ -53,6 +52,7 @@ test('a revoked phone gets no more notifications', async ({ server, newPhone, br
   for (const [phone, name] of [[newPhone, 'mine'], [lost, 'lost']] as const) {
     await canReceivePush(phone.page, pushService.addressOf(name));
     await phone.pair(server, name);
+    await openSettings(phone.page);
     await bell(phone.page).click();
     await expect(bell(phone.page)).toBeChecked();
   }
@@ -67,32 +67,37 @@ test('the bell follows the settings of the phone, also on a small one, while the
   await newPhone.pair(server, 'My iPhone');
   await seesMovingPicture(page, 5000);
   const video = await watchClosely(page);
+  await openSettings(page);
 
   await changesSettings(page, 'denied');
-  const words = page.getByText('Notifications are blocked. Allow them in Settings > Notifications > kitty-cam.');
+  const words = page.getByText('Notifications are blocked. Allow them in the iPhone’s Settings > Notifications > kitty-cam.');
   for (const [width, height] of [[320, 568], [568, 320]] as const) {
     await page.setViewportSize({ width, height });
     await bell(page).click();
     await expect(words).toHaveCSS('opacity', '1');
-    for (const element of [words, bell(page), page.getByRole('button', { name: 'Take a snapshot' })]) {
+    const others = [
+      bell(page),
+      page.getByRole('switch', { name: 'Data saver' }),
+      settingsSheet(page).getByRole('button', { name: 'Close' }),
+    ];
+    for (const element of [words, ...others]) {
       await expect(element).toBeInViewport({ ratio: 1 });
       await element.click({ trial: true }); // Fails if something covers it.
+    }
+    const message = (await words.boundingBox())!;
+    for (const element of others) {
+      const box = (await element.boundingBox())!;
+      const isApart = message.y >= box.y + box.height || box.y >= message.y + message.height;
+      expect(isApart, 'the message covers nothing').toBe(true);
     }
     const { width: across, height: high } = (await bell(page).boundingBox())!;
     expect(Math.min(across, high), 'pixels for a finger').toBeGreaterThanOrEqual(44);
     await expect(bell(page)).not.toBeChecked();
   }
-  expect(await messageTakesTaps(page)).toBe(true);
-  const controls = page.locator('#controls');
-  await controls.evaluate((row) => { row.hidden = true; }); // As when the login form takes their place.
-  expect(await messageTakesTaps(page), 'without the controls').toBe(false);
-  await controls.evaluate((row) => { row.hidden = false; });
-
   await changesSettings(page, 'granted');
   await bell(page).click();
   await expect(bell(page)).toBeChecked();
   await expect(words).toBeHidden();
-  expect(await messageTakesTaps(page), 'without words').toBe(false);
   await changesSettings(page, 'denied');
   await expect(bell(page)).not.toBeChecked();
 
@@ -108,6 +113,7 @@ test.describe('when the server looks for cats', () => {
     const { page } = newPhone;
     await canReceivePush(page, pushService.addressOf('mine'));
     await newPhone.pair(server, 'My iPhone');
+    await openSettings(page);
     await bell(page).click();
     await expect(bell(page)).toBeChecked();
     const restart = async (catDetection: typeof server.catDetection) => {
@@ -136,6 +142,7 @@ for (const place of ['a browser without notifications', 'a tab of an iPhone, whi
     const { page } = newPhone;
     if (place.includes('tab')) await canReceivePush(page, 'http://localhost:9/phone', false);
     await newPhone.pair(server, 'My iPhone');
+    await openSettings(page);
     await expect(page.getByRole('switch', { name: 'Data saver' })).toBeVisible();
     await expect(page.locator('#notifications')).toBeAttached();
     await expect(page.locator('#notifications')).toBeHidden();

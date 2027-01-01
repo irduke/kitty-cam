@@ -104,7 +104,7 @@ h1 {
 }
 
 h1:focus,
-#visits h2:focus { outline: none; }
+.sheet h2:focus { outline: none; }
 
 p {
   margin: 0;
@@ -214,13 +214,8 @@ form:not([hidden]) ~ #hint { display: none; }
 
 #controls button:active { background: rgb(244 244 245 / 0.2); }
 
-#controls [aria-checked='true'] {
-  background: var(--ink);
-  color: var(--ground);
-}
-
 #controls svg,
-#visits button svg {
+.sheet header svg {
   width: 24px;
   fill: none;
   stroke: currentColor;
@@ -229,8 +224,8 @@ form:not([hidden]) ~ #hint { display: none; }
   stroke-linejoin: round;
 }
 
-/* The cats' visits, in a sheet at the bottom, over the video, which goes on. */
-#visits {
+/* The cats' visits and the settings, each in a sheet at the bottom, over the video, which goes on. */
+.sheet {
   box-sizing: border-box;
   width: min(24rem, 100% - env(safe-area-inset-left) - env(safe-area-inset-right) - 24px);
   max-width: none;
@@ -243,8 +238,8 @@ form:not([hidden]) ~ #hint { display: none; }
   color: inherit;
 }
 
-/* The surface, behind the header and the list, and in front of the cat. */
-#visits::before {
+/* The surface, behind the header and the rest, and in front of the cat. */
+.sheet::before {
   content: '';
   position: absolute;
   inset: 51px 0 0;
@@ -253,7 +248,7 @@ form:not([hidden]) ~ #hint { display: none; }
   background: var(--surface);
 }
 
-#visits .peek {
+.peek {
   flex: none;
   align-self: center;
   z-index: -2;
@@ -263,30 +258,32 @@ form:not([hidden]) ~ #hint { display: none; }
 }
 
 /* One cat is enough. */
-body:has(#visits[open]) #cat { visibility: hidden; }
+body:has(.sheet[open]) #cat { visibility: hidden; }
 
-#visits[open] {
+.sheet[open] {
   display: flex;
   flex-direction: column;
 }
 
-#visits::backdrop { background: rgb(0 0 0 / 0.4); }
+.sheet::backdrop { background: rgb(0 0 0 / 0.4); }
 
-#visits header {
+.sheet header {
   display: flex;
   align-items: center;
   justify-content: space-between;
   padding: 8px 8px 4px 20px;
 }
 
-#visits h2 {
+.sheet h2 {
+  min-width: 0;
   margin: 0;
-  font-size: 1.25rem;
+  overflow-wrap: anywhere;
+  font-size: min(1.25rem, 12vw); /* Else a long word does not fit beside the button with large text. */
   font-weight: 600;
   letter-spacing: -0.02em;
 }
 
-#visits button {
+.sheet header button {
   display: grid;
   place-items: center;
   flex: none;
@@ -298,14 +295,85 @@ body:has(#visits[open]) #cat { visibility: hidden; }
   color: inherit;
 }
 
-#visits button:active { background: rgb(244 244 245 / 0.2); }
+.sheet header button:active { background: rgb(244 244 245 / 0.2); }
 
-#visits .days {
+.sheet .body {
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
   overflow-wrap: anywhere; /* For large text. */
   padding: 0 20px 12px;
+}
+
+/* A setting is one switch from edge to edge, so that its words can be tapped too. */
+.setting {
+  display: flex;
+  flex-wrap: wrap; /* For large text. */
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  width: 100%;
+  padding: 0.625rem 0;
+  border-radius: 0;
+  background: none;
+  color: inherit;
+  text-align: start;
+}
+
+.setting[hidden] { display: none; }
+.setting:active { background: none; }
+.setting:focus-visible { outline-offset: -2px; } /* Else the edge of the list cuts it off. */
+.setting ~ .setting { border-top: 1px solid rgb(244 244 245 / 0.1); }
+
+.words {
+  display: grid;
+  flex: 1 1 8rem;
+  min-width: 0;
+}
+
+.words .title { font-size: min(1.0625rem, 10vw); }
+
+.words [id] {
+  color: var(--muted);
+  font-size: min(0.875rem, 8vw); /* Smaller than its title, also with large text. */
+  font-weight: 400;
+}
+
+/* Where the knob is tells on from off, also without colour. */
+.toggle {
+  box-sizing: border-box;
+  flex: none;
+  width: 52px;
+  height: 32px;
+  padding: 3px;
+  border: 2px solid var(--edge);
+  border-radius: 16px;
+}
+
+.toggle::after {
+  content: '';
+  display: block;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+
+[aria-checked='true'] .toggle {
+  border-color: var(--good);
+  background: var(--good);
+}
+
+[aria-checked='true'] .toggle::after {
+  translate: 20px;
+  background: var(--ground);
+}
+
+/* Why the bell did not do as asked. Empty it takes no room, but is still there for screen readers. */
+#notifications-notice:not(:empty) {
+  padding-block: 0.25rem 0.5rem;
+  color: #fca5a5;
+  font-size: min(0.9375rem, 8vw);
 }
 
 #visits section + section { margin-top: 28px; }
@@ -367,46 +435,20 @@ body:has(#visits[open]) #cat { visibility: hidden; }
 
 /* There is no height to spare for the cat, so it peeks out sideways, 51px far. */
 @media (orientation: landscape) and (max-height: 480px) {
-  #visits {
+  .sheet {
     width: min(24rem + 51px, 100% - env(safe-area-inset-left) - env(safe-area-inset-right) - 24px);
     padding-left: 51px;
   }
 
-  #visits::before { inset: 0 0 0 51px; }
+  .sheet::before { inset: 0 0 0 51px; }
 
-  #visits .peek {
+  .peek {
     position: absolute;
     top: 50%;
     left: calc((51px - 88px) / 2);
     translate: 0 -50%;
     rotate: -90deg;
   }
-}
-
-/* Why the bell did not do as asked, above the controls. */
-#bell-notice {
-  position: fixed;
-  bottom: calc(env(safe-area-inset-bottom) + 76px);
-  left: max(12px, env(safe-area-inset-left));
-  right: max(12px, env(safe-area-inset-right));
-  width: fit-content;
-  max-width: 20rem;
-  margin-inline: auto;
-  padding: 0.5em 1em;
-  border-radius: 16px;
-  background: var(--glass);
-  backdrop-filter: blur(12px);
-  font-size: min(0.9375rem, 22px);
-  font-weight: 500;
-  text-align: center;
-  text-wrap: balance;
-}
-
-/* Not `display: none`, after which screen readers may miss the next words. */
-#bell-notice:empty,
-#controls[hidden] + #bell-notice {
-  opacity: 0;
-  pointer-events: none;
 }
 
 /*
@@ -480,8 +522,9 @@ body:has(#visits[open]) #cat { visibility: hidden; }
 
   .eye { animation: blink 5s infinite; }
 
-  #visits { animation: rise 0.35s cubic-bezier(0.2, 0.9, 0.3, 1); }
-  #visits .peek { animation: peek 0.45s 0.25s cubic-bezier(0.3, 1.4, 0.5, 1) backwards; }
+  .sheet { animation: rise 0.35s cubic-bezier(0.2, 0.9, 0.3, 1); }
+  .peek { animation: peek 0.45s 0.25s cubic-bezier(0.3, 1.4, 0.5, 1) backwards; }
+  .toggle::after { transition: translate 0.2s; }
   #visits rect.ongoing,
   #visits .ongoing span { animation: glow 2s ease-in-out infinite; }
 

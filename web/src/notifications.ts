@@ -8,9 +8,8 @@ export interface Bell {
   refresh(): Promise<void>;
 }
 
-const BLOCKED = 'Notifications are blocked. Allow them in Settings > Notifications > kitty-cam.';
+const BLOCKED = 'Notifications are blocked. Allow them in the iPhone’s Settings > Notifications > kitty-cam.';
 const FAILED = 'That did not work. Try again.';
-const MESSAGE_STAYS_MS = 10_000;
 const VISIBLE = { userVisibleOnly: true };
 
 /** Lets `toggle` turn notifications on and off for this phone, saying in `notice` what went wrong. */
@@ -26,16 +25,12 @@ export function createBell(
   let key: string | undefined;
   let jobs = 0;
   let last = Promise.resolve();
-  let fading: ReturnType<typeof setTimeout>;
 
   const isOn = () => toggle.ariaChecked === 'true';
   const show = (on: boolean) => { toggle.ariaChecked = String(on); };
 
-  function say(message: string) {
-    clearTimeout(fading);
-    notice.textContent = message;
-    if (message) fading = setTimeout(() => { notice.textContent = ''; }, MESSAGE_STAYS_MS);
-  }
+  /** The words stay until they are out of date, as the switches move when they go. */
+  const say = (message: string) => { notice.textContent = message; };
 
   /** Runs one job at a time. When there is none, `job` starts at once, still within the tap. */
   function run(job: () => Promise<void>) {
@@ -91,7 +86,8 @@ export function createBell(
   async function look(push: Push) {
     // What the phone knows shows first, as the server may not answer.
     const subscription = await push.getSubscription();
-    const isBlocked = subscription && (await push.permissionState(VISIBLE)) === 'denied';
+    const isBlocked = (await push.permissionState(VISIBLE)) === 'denied';
+    if (!isBlocked) say('');
     show(Boolean(subscription) && !isBlocked);
 
     await fetchKey();

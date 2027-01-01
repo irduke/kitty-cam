@@ -2,6 +2,7 @@ import type { Page } from '@playwright/test';
 import { seesMovingPicture, watchClosely } from './moving-picture';
 import { expect, test as base } from './server';
 import { canReceivePush, type PushService, startPushService } from './push';
+import { openSettings } from './settings';
 
 const test = base.extend<{ pushService: PushService }>({
   pushService: async ({}, use) => {
@@ -45,6 +46,7 @@ test.describe('when the server looks for cats all day', () => {
     await close(page).click();
     await expect(sheet(page)).toBeHidden();
 
+    await openSettings(page);
     const bell = page.getByRole('switch', { name: 'Notifications' });
     await bell.click();
     await expect(bell).toBeChecked();

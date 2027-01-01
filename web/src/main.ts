@@ -18,6 +18,7 @@ import { createPlayer } from './player';
 import { createQualityChoice } from './quality';
 import { saveFile } from './save-file';
 import { createScreen } from './screen';
+import { createSheet } from './sheet';
 import { takeSnapshot } from './snapshot';
 import { fetchServerState } from './status';
 import { videoOpener } from './video-opener';
@@ -45,7 +46,9 @@ const { pushManager } = window as Window & { pushManager?: Push };
 // An ordinary tab on iOS, where notifications cannot arrive. Only iOS has `standalone`.
 const isIosTab = (navigator as Navigator & { standalone?: boolean }).standalone === false;
 const push = isIosTab ? undefined : pushManager;
-const bell = createBell(find('#notifications'), find('#bell-notice'), push, fetcher);
+const bell = createBell(find('#notifications'), find('#notifications-notice'), push, fetcher);
+const settings = createSheet(find<HTMLDialogElement>('#settings'));
+find('#show-settings').addEventListener('click', settings.open);
 const visits = createVisits(find('#show-visits'), find<HTMLDialogElement>('#visits'), fetcher);
 const screen = createScreen(find('main'), player, notice, refreshPill, find('#hint'));
 
@@ -69,6 +72,7 @@ function askToPair(code: string) {
 
 async function askToLogIn(earlierProblem: string) {
   visits.close();
+  settings.close(); // A sheet would keep the form out of reach.
   screen.loggingIn();
   await ask(find('#login'), () => logIn(browserPasskeys, fetcher), earlierProblem);
 }

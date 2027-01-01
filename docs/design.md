@@ -51,8 +51,9 @@ between phone and server, and no cloud software handles it.
     follows the home address.
   - *Video.* The server looks up its own name to learn the public address it must offer to phones.
 - **Polish (8).** Snapshots are made on the phone. Data saver asks for the small video, only for the
-  phone that taps it, which remembers the choice. The pictures carry the server's time of day, so
-  the phone can show when each was taken.
+  phone that taps it, which remembers the choice. What one touches once, such as data saver and
+  notifications, is behind one Settings button, with words next to each switch. The pictures carry
+  the server's time of day, so the phone can show when each was taken.
 - **Boxes around cats (9).** One setting, `--cat-detection`, says when to look for cats: `off`
   (usual), `while-watched` or `all-day`. Unless it is off, the server sends every phone the full list
   of cats in the picture after each look, over a WebRTC data channel, and the phone draws the boxes.
