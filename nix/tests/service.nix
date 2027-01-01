@@ -78,6 +78,7 @@ pkgs.testers.runNixOSTest {
     # Only for the end, because the camera then never rests.
     specialisation.all-day.configuration.services.kitty-cam = {
       catDetection = "all-day";
+      keepPictures = true;
       wrapUp.schedule = "Sun 18:00";
     };
     users.users.visitor.isNormalUser = true;
@@ -229,5 +230,19 @@ pkgs.testers.runNixOSTest {
         assert "Sun *-*-* 18:00:00" in timer, timer
         server.wait_until_succeeds("kittycam phones")
         server.succeed("systemctl start kittycam-wrap-up")
+
+    with subtest("pictures are kept where only kitty-cam and root can read them"):
+        directory = "/var/lib/kittycam/pictures"
+        server.wait_until_succeeds(f"ls {directory}/*.jpg", timeout=120)
+        picture = server.succeed(f"ls {directory}/*.jpg").split()[0]
+        # A JPEG file starts so.
+        assert server.succeed(f"head -c 3 {picture} | od -An -tx1").split() == ["ff", "d8", "ff"]
+        for path, expected in [(directory, "kittycam 700"), (picture, "kittycam 600")]:
+            found = server.succeed(f"stat -c '%U %a' {path}").strip()
+            assert found == expected, f"{path}: {found}"
+        for user in ["visitor", "reporter"]:
+            for command in [f"ls {directory}", f"cat {picture}"]:
+                problem = server.fail(f'su {user} -c "{command}" 2>&1')
+                assert "Permission denied" in problem, f"{user}, {command}: {problem}"
   '';
 }

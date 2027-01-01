@@ -64,6 +64,21 @@ let
     patern = "videotestsrc patern=ball";
   };
 
+  environment = settings: (machineWith settings).config.systemd.services.kittycam.environment;
+
+  # What is wrong with the settings, according to the module.
+  complaints =
+    settings:
+    map (failed: failed.message) (
+      lib.filter (
+        assertion: !assertion.assertion && lib.hasInfix "services.kitty-cam" assertion.message
+      ) (machineWith settings).config.assertions
+    );
+  keeping = catDetection: {
+    inherit catDetection;
+    keepPictures = true;
+  };
+
   evaluates =
     camera: (builtins.tryEval (toString (lib.attrValues (service camera).environment))).success;
   options =
@@ -76,8 +91,11 @@ assert
     "catDetection"
     "enable"
     "helpers"
+    "keepPictures"
     "origin"
     "package"
+    "pictureDays"
+    "pictureMegabytes"
     "router"
     "wrapUp"
   ];
@@ -120,6 +138,20 @@ assert !options.catDetection.type.check "always";
 assert router { } == "upnp";
 assert router { router = "manual"; } == "manual";
 assert !options.router.type.check "none";
+assert (environment { }).KITTYCAM_KEEP_PICTURES == "false";
+assert (environment (keeping "all-day")).KITTYCAM_KEEP_PICTURES == "true";
+assert complaints (keeping "all-day") == [ ];
+assert lib.all (catDetection: lib.length (complaints (keeping catDetection)) == 1) [
+  "off"
+  "while-watched"
+];
+# The limits hold also while nothing is kept, for what is left from before.
+assert (environment { }).KITTYCAM_PICTURE_DAYS == "3";
+assert (environment { }).KITTYCAM_PICTURE_MEGABYTES == "2000";
+assert (environment { pictureDays = 30; }).KITTYCAM_PICTURE_DAYS == "30";
+assert (environment { pictureMegabytes = 500; }).KITTYCAM_PICTURE_MEGABYTES == "500";
+assert !options.pictureDays.type.check 0;
+assert !options.pictureMegabytes.type.check 99;
 pkgs.runCommand "camera-test"
   {
     accepted =
