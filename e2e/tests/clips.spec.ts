@@ -356,6 +356,28 @@ test('a clip that the phone pauses goes on with a tap', async ({ newPhone, serve
   await tap.click();
   await expect(tap).toBeHidden();
   await seesMovingPicture(page, 5000, CLIP);
+
+  // The phone may also go on by itself.
+  await page.locator(CLIP).evaluate((video: HTMLVideoElement) => video.pause());
+  await expect(tap).toBeVisible();
+  await page.locator(CLIP).evaluate((video: HTMLVideoElement) => video.play());
+  await expect(tap).toBeHidden();
+});
+
+test('no outline is drawn around the sheet when the clips close', async ({ newPhone, server, recorded }) => {
+  const { page } = newPhone;
+  await pretendsVisits(page, recorded);
+  await newPhone.pair(server, 'My iPhone');
+  await button(page).click();
+  // As on an iPhone, where a tap does not focus a button, so that the sheet gets the focus back.
+  await page.keyboard.press('Shift');
+  await sheet(page).evaluate((sheet) => sheet.focus());
+  await watchClips(page).evaluate((button: HTMLElement) => button.click());
+  await seesMovingPicture(page, 5000, CLIP);
+  await close(page).evaluate((button: HTMLElement) => button.click());
+  await expect(player(page)).toBeHidden();
+  await expect(sheet(page)).toBeFocused();
+  await expect(sheet(page)).toHaveCSS('outline-style', 'none');
 });
 
 test('a refusal to play that comes late says nothing about the next clip', async ({ newPhone, server, recorded }) => {

@@ -103,6 +103,8 @@ h1 {
   letter-spacing: -0.02em;
 }
 
+/* Safari gives the focus back to a whole sheet, as it does not focus the button that was tapped. */
+dialog:focus,
 h1:focus,
 .sheet h2:focus { outline: none; }
 
