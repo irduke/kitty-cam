@@ -96,8 +96,17 @@ After rebuilding, put the secret link that keeps your name up to date in
 with `sudo nano /var/lib/kittycam/environment`:
 
 ```
-KITTYCAM_UPDATE_LINK="https://www.duckdns.org/update?domains=NAME&token=TOKEN"
+KITTYCAM_UPDATE_LINK="https://www.duckdns.org/update?domains=NAME&token=TOKEN&ipv6={ipv6}"
 ```
+
+`{ipv6}` becomes the server's public IPv6 address, so that phones on your home Wi-Fi still find it
+after your internet provider changes that address. If the router does not say that the old address is
+gone, that can take until it runs out. The link is called once with `{ipv6}` left empty, for your IPv4
+address, and then once with it filled in. Temporary addresses are never used. Without a public IPv6
+address, only the first call is made. This needs Linux.
+
+`{ipv6}` is made for DuckDNS. Leave it out with a provider that deletes an address when its value is
+empty, such as deSEC.
 
 Then run `sudo systemctl restart kittycam`.
 

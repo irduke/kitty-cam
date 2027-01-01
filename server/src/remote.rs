@@ -27,7 +27,9 @@ const LONGEST_GOODBYE: Duration = Duration::from_secs(5);
 #[derive(Args)]
 pub struct Options {
     /// Link from your domain provider that points the name at your home. It is secret, so set it
-    /// in the environment, where other users of this machine cannot see it.
+    /// in the environment, where other users of this machine cannot see it. `{ipv6}` in it stands
+    /// for this machine's public IPv6 address. The link is then also called with that left empty,
+    /// which suits DuckDNS, but makes some others delete the address.
     #[arg(long, env = "KITTYCAM_UPDATE_LINK", hide_env_values = true)]
     update_link: Option<String>,
     /// How port 443 on the home router is opened.
