@@ -4,7 +4,7 @@
 use std::{
     fs, io,
     path::{Path, PathBuf},
-    sync::mpsc::{self, Receiver, SyncSender},
+    sync::mpsc::{self, Receiver, SyncSender, TrySendError},
     thread,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -37,6 +37,8 @@ const ONE_MORE_AFTER: Duration = Duration::from_secs(10);
 const RANDOM_EVERY: Duration = Duration::from_secs(5 * 60);
 /// How many pictures may wait to be written. What does not fit is dropped.
 const WAITING: usize = 8;
+/// After this many in a row that fit, the writing has caught up, and dropping one is news again.
+const CAUGHT_UP_AFTER: usize = 2 * WAITING;
 /// Writing gives way to looking, and to the rest of the machine.
 const NICENESS: i32 = 15;
 const QUALITY: u8 = 95;
@@ -101,6 +103,11 @@ impl Choice {
         let may_be_a_cat = self.cats_until.is_some_and(|until| now <= until);
         (may_be_a_cat && self.budget.try_take().is_ok()).then_some(Kind::Cat)
     }
+
+    /// The random picture just chosen was not taken after all.
+    fn random_is_still_due(&mut self) {
+        self.next_random = Instant::now();
+    }
 }
 
 struct Picture {
@@ -115,6 +122,8 @@ pub struct Keeper {
     choice: Choice,
     clock: Clock,
     queue: SyncSender<Picture>,
+    problems: ProblemLog,
+    taken_since_a_drop: usize,
 }
 
 impl Keeper {
@@ -127,17 +136,40 @@ impl Keeper {
             choice: Choice::default(),
             clock,
             queue,
+            problems: ProblemLog::default(),
+            taken_since_a_drop: 0,
         }
     }
 
     /// Never waits, so that the looks go on whatever the disk does.
     pub(crate) fn looked_at(&mut self, picture: &Bytes, sighting: bool) {
-        if let Some(kind) = self.choice.choose(sighting) {
-            let _ = self.queue.try_send(Picture {
-                pixels: picture.clone(),
-                taken: (self.clock)().date,
-                kind,
-            });
+        let Some(kind) = self.choice.choose(sighting) else {
+            return;
+        };
+        let taken = (self.clock)().date;
+        let pixels = picture.clone();
+        match self.queue.try_send(Picture {
+            pixels,
+            taken,
+            kind,
+        }) {
+            Ok(()) => {
+                self.taken_since_a_drop = self.taken_since_a_drop.saturating_add(1);
+                if self.taken_since_a_drop >= CAUGHT_UP_AFTER {
+                    self.problems.solved();
+                }
+            }
+            Err(problem) => {
+                self.taken_since_a_drop = 0;
+                if kind == Kind::Random {
+                    self.choice.random_is_still_due();
+                }
+                let why = match problem {
+                    TrySendError::Full(_) => "writing them is too slow, so some are dropped",
+                    TrySendError::Disconnected(_) => "the thread that writes them has stopped",
+                };
+                self.problems.log(format!("cannot keep pictures: {why}"));
+            }
         }
     }
 }
@@ -345,12 +377,76 @@ mod tests {
             choice: Choice::default(),
             clock: Arc::new(Moment::now),
             queue,
+            problems: ProblemLog::default(),
+            taken_since_a_drop: 0,
         };
         let picture = Bytes::from(vec![0; PICTURE_BYTES]);
         for _ in 0..10 {
             keeper.looked_at(&picture, true);
         }
         assert_eq!(waiting.try_iter().count(), 2);
+    }
+
+    fn keeper(queue: SyncSender<Picture>) -> Keeper {
+        Keeper {
+            choice: Choice::default(),
+            clock: Arc::new(Moment::now),
+            queue,
+            problems: ProblemLog::default(),
+            taken_since_a_drop: 0,
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_random_picture_stays_due_until_the_queue_takes_it() {
+        let (queue, waiting) = mpsc::sync_channel(1);
+        let mut keeper = keeper(queue);
+        let picture = Bytes::from(vec![0; PICTURE_BYTES]);
+        let filler = Picture {
+            pixels: picture.clone(),
+            taken: UNIX_EPOCH,
+            kind: Kind::Cat,
+        };
+        keeper.queue.try_send(filler).ok().expect("there is room");
+        keeper.looked_at(&picture, false);
+        advance(SECOND).await;
+        keeper.looked_at(&picture, false);
+        waiting.try_recv().expect("the filler");
+
+        keeper.looked_at(&picture, false);
+        let taken = waiting.try_recv().expect("it is still due");
+        assert_eq!(taken.kind, Kind::Random);
+        keeper.looked_at(&picture, false);
+        assert!(waiting.try_recv().is_err(), "the next one in 5 minutes");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn says_once_that_pictures_are_dropped_and_again_after_it_has_passed() {
+        let (queue, waiting) = mpsc::sync_channel(1);
+        let mut keeper = keeper(queue);
+        let picture = Bytes::from(vec![0; PICTURE_BYTES]);
+        keeper.looked_at(&picture, true);
+        assert_eq!(keeper.problems.current(), None);
+        keeper.looked_at(&picture, true);
+        let dropping = keeper.problems.current().map(str::to_owned);
+        assert!(
+            dropping
+                .as_ref()
+                .is_some_and(|said| said.contains("dropped"))
+        );
+
+        // A writer that is only a little too slow is one problem, not a new one each time.
+        for _ in 0..20 {
+            waiting.try_recv().unwrap();
+            keeper.looked_at(&picture, true);
+            keeper.looked_at(&picture, true);
+            assert_eq!(keeper.problems.current(), dropping.as_deref());
+        }
+        for _ in 0..2 * WAITING {
+            waiting.try_recv().unwrap();
+            keeper.looked_at(&picture, true);
+        }
+        assert_eq!(keeper.problems.current(), None, "it has caught up");
     }
 
     /// A day long after 1970, in milliseconds.

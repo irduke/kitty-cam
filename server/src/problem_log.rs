@@ -26,6 +26,12 @@ impl ProblemLog {
         self.0 = None;
     }
 
+    /// The problem that was logged last, unless it has been solved.
+    #[cfg(test)]
+    pub fn current(&self) -> Option<&str> {
+        self.0.as_deref()
+    }
+
     fn is_news(&mut self, problem: &str) -> bool {
         let is_news = self.0.as_deref() != Some(problem);
         self.0 = Some(problem.to_owned());
