@@ -1,6 +1,9 @@
 {
   description = "Watch a camera live from an iPhone";
 
+  # Shows in the prompt that this is `nix develop`.
+  nixConfig.bash-prompt-prefix = "❄️ ";
+
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
 
   outputs =
@@ -16,6 +19,26 @@
       });
 
       nixosModules.default = ./nix/module.nix;
+
+      # What `make` needs, for `nix develop`.
+      devShells = forEachSystem (pkgs: {
+        default = pkgs.mkShell {
+          packages = [
+            pkgs.ffmpeg-headless
+            pkgs.go
+            pkgs.gst_all_1.gstreamer
+            pkgs.gst_all_1.gst-plugins-base
+            pkgs.gst_all_1.gst-plugins-good
+            pkgs.gst_all_1.gst-plugins-ugly
+            pkgs.nixfmt
+            pkgs.nodejs_26
+            # Gets the version in server/rust-toolchain.toml, which nixpkgs may not have yet.
+            pkgs.rustup
+          ];
+          # The browser that Playwright downloads does not start on NixOS.
+          KITTYCAM_TEST_BROWSER = lib.getExe pkgs.chromium;
+        };
+      });
 
       checks = forEachSystem (
         pkgs:
