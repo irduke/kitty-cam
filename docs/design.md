@@ -132,6 +132,12 @@ between phone and server, and no cloud software handles it.
   less than 500 MB free. The app gets all of a clip at once and plays it from memory, so the server
   needs no byte ranges. The clips play like stories, over the list of visits. A wrap-up that tells of
   a visit with a clip opens them from the first visit that it tells of. People may be in the clips.
+- **Viewer count (18).** The video says how many phones are watching, this one included. A phone is a
+  pass, so one with two calls for a moment, as when it reloads or changes quality, counts once, and
+  a call counts once it has connected. `kittycam film`, clips and the detector are no viewers. The
+  server tells each phone over a second data channel whenever the number differs from what it was
+  last told, which loses nothing, as only the newest number matters and it must arrive. The page
+  never clears the number, but shows it only with the video.
 
 ## Slices
 | # | Slice | First failing test | State |
@@ -154,12 +160,15 @@ between phone and server, and no cloud software handles it.
 | 15 | Kept pictures | What may be a cat is kept, and deleted in time | Done |
 | 16 | Other models | A file that cannot be used makes way for the built-in model | Done |
 | 17 | Wrap-up clips | A visit that starts gets a clip that the phone can play | Done |
+| 18 | Viewer count | A second phone makes both say that two are watching | Done |
 
 ## Known limits
 - A paired phone, or someone on the network path who repeats a packet they saw, can make the server
   send the encrypted video to another address for a moment. They still cannot watch it.
 - About seven addresses working together can use up all 100 connections, which keeps others out while
   it lasts. Video that is already playing goes on.
+- A phone that goes without a word, as when its network drops, counts as watching for about 15
+  seconds more.
 - After a long power cut, a login that has expired works until the server hears the right time.
 - A paired phone with its own software can send on thousands of raw data stream numbers without
   opening channels. `str0m` neither reports nor limits these, and each makes video cost the server
