@@ -497,6 +497,7 @@ mod tests {
         for _ in 0..20 {
             waiting.try_recv().unwrap();
             keeper.looked_at(&picture, true, true);
+            assert_eq!(keeper.problems.current(), dropping.as_deref());
             keeper.looked_at(&picture, true, true);
             assert_eq!(keeper.problems.current(), dropping.as_deref());
         }

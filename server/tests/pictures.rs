@@ -145,6 +145,34 @@ async fn the_pictures_after_a_cat_that_is_on_show_are_kept_too() {
 }
 
 #[tokio::test]
+async fn the_pictures_after_something_faint_are_not_kept() {
+    let home = TempDir::new().unwrap();
+    let looks = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&looks);
+    // Something faint once, and then nothing.
+    let detector = Watcher(move |_: &[u8]| {
+        let cat = kittycam::test_pattern::CAT;
+        let sighting = Sighting { cat, score: 0.1 };
+        let first = counted.fetch_add(1, Ordering::Relaxed) == 0;
+        Ok(Vec::from_iter(first.then_some(sighting)))
+    });
+    let keeper = Keeper::start(home.path(), Arc::new(Moment::now));
+    let _camera = command_camera::start_with_cats(
+        film_and_take_pictures(home.path()),
+        detector,
+        watch::channel(vec![]).0,
+        false,
+        Some(keeper),
+    );
+
+    wait_for(|| (looks.load(Ordering::Relaxed) >= 20).then_some(())).await;
+    sleep(Duration::from_millis(100)).await;
+    // The faint one, and perhaps a random one.
+    let files = kept(home.path());
+    assert!((1..=2).contains(&files.len()), "{files:?}");
+}
+
+#[tokio::test]
 async fn a_disk_that_fails_stops_nothing_and_pictures_are_kept_once_it_works() {
     let home = TempDir::new().unwrap();
     // A file where the directory belongs.
