@@ -73,7 +73,6 @@ export function createClipPlayer(
     const current = turn;
     try {
       await video!.play();
-      if (current === turn) prompt.hidden = true;
     } catch (error) {
       // iOS refuses in Low Power Mode. Anything else is another clip taking over, or the video's own error.
       if (current === turn && (error as DOMException).name === 'NotAllowedError') prompt.hidden = false;
@@ -100,6 +99,8 @@ export function createClipPlayer(
     video.addEventListener('pause', () => {
       if (url && video.paused && !video.ended && !video.error) prompt.hidden = false;
     });
+    // Also when the phone goes on by itself.
+    video.addEventListener('playing', () => { prompt.hidden = true; });
     video.addEventListener('error', () => {
       if (url) notice.textContent = 'Couldn’t play this clip.';
     });
