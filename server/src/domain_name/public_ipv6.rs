@@ -28,27 +28,49 @@ fn source() -> Option<Ipv6Addr> {
     }
 }
 
-/// Chooses from `listed`, the text of Linux's `/proc/net/if_inet6`. Of several addresses, `source`
-/// comes first, then one in its network (/64), and then the lowest, whatever the order.
-fn choose(listed: &str, source: Option<Ipv6Addr>) -> Option<Ipv6Addr> {
-    let network = |ip: Ipv6Addr| ip.to_bits() >> 64;
-    let elsewhere = |ip| source.is_none_or(|source| network(source) != network(ip));
-    let usable = listed.lines().filter_map(lasting_public);
-    usable.min_by_key(|&ip| (source != Some(ip), elsewhere(ip), ip))
+/// One line of Linux's `/proc/net/if_inet6`.
+struct Listed<'a> {
+    ip: Ipv6Addr,
+    flags: u8,
+    device: &'a str,
 }
 
-/// The address on a line, if it is public and here to stay.
-fn lasting_public(line: &str) -> Option<Ipv6Addr> {
+/// Chooses from `listed`, the text of Linux's `/proc/net/if_inet6`. Of several addresses, `source`
+/// comes first, then one on its device, such as the cable and not the Wi-Fi, then one in its network
+/// (/64), and then the lowest, whatever the order.
+fn choose(listed: &str, source: Option<Ipv6Addr>) -> Option<Ipv6Addr> {
+    let all = || listed.lines().filter_map(read);
+    // Often a temporary address, so this looks at those too.
+    let device = all().find(|one| Some(one.ip) == source);
+    let device = device.map(|one| one.device);
+    let network = |ip: Ipv6Addr| ip.to_bits() >> 64;
+    let usable = all().filter(is_lasting_and_public);
+    let best = usable.min_by_key(|one| {
+        (
+            source != Some(one.ip),
+            device != Some(one.device),
+            source.map(network) != Some(network(one.ip)),
+            one.ip,
+        )
+    });
+    best.map(|one| one.ip)
+}
+
+fn read(line: &str) -> Option<Listed<'_>> {
     // Address, device number, prefix length, scope, flags and device name, all numbers in hex.
-    let [address, _, _, _, flags, _] = line.split_whitespace().collect::<Vec<_>>()[..] else {
+    let [address, _, _, _, flags, device] = line.split_whitespace().collect::<Vec<_>>()[..] else {
         return None;
     };
     let ip = Ipv6Addr::from_bits(u128::from_str_radix(address, 16).ok()?);
     let flags = u8::from_str_radix(flags, 16).ok()?;
-    let [first, second, ..] = ip.segments();
+    (address.len() == 32).then_some(Listed { ip, flags, device })
+}
+
+fn is_lasting_and_public(one: &Listed<'_>) -> bool {
+    let [first, second, ..] = one.ip.segments();
     // Only 2000::/3 is for the public internet, and 2001:db8::/32 of it for documentation.
     let is_public = first & 0xe000 == 0x2000 && (first, second) != (0x2001, 0x0db8);
-    (address.len() == 32 && is_public && flags & NOT_LASTING == 0).then_some(ip)
+    is_public && one.flags & NOT_LASTING == 0
 }
 
 #[cfg(test)]
@@ -57,8 +79,15 @@ mod tests {
 
     /// A line as Linux writes it: address, device number, prefix length, scope, flags and device.
     fn line(address: &str, flags: u8) -> String {
+        line_on("eth0", address, flags)
+    }
+
+    fn line_on(device: &str, address: &str, flags: u8) -> String {
         let address: Ipv6Addr = address.parse().unwrap();
-        format!("{:032x} 02 40 00 {flags:02x}     eth0\n", address.to_bits())
+        format!(
+            "{:032x} 02 40 00 {flags:02x} {device:>8}\n",
+            address.to_bits()
+        )
     }
 
     fn chosen(listed: &str, source: Option<&str>) -> Option<String> {
@@ -103,6 +132,19 @@ mod tests {
             assert_eq!(chosen_from(Some("2a01::1")).as_deref(), Some("2600::1"));
             assert_eq!(chosen_from(None).as_deref(), Some("2600::1"));
         }
+    }
+
+    #[test]
+    fn with_cable_and_wifi_at_home_the_one_in_use_is_chosen() {
+        let listed = [
+            line_on("wlan0", "2a00::5", 0x00),
+            line_on("end0", "2a00::ffff", 0x01),
+            line_on("end0", "2a00::9", 0x00),
+        ]
+        .concat();
+        // The source is a temporary address of the cable.
+        let chosen_one = chosen(&listed, Some("2a00::ffff"));
+        assert_eq!(chosen_one.as_deref(), Some("2a00::9"));
     }
 
     #[test]
