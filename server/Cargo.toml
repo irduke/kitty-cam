@@ -25,6 +25,7 @@ if-addrs = "0.16.0"
 igd-next = { version = "0.18.0", default-features = false, features = ["aio_tokio"] }
 image = { version = "0.25.10", default-features = false, features = ["jpeg"] }
 jpeg-encoder = "0.7.1"
+mp4-atom = "0.18"
 qrcode = { version = "0.15.0", default-features = false }
 rust-embed = { version = "8.14.0", features = ["mime-guess"] }
 rustix = { version = "1.1.7", default-features = false, features = ["fs", "net", "process", "std"] }
@@ -34,8 +35,9 @@ serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 sha2 = "0.11.3"
 str0m = { version = "0.26.0", default-features = false, features = ["aws-lc-rs"] }
-tokio = { version = "1.55.0", features = ["macros", "rt-multi-thread", "net", "sync", "time", "process", "io-util", "signal"] }
+tokio = { version = "1.55.0", features = ["macros", "rt-multi-thread", "net", "sync", "time", "process", "io-util", "signal", "fs"] }
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws-lc-rs", "tls12"] }
+tokio-util = { version = "0.7.20", features = ["io"] }
 tract-onnx = { version = "0.23.12", default-features = false }
 url = "2.5.9"
 web-push-native = { version = "0.6.0", default-features = false }

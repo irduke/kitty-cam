@@ -376,7 +376,8 @@ body:has(.sheet[open]) #cat { visibility: hidden; }
   font-size: min(0.9375rem, 8vw);
 }
 
-#visits section + section { margin-top: 28px; }
+/* With the 8px above a day's heading, which does not collapse into this, 28px apart. */
+#visits section + section { margin-top: 20px; }
 
 #visits h3 {
   margin: 8px 0;
@@ -425,13 +426,194 @@ body:has(.sheet[open]) #cat { visibility: hidden; }
 #visits li + li { border-top: 1px solid rgb(244 244 245 / 0.1); }
 #visits li span { color: var(--muted); }
 
-#visits .ongoing span {
+#visits .ongoing span:not(.visit) {
   padding: 0.125rem 0.625rem;
   border-radius: 1em;
   background: rgb(52 211 153 / 0.15);
   color: var(--good);
   font-weight: 500;
 }
+
+#visits .day {
+  display: flex;
+  flex-wrap: wrap; /* For large text. */
+  align-items: center;
+  justify-content: space-between;
+  gap: 0 1rem;
+}
+
+#visits .day button {
+  min-height: 44px;
+  margin-bottom: 4px;
+  padding: 0.25rem 0.875rem;
+  border-radius: 22px;
+  background: rgb(244 244 245 / 0.12);
+  color: inherit;
+  font-size: min(0.875rem, 8vw);
+}
+
+/* A row with a clip is a button from edge to edge. */
+#visits li:has(button) { padding: 0; }
+
+#visits li button {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  width: 100%;
+  min-height: 44px;
+  padding: 0.625rem 0;
+  border-radius: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  text-align: start;
+}
+
+#visits li button:active { background: rgb(244 244 245 / 0.1); }
+#visits li button:focus-visible { outline-offset: -2px; }
+
+#visits li .visit {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap; /* For large text. */
+  align-items: center;
+  justify-content: space-between;
+  gap: 0 1rem;
+  min-width: 0;
+  color: inherit;
+}
+
+#visits li button svg {
+  flex: none;
+  box-sizing: border-box;
+  width: 28px;
+  height: 28px;
+  padding: 6px;
+  border-radius: 50%;
+  background: rgb(244 244 245 / 0.12);
+  fill: currentColor;
+}
+
+/* The clips of visits, over everything, one at a time. */
+#clips {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  background: #000;
+  color: var(--ink);
+}
+
+#clips::backdrop { background: #000; }
+
+/* The halves that a tap goes back or on with. */
+#clips .back,
+#clips .onward {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  min-height: 0;
+  padding: 0;
+  border-radius: 0;
+  background: none;
+  -webkit-tap-highlight-color: transparent; /* Else half the clip flashes. */
+}
+
+#clips .back { left: 0; width: 33.34%; }
+#clips .onward { right: 0; width: 66.66%; }
+#clips .back:focus-visible,
+#clips .onward:focus-visible { outline-offset: -4px; }
+
+#clips header {
+  position: absolute;
+  inset: 0 0 auto;
+  padding: calc(env(safe-area-inset-top) + 8px) max(12px, env(safe-area-inset-right)) 24px
+    max(12px, env(safe-area-inset-left));
+  background: linear-gradient(rgb(0 0 0 / 0.6), transparent);
+  pointer-events: none;
+}
+
+#clips .bars {
+  display: flex;
+  gap: min(4px, 0.5%);
+}
+
+#clips .bars > span {
+  flex: 1;
+  height: 3px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: rgb(244 244 245 / 0.35);
+}
+
+#clips .bars span span {
+  display: block;
+  height: 100%;
+  background: var(--ink);
+  scale: 0 1;
+  transform-origin: left;
+}
+
+#clips .title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+#clips h2 {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-size: min(1rem, 8vmin); /* Else large text would cover the clip. */
+  font-weight: 600;
+  text-shadow: 0 1px 2px #000;
+}
+
+#clips h2:focus { outline: none; }
+
+#clips .close {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 48px;
+  min-height: 48px;
+  padding: 0;
+  border-radius: 50%;
+  background: var(--glass);
+  color: inherit;
+  pointer-events: auto;
+}
+
+#clips .close svg {
+  width: 24px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+}
+
+#clips .notice,
+#clips .tap {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  translate: -50% -50%;
+  width: max-content;
+  max-width: calc(100% - 48px);
+  font-size: min(1.0625rem, 9vmin);
+  text-align: center;
+}
+
+#clips .notice { color: var(--ink); pointer-events: none; }
+#clips .tap[hidden] { display: none; }
 
 /* There is no height to spare for the cat, so it peeks out sideways, 51px far. */
 @media (orientation: landscape) and (max-height: 480px) {
@@ -525,8 +707,10 @@ body:has(.sheet[open]) #cat { visibility: hidden; }
   .sheet { animation: rise 0.35s cubic-bezier(0.2, 0.9, 0.3, 1); }
   .peek { animation: peek 0.45s 0.25s cubic-bezier(0.3, 1.4, 0.5, 1) backwards; }
   .toggle::after { transition: translate 0.2s; }
+  #clips .bars span span { transition: scale 0.25s linear; }
+  #clips .notice:not(:empty) { animation: appear 0.2s 0.2s backwards; }
   #visits rect.ongoing,
-  #visits .ongoing span { animation: glow 2s ease-in-out infinite; }
+  #visits .ongoing span:not(.visit) { animation: glow 2s ease-in-out infinite; }
 
   main:not([data-state='live'], :has(form:not([hidden]))) .gaze,
   main:has([aria-disabled='true']) .gaze { animation: search 3s ease-in-out infinite; }

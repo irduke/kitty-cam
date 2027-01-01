@@ -17,6 +17,7 @@ use kittycam::{
     camera::Camera,
     cats::{
         Cat, Detector,
+        clips::{self, Recorder},
         history::History,
         kept::{self, Keeper},
         model::Model,
@@ -64,6 +65,14 @@ enum Task {
         camera: CameraOptions,
         #[command(flatten)]
         pictures: PictureOptions,
+        /// Keep a clip of the start of each visit, in `clips` in the data directory, for the app to
+        /// play. People may be in them. Needs cat detection all day.
+        #[arg(
+            long,
+            env = "KITTYCAM_KEEP_CLIPS",
+            value_parser = clap::builder::BoolishValueParser::new()
+        )]
+        keep_clips: bool,
         #[command(flatten)]
         remote: remote::Options,
     },
@@ -279,8 +288,11 @@ fn main() -> ExitCode {
             origin,
             camera,
             pictures,
+            keep_clips,
             remote,
-        } => serve(&data_dir, addr, &origin, camera, &pictures, remote),
+        } => serve(
+            &data_dir, addr, &origin, camera, &pictures, keep_clips, remote,
+        ),
         Task::Pair => tell(admin::send(&data_dir, &Command::Pair)),
         Task::Phones => tell(admin::send(&data_dir, &Command::Phones)),
         Task::Revoke { name } => tell(admin::send(&data_dir, &Command::Revoke { name })),
@@ -329,6 +341,7 @@ async fn serve(
     origin: &Url,
     camera: CameraOptions,
     pictures: &PictureOptions,
+    keep_clips: bool,
     options: remote::Options,
 ) -> io::Result<()> {
     let mut terminated = signal(SignalKind::terminate())?;
@@ -346,13 +359,24 @@ async fn serve(
     // Also while none are kept, for those that are left from before.
     let tidying = kept::tidy_regularly(data_dir.to_owned(), limits, Arc::new(Moment::now));
     tokio::spawn(tidying);
+    let tidying = clips::tidy_regularly(data_dir.to_owned(), Arc::new(Moment::now));
+    tokio::spawn(tidying);
+    if keep_clips && !all_day {
+        eprintln!("no clips are kept, as that needs cat detection all day");
+    }
     let (camera, cats) = camera.open(pictures.keep_pictures.then_some(data_dir));
     let history = all_day.then(|| History::open(data_dir, Arc::new(Moment::now)));
+    let viewers = Viewers::bind(addr, Arc::clone(&camera), cats.clone()).await?;
     if let Some(history) = &history {
-        let announcing = visits::announce(cats.clone(), notifier.clone(), history.clone());
+        let recorder = keep_clips.then(|| {
+            let directory = data_dir.join(clips::DIRECTORY);
+            let directory = directory.display();
+            eprintln!("keeping a clip of each visit in {directory}");
+            Recorder::new(camera, viewers.clone(), data_dir)
+        });
+        let announcing = visits::announce(cats, notifier.clone(), history.clone(), recorder);
         tokio::spawn(announcing);
     }
-    let viewers = Viewers::bind(addr, camera, cats).await?;
     let stopped = async {
         tokio::select! {
             _ = terminated.recv() => Ok(()),

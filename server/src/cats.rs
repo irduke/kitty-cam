@@ -1,5 +1,7 @@
 //! Cats in the camera's picture.
 
+pub mod clips;
+mod files;
 pub mod history;
 pub mod kept;
 mod lookout;

@@ -2,27 +2,24 @@
 //! and improve the detector with. People may be in them.
 
 use std::{
-    fs, io,
+    io,
     path::{Path, PathBuf},
     sync::mpsc::{self, Receiver, SyncSender, TrySendError},
     thread,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime},
 };
 
 use bytes::Bytes;
 use jpeg_encoder::{ColorType, Encoder, SamplingFactor};
-use rustix::{fs::statvfs, process::nice};
-use tokio::{
-    task::spawn_blocking,
-    time::{Instant, MissedTickBehavior, interval},
-};
+use rustix::process::nice;
+use tokio::time::Instant;
 
-use super::PictureSize;
+use super::{
+    PictureSize,
+    files::{self, LEFT_FREE, Rules, free_space, milliseconds},
+};
 use crate::{
-    access::Clock,
-    allowance::Allowance,
-    private_files::{PrivateFiles, unless_missing},
-    problem_log::ProblemLog,
+    access::Clock, allowance::Allowance, private_files::PrivateFiles, problem_log::ProblemLog,
 };
 
 /// Where they are, in the data directory.
@@ -42,12 +39,6 @@ const CAUGHT_UP_AFTER: usize = 2 * WAITING;
 /// Writing gives way to looking, and to the rest of the machine.
 const NICENESS: i32 = 15;
 const QUALITY: u8 = 95;
-/// No picture is kept while the disk has less than this free, which pairings, visits and the rest
-/// of the machine need more.
-const LEFT_FREE: u64 = 500_000_000;
-const TIDIED_EVERY: Duration = Duration::from_secs(60 * 60);
-/// A file that has been in the making for longer was left behind.
-const LONGEST_WRITE: Duration = Duration::from_secs(60);
 
 /// How long kept pictures stay, and how much space they may take together.
 #[derive(Clone, Copy, Debug)]
@@ -188,12 +179,6 @@ impl Keeper {
     }
 }
 
-/// Bytes that may still be written to the disk that holds `directory`.
-fn free_space(directory: &Path) -> io::Result<u64> {
-    let disk = statvfs(directory)?;
-    Ok(disk.f_bavail.saturating_mul(disk.f_frsize))
-}
-
 fn write(
     directory: &Path,
     waiting: &Receiver<Picture>,
@@ -231,12 +216,6 @@ fn store(
     files.add(&name, &jpeg)
 }
 
-/// Since 1970, or 0 for a clock that is set before then.
-fn milliseconds(time: SystemTime) -> u64 {
-    let since = time.duration_since(UNIX_EPOCH).unwrap_or_default();
-    u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
-}
-
 /// When the picture in a file was taken, and whether the file is finished, if its name is one that
 /// we give.
 pub(super) fn parse_name(name: &str) -> Option<(u64, bool)> {
@@ -250,74 +229,20 @@ pub(super) fn parse_name(name: &str) -> Option<(u64, bool)> {
     (is_kind && is_number).then_some((taken.parse().ok()?, finished))
 }
 
-/// Deletes pictures that are too old or, the oldest first, too many, and files left unfinished.
-/// Other files stay.
-fn tidy(directory: &Path, limits: Limits, now: SystemTime) -> io::Result<()> {
-    let files = match fs::read_dir(directory) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-        files => files?,
-    };
-    let now = milliseconds(now);
-    let longest = u64::from(limits.days) * 24 * 60 * 60 * 1000;
-    let mut outcome = Ok(());
-    let mut delete = |path: PathBuf| {
-        let deleted = unless_missing(fs::remove_file(path));
-        // One that cannot be deleted does not keep the others.
-        if outcome.is_ok() {
-            outcome = deleted;
-        }
-    };
-    let mut young = vec![];
-    for file in files {
-        let file = file?;
-        let Some((taken, finished)) = file.file_name().to_str().and_then(parse_name) else {
-            continue;
-        };
-        // It may be gone by now.
-        let Ok(metadata) = file.metadata() else {
-            continue;
-        };
-        if !metadata.is_file() {
-            continue;
-        }
-        if !finished {
-            if u128::from(now.abs_diff(taken)) > LONGEST_WRITE.as_millis() {
-                delete(file.path());
-            }
-        // One from the future, by a clock that has been set back, has no age.
-        } else if now.saturating_sub(taken) > longest {
-            delete(file.path());
-        } else {
-            young.push((taken, file.path(), metadata.len()));
-        }
+fn rules(limits: Limits) -> Rules {
+    let day = Duration::from_secs(24 * 60 * 60);
+    Rules {
+        parse_name,
+        longest: day.saturating_mul(limits.days),
+        most_bytes: limits.megabytes.saturating_mul(1_000_000),
+        what: "pictures",
     }
-    young.sort();
-    let most = limits.megabytes.saturating_mul(1_000_000);
-    let mut space = 0_u64;
-    for (_, path, length) in young.into_iter().rev() {
-        space = space.saturating_add(length);
-        if space > most {
-            delete(path);
-        }
-    }
-    outcome
 }
 
 /// Tidies the pictures in `data_dir` now and every hour, also while none are kept any more.
 pub async fn tidy_regularly(data_dir: PathBuf, limits: Limits, clock: Clock) {
     let directory = data_dir.join(DIRECTORY);
-    let mut problems = ProblemLog::default();
-    let mut hourly = interval(TIDIED_EVERY);
-    hourly.set_missed_tick_behavior(MissedTickBehavior::Delay);
-    loop {
-        hourly.tick().await;
-        let (directory, now) = (directory.clone(), clock().date);
-        let tidied = spawn_blocking(move || tidy(&directory, limits, now)).await;
-        match tidied.map_err(io::Error::other).flatten() {
-            Ok(()) => problems.solved(),
-            Err(problem) => problems.log(format!("cannot delete old pictures: {problem}")),
-        }
-    }
+    files::tidy_regularly(directory, rules(limits), clock).await;
 }
 
 #[cfg(test)]
@@ -334,6 +259,10 @@ mod tests {
 
     use super::*;
     use crate::{access::Moment, cats::PICTURE_SIZE};
+
+    fn tidy(directory: &Path, limits: Limits, now: SystemTime) -> io::Result<()> {
+        files::tidy(directory, rules(limits), now)
+    }
 
     const SECOND: Duration = Duration::from_secs(1);
     const DAY: Duration = Duration::from_secs(24 * 60 * 60);

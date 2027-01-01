@@ -1,7 +1,7 @@
 {
   "visits": [
-    { "start": 1798738920, "isOngoing": true },
-    { "start": 1798720200, "end": 1798720920, "isOngoing": false },
-    { "start": 1798650000, "isOngoing": false }
+    { "start": 1798738920, "isOngoing": true, "hasClip": false },
+    { "start": 1798720200, "end": 1798720920, "isOngoing": false, "hasClip": true },
+    { "start": 1798650000, "isOngoing": false, "hasClip": false }
   ]
 }

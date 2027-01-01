@@ -8,7 +8,7 @@ use tokio::{
     time::{Instant, timeout_at},
 };
 
-use super::{Cat, history::History};
+use super::{Cat, clips::Recorder, history::History};
 use crate::{
     notifications::{Notification, Notifier},
     notify_command::summary,
@@ -27,13 +27,23 @@ enum Visit {
     Ended,
 }
 
-/// Sends a notification for each visit in what `cats` hears, keeps the visit in `history`, and logs
-/// when each starts and ends. Goes on until the sender of `cats` is gone.
-pub async fn announce(cats: watch::Receiver<Vec<Cat>>, notifier: Notifier, history: History) {
+/// Sends a notification for each visit in what `cats` hears, keeps the visit in `history`, has
+/// `recorder` keep a clip of its start, if there is one, and logs when each starts and ends. Goes on
+/// until the sender of `cats` is gone.
+pub async fn announce(
+    cats: watch::Receiver<Vec<Cat>>,
+    notifier: Notifier,
+    history: History,
+    recorder: Option<Recorder>,
+) {
     follow(cats, |visit, since_the_cat| {
         match visit {
             Visit::Started => {
-                history.started();
+                let start = history.started();
+                // By itself too, as it takes a while.
+                if let Some(recorder) = recorder.clone() {
+                    drop(tokio::spawn(async move { recorder.record(start).await }));
+                }
                 // By itself, so that slow sending does not hold up following the looks.
                 drop(tokio::spawn(tell_phones(notifier.clone())));
             }
@@ -140,8 +150,9 @@ mod tests {
     use super::*;
     use crate::{
         access::{Access, Clock, Moment},
-        cats::history::Recent,
-        test_pattern::CAT,
+        cats::{clips, history::Recent},
+        test_pattern::{self, CAT},
+        viewers::Viewers,
     };
 
     const MINUTE: Duration = Duration::from_secs(60);
@@ -250,7 +261,7 @@ mod tests {
         let notifier = Notifier::open(data.path(), access);
         let history = History::open(data.path(), clock.clone());
         let (looks, cats) = watch::channel(vec![]);
-        tokio::spawn(announce(cats, notifier, history.clone()));
+        tokio::spawn(announce(cats, notifier, history.clone(), None));
         let look = async |cats: &[Cat]| {
             looks.send(cats.to_vec()).expect("still followed");
             sleep(Duration::from_millis(200)).await;
@@ -289,5 +300,30 @@ mod tests {
             saved = History::open(data.path(), clock.clone()).recent();
         }
         assert_eq!(saved[0].end, Some(second(gone)));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_visit_that_starts_gets_a_clip_named_after_its_start() {
+        let data = TempDir::new().unwrap();
+        let clock: Clock = Arc::new(Moment::now);
+        let origin = "http://localhost:8080".parse().unwrap();
+        let access = Access::open(data.path(), &origin, clock.clone()).unwrap();
+        let notifier = Notifier::open(data.path(), access);
+        let history = History::open(data.path(), clock);
+        let camera = Arc::new(test_pattern::start());
+        let (looks, cats) = watch::channel(vec![]);
+        let address = "127.0.0.1:0".parse().unwrap();
+        let viewers = Viewers::bind(address, camera.clone(), cats.clone());
+        let recorder = Recorder::new(camera, viewers.await.unwrap(), data.path());
+        tokio::spawn(announce(cats, notifier, history.clone(), Some(recorder)));
+
+        for _ in 0..8 {
+            looks.send(vec![CAT]).unwrap();
+            sleep(Duration::from_millis(200)).await;
+        }
+        let start = history.recent()[0].start;
+        assert!(!clips::exists(data.path(), start), "it takes 10 seconds");
+        sleep(Duration::from_secs(11)).await;
+        assert!(clips::exists(data.path(), start));
     }
 }

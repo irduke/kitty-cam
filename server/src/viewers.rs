@@ -61,6 +61,17 @@ pub struct Viewers {
     joining: mpsc::Sender<Newcomer>,
     /// The camera films until then, whether anyone watches or not.
     film_until: watch::Sender<time::Instant>,
+    /// How many `Recording`s there are, which the camera films for too.
+    recordings: watch::Sender<usize>,
+}
+
+/// Keeps the camera filming the high quality, for a clip, until it is dropped.
+pub struct Recording(watch::Sender<usize>);
+
+impl Drop for Recording {
+    fn drop(&mut self) {
+        self.0.send_modify(|recordings| *recordings -= 1);
+    }
 }
 
 struct Newcomer {
@@ -82,12 +93,15 @@ impl Viewers {
         let address = socket.address();
         let (joining, newcomers) = mpsc::channel(MAX_WAITING_TO_JOIN);
         let (film_until, filming) = watch::channel(time::Instant::now());
-        tokio::spawn(serve(socket, camera, cats, newcomers, filming));
+        let recordings = watch::Sender::new(0);
+        let recording = recordings.subscribe();
+        tokio::spawn(serve(socket, camera, cats, newcomers, filming, recording));
         Ok(Self {
             address,
             public_ip: watch::Sender::default(),
             joining,
             film_until,
+            recordings,
         })
     }
 
@@ -127,6 +141,13 @@ impl Viewers {
         Ok(answer)
     }
 
+    /// Has the camera film the high quality until what it returns is dropped, without showing it
+    /// to anyone new. It neither shortens nor extends what `film` asked for.
+    pub fn record(&self) -> Recording {
+        self.recordings.send_modify(|recordings| *recordings += 1);
+        Recording(self.recordings.clone())
+    }
+
     /// Films the high quality for `duration` from now, in place of any time still left, without
     /// showing it to anyone new.
     pub async fn film(&self, duration: Duration) -> Result<(), CannotWatch> {
@@ -143,6 +164,7 @@ async fn serve(
     mut cats: watch::Receiver<Vec<Cat>>,
     mut newcomers: mpsc::Receiver<Newcomer>,
     mut film_until: watch::Receiver<time::Instant>,
+    mut recordings: watch::Receiver<usize>,
 ) {
     let mut high = camera.watch(Quality::High);
     let mut low = camera.watch(Quality::Low);
@@ -151,8 +173,9 @@ async fn serve(
     loop {
         let until = *film_until.borrow_and_update();
         let filming = (time::Instant::now() < until).then_some(until);
+        let recording = *recordings.borrow_and_update() > 0;
         for quality in [Quality::High, Quality::Low] {
-            let asked_for = quality == Quality::High && filming.is_some();
+            let asked_for = quality == Quality::High && (filming.is_some() || recording);
             camera.set_watched(quality, asked_for || audience.watches(quality));
         }
         tokio::select! {
@@ -178,6 +201,7 @@ async fn serve(
             Ok(()) = cats.changed() => audience.show_cats(&cats.borrow_and_update()),
             Ok((from, packet)) = socket.receive() => audience.receive(from, packet, Instant::now()),
             Ok(()) = film_until.changed() => {}
+            Ok(()) = recordings.changed() => {}
             () = reach(filming) => {}
             () = reach(audience.wake_at().map(Into::into)) => {}
         }
@@ -661,6 +685,47 @@ mod tests {
         let seen_before = watching.phone.pictures.len();
         let sees_more = watching.until(|phone| phone.pictures.len() > seen_before);
         film_until(&camera, sees_more).await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_recording_makes_the_high_video_wanted_until_it_ends() {
+        let camera = broadcast::Sender::new(2);
+        let fake = FakeCamera::new(&camera);
+        let mut watched = fake.watched.subscribe();
+        let viewers = serve(fake).await;
+        hears(&mut watched, NOTHING, 1).await;
+
+        let one = viewers.record();
+        hears(&mut watched, HIGH, 1).await;
+        let other = viewers.record();
+        drop(one);
+        sleep(MINUTE).await;
+        assert_eq!(*watched.borrow(), HIGH, "the other one goes on");
+        drop(other);
+        hears(&mut watched, NOTHING, 1).await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_recording_neither_shortens_nor_extends_filming_nor_the_other_way_round() {
+        let camera = broadcast::Sender::new(2);
+        let fake = FakeCamera::new(&camera);
+        let mut watched = fake.watched.subscribe();
+        let viewers = serve(fake).await;
+        hears(&mut watched, NOTHING, 1).await;
+
+        viewers.film(MINUTE).await.unwrap();
+        let recording = viewers.record();
+        hears(&mut watched, HIGH, 1).await;
+        sleep(MINUTE / 4).await;
+        drop(recording);
+        rests_after(&mut watched, MINUTE * 3 / 4).await;
+
+        let recording = viewers.record();
+        viewers.film(MINUTE / 4).await.unwrap();
+        sleep(MINUTE).await;
+        assert_eq!(*watched.borrow(), HIGH, "the recording goes on");
+        drop(recording);
+        hears(&mut watched, NOTHING, 1).await;
     }
 
     /// Checks that the camera films for `time` from now, and no longer.

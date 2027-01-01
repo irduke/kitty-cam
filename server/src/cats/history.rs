@@ -16,7 +16,7 @@ use crate::{access::Clock, private_files::PrivateFiles, problem_log::write_line}
 const FILE: &str = "visits.json";
 const WEEK: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 /// How long phones see a visit.
-const LISTED_FOR: Duration = WEEK;
+pub(super) const LISTED_FOR: Duration = WEEK;
 /// Longer, so that a weekly wrap-up that comes late still tells of every visit.
 const KEPT_FOR: Duration = WEEK.saturating_mul(2);
 
@@ -85,7 +85,8 @@ impl History {
         }
     }
 
-    pub fn started(&self) {
+    /// Returns when it started, which also names it.
+    pub fn started(&self) -> u64 {
         let start = self.now();
         let mut state = self.state();
         state.visits.push(Kept {
@@ -94,6 +95,12 @@ impl History {
             told: false,
         });
         state.ongoing = Some(start);
+        start
+    }
+
+    /// Where the visits are kept, and what else belongs to them.
+    pub(crate) fn data_dir(&self) -> &Path {
+        &self.data_dir
     }
 
     /// Ends the visit that goes on. Its cat was last on show this long ago.

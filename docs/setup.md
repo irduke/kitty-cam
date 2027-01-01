@@ -51,9 +51,9 @@ processor time while the camera films.
 
 To have cats looked for also while nobody watches, use `"all-day"` instead. The camera is then on all
 day, about two pictures a second are looked at, without making video, and they stay in memory,
-unless you [keep some](#keep-pictures-of-your-cats). It
-takes processor time all day, so the server gets warmer. Watch how warm it gets, and give a small one
-a heatsink.
+unless you [keep some](#keep-pictures-of-your-cats). With `keepClips`, below, video is also made for
+a short while at each visit, and kept. It takes processor time all day, so the server gets warmer.
+Watch how warm it gets, and give a small one a heatsink.
 
 With `"all-day"`, the phones with [notifications](#5-get-notifications) on also get "Cat spotted" when
 a cat comes, and again only after no cat has been seen for 10 minutes. The app then also has a list of
@@ -69,6 +69,27 @@ Twice a day is `"8,20:00"`, and once a week `"Sun 18:00"`. `systemd-analyze cale
 when such a time comes next. The time zone is the server's own, which is UTC unless you set
 `time.timeZone`. The notification makes no sound, unless you also set `wrapUp.silent = false;`. Without
 visits, none is sent. One that was missed while the server was off is sent when it is back.
+
+To also see what the cats did, keep a short clip of each visit. This is off unless you turn it on,
+with `catDetection = "all-day"`:
+
+```nix
+services.kitty-cam.keepClips = true;
+```
+
+**People may be in the clips.** Tell whoever lives there or visits.
+
+Each clip is 10 seconds of the start of a visit, and misses about its first 4 seconds. In the app,
+tap a visit in the list, or "Watch clips" next to a day. Tap on the right for the next clip and on the
+left for the one before. A tap on a wrap-up notification plays the clips of the visits that it tells
+of, and of any since.
+
+The clips are in `/var/lib/kittycam/clips`, which only kitty-cam and root can read, and the server
+sends them only to paired phones. They are deleted after 7 days, and the oldest earlier once all take
+more than 1 GB. None is kept while the disk has less than 500 MB free. To delete them all now, turn
+`keepClips` off, rebuild, and run `sudo rm -r /var/lib/kittycam/clips`. A backup of
+`/var/lib/kittycam` holds the clips too. Without NixOS, the same is set with `--keep-clips` or
+`KITTYCAM_KEEP_CLIPS=true`.
 
 After rebuilding, put the secret link that keeps your name up to date in
 `/var/lib/kittycam/environment`, which stays out of the Nix store. Create it as root, for example
@@ -222,3 +243,8 @@ Automated tests cannot cover these.
 - [ ] Tapping it shows live video, with the app closed and with it in the background
 - [ ] Tapping a wrap-up shows the list of visits, with the app closed and with it in the background
 - [ ] It arrives on cellular, and no longer after turning Notifications off
+- [ ] With `keepClips` on, a visit's clip plays from the list of visits, and from a tap on the wrap-up,
+      with the app closed and with it in the background
+- [ ] In Low Power Mode, clips play, or "Tap to play" works
+- [ ] On cellular, clips load and play
+- [ ] After watching clips, the live video goes on

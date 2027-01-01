@@ -60,6 +60,7 @@ pub fn routes(
             put(notifications::subscribe).delete(notifications::unsubscribe),
         )
         .route("/api/visits", get(visits::list))
+        .route("/api/visits/{start}/clip", get(visits::clip))
         .layer(DefaultBodyLimit::max(MAX_BODY_SIZE))
         .with_state(Service {
             viewers,

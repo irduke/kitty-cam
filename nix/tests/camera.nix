@@ -91,6 +91,7 @@ assert
     "catDetection"
     "enable"
     "helpers"
+    "keepClips"
     "keepPictures"
     "model"
     "origin"
@@ -152,6 +153,29 @@ assert lib.all (catDetection: lib.length (complaints (keeping catDetection)) == 
   "off"
   "while-watched"
 ];
+assert (environment { }).KITTYCAM_KEEP_CLIPS == "false";
+assert
+  (environment {
+    catDetection = "all-day";
+    keepClips = true;
+  }).KITTYCAM_KEEP_CLIPS == "true";
+assert
+  complaints {
+    catDetection = "all-day";
+    keepClips = true;
+  } == [ ];
+assert lib.all
+  (
+    catDetection:
+    lib.length (complaints {
+      inherit catDetection;
+      keepClips = true;
+    }) == 1
+  )
+  [
+    "off"
+    "while-watched"
+  ];
 # The limits hold also while nothing is kept, for what is left from before.
 assert (environment { }).KITTYCAM_PICTURE_DAYS == "3";
 assert (environment { }).KITTYCAM_PICTURE_MEGABYTES == "2000";

@@ -86,10 +86,10 @@ in
       default = "off";
       description = ''
         When to look for cats. `while-watched` looks while somebody watches, and draws boxes around
-        them on the phones. `all-day` also looks while nobody watches, without making video, about
-        twice a second, and sends a notification when a cat comes, to the phones that have
-        notifications on. The camera is then on all day. The pictures stay in memory, and none are
-        kept unless `keepPictures` is on. When the cats came and went is kept for 14 days, and the
+        them on the phones. `all-day` also looks while nobody watches, about twice a second, and
+        sends a notification when a cat comes, to the phones that have notifications on. The camera
+        is then on all day. No video is made for this and the pictures stay in memory, unless
+        `keepClips` or `keepPictures` is on. When the cats came and went is kept for 14 days, and the
         app shows the last 7.
       '';
     };
@@ -118,6 +118,20 @@ in
         the disk has less than 500 MB free. People may be in the pictures. They are kept for `pictureDays`
         days, in `pictures` in {file}`/var/lib/kittycam`, which only kitty-cam and root can read,
         and kitty-cam sends them nowhere. Needs `catDetection` to be `all-day`.
+      '';
+    };
+
+    keepClips = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = ''
+        Whether to keep a short clip of the start of each visit, which the app plays, and which a
+        tap on the wrap-up's notification opens. A clip is 10 seconds of the large video, without
+        the first few seconds of the visit. People may be in the clips. They are kept for 7 days,
+        the oldest go earlier once all take more than 1 GB, and none are kept while the disk has
+        less than 500 MB free. They are in `clips` in {file}`/var/lib/kittycam`, which only
+        kitty-cam and root can read, and kitty-cam sends them only to paired phones. Needs
+        `catDetection` to be `all-day`.
       '';
     };
 
@@ -226,6 +240,10 @@ in
         assertion = cfg.keepPictures -> cfg.catDetection == "all-day";
         message = ''services.kitty-cam.keepPictures needs services.kitty-cam.catDetection = "all-day".'';
       }
+      {
+        assertion = cfg.keepClips -> cfg.catDetection == "all-day";
+        message = ''services.kitty-cam.keepClips needs services.kitty-cam.catDetection = "all-day".'';
+      }
     ];
 
     system.checks = [ sourceCheck ] ++ lib.optional (cfg.wrapUp.schedule != null) scheduleCheck;
@@ -257,6 +275,7 @@ in
         KITTYCAM_MODEL =
           if cfg.model == null then null else lib.replaceStrings [ "%" ] [ "%%" ] "${cfg.model}";
         KITTYCAM_ROUTER = cfg.router;
+        KITTYCAM_KEEP_CLIPS = lib.boolToString cfg.keepClips;
         KITTYCAM_KEEP_PICTURES = lib.boolToString cfg.keepPictures;
         KITTYCAM_PICTURE_DAYS = toString cfg.pictureDays;
         KITTYCAM_PICTURE_MEGABYTES = toString cfg.pictureMegabytes;

@@ -7,7 +7,11 @@ use std::{
     time::{Duration, UNIX_EPOCH},
 };
 
-use axum::http::{Method, StatusCode};
+use axum::{
+    body::Body,
+    http::{Method, Request, StatusCode},
+};
+use futures_util::StreamExt;
 use kittycam::wrap_up::wrap_up;
 use serde_json::{Value, json};
 use support::{
@@ -17,6 +21,8 @@ use support::{
 use tokio::time::{advance, pause, resume, sleep, timeout};
 
 const VISITS: &str = "/api/visits";
+/// The start of the example's visit with a clip.
+const FILMED: u64 = NOW - 312 * 60;
 const EXAMPLE: &str = include_str!("../../api/examples/visits.json");
 /// When the example's ongoing visit starts, in seconds since 1970.
 const NOW: u64 = 1_798_738_920;
@@ -64,10 +70,136 @@ async fn get(server: &Server, session: Option<&str>) -> support::Response {
         .await
 }
 
+/// Puts a clip of the visit that started at `start` where the service keeps them.
+fn films(server: &Server, start: u64, clip: &[u8]) {
+    let directory = server.data_dir.path().join("data/clips");
+    fs::create_dir_all(&directory).unwrap();
+    fs::write(directory.join(format!("{start}.mp4")), clip).unwrap();
+}
+
+async fn clip(server: &Server, session: Option<&str>, start: &str) -> support::Response {
+    let path = format!("{VISITS}/{start}/clip");
+    server
+        .send_json(Method::GET, &path, session, &json!(null))
+        .await
+}
+
+#[tokio::test]
+async fn a_logged_in_phone_gets_the_clip_of_a_visit() {
+    let server = Server::start().await;
+    films(&server, NOW, b"clip");
+    let (_, session) = Phone::paired(&server, "Mine").await;
+    let response = clip(&server, Some(&session), &NOW.to_string()).await;
+    assert_eq!(response.code, StatusCode::OK);
+    assert_eq!(response.headers["content-type"], "video/mp4");
+    assert_eq!(response.headers["cache-control"], "no-store");
+    assert_eq!(response.body, b"clip");
+}
+
+/// So that answers that nobody reads cannot use up the memory.
+#[tokio::test]
+async fn a_clip_is_sent_piece_by_piece_and_in_full_also_when_it_is_deleted_meanwhile() {
+    let server = Server::start().await;
+    let contents: Vec<u8> = (0..=250).cycle().take(1_000_000).collect();
+    films(&server, NOW, &contents);
+    let (_, session) = Phone::paired(&server, "Mine").await;
+    let request = Request::get(format!("{VISITS}/{NOW}/clip")).header("cookie", session);
+    let response = server.respond(request.body(Body::empty()).unwrap()).await;
+    assert_eq!(response.headers()["content-length"], "1000000");
+
+    fs::remove_file(server.data_dir.path().join(format!("data/clips/{NOW}.mp4"))).unwrap();
+    let mut body = response.into_body().into_data_stream();
+    let mut received = vec![];
+    while let Some(piece) = body.next().await {
+        let piece = piece.unwrap();
+        assert!(piece.len() <= 64 * 1024, "{} bytes at once", piece.len());
+        received.extend_from_slice(&piece);
+    }
+    assert!(received == contents);
+}
+
+#[tokio::test]
+async fn a_stranger_learns_nothing_about_clips() {
+    let with = Server::start().await;
+    films(&with, NOW, b"clip");
+    for server in [with, Server::start_without_visits().await] {
+        for start in [NOW.to_string(), "1".into(), "what".into()] {
+            for session in [None, Some("__Host-session=guess")] {
+                let response = clip(&server, session, &start).await;
+                assert_eq!(response.code, StatusCode::UNAUTHORIZED, "{start}");
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn there_is_nothing_but_clips_to_get() {
+    let server = Server::start().await;
+    films(&server, NOW, b"clip");
+    let data = server.data_dir.path().join("data");
+    fs::write(data.join("7.mp4"), "not a clip").unwrap();
+    let (_, session) = Phone::paired(&server, "Mine").await;
+    for start in [
+        "7",
+        "1",
+        "what",
+        "-1",
+        "..%2F7",
+        "%2E%2E%2F7",
+        "18446744073709551616",
+    ] {
+        let response = clip(&server, Some(&session), start).await;
+        assert_eq!(response.code, StatusCode::NOT_FOUND, "{start}");
+    }
+}
+
+#[tokio::test]
+async fn there_are_no_clips_without_cat_detection_all_day() {
+    let server = Server::start_without_visits().await;
+    films(&server, NOW, b"clip left from before");
+    let (_, session) = Phone::paired(&server, "Mine").await;
+    let response = clip(&server, Some(&session), &NOW.to_string()).await;
+    assert_eq!(response.code, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn a_wrap_up_with_clips_opens_them_from_the_first_visit_that_it_tells_of() {
+    let cases: &[(&[u64], &str, &str)] = &[
+        (&[], "#visits", ""),
+        // A clip of a visit that is not told of.
+        (&[NOW - 5 * 24 * 60 * 60], "#visits", ""),
+        (&[NOW - 30 * 60], "#clips=FIRST", " Tap to watch."),
+        (
+            &[NOW - 60 * 60, NOW - 30 * 60],
+            "#clips=FIRST",
+            " Tap to watch.",
+        ),
+    ];
+    for &(clips, part, more) in cases {
+        let server = server_with(&[(60, Some(5)), (30, Some(7))]).await;
+        for &start in clips {
+            films(&server, start, b"clip");
+        }
+        let service = PushService::start().await;
+        let phone = phone_with_bell(&server, "mine", &service).await;
+        run(&server).await.unwrap();
+        let message = phone.read(&service.received()[0]);
+        let part = part.replace("FIRST", &(NOW - 60 * 60).to_string());
+        let expected = json!({
+            "title": "Cat wrap-up",
+            "body": format!("2 visits, the longest 7 min.{more}"),
+            "navigate": format!("{ORIGIN}/{part}"),
+            "silent": true,
+        });
+        assert_eq!(message["notification"], expected, "{clips:?}");
+    }
+}
+
 #[tokio::test]
 async fn a_phone_gets_the_visits_that_the_contract_shows() {
     let server = server_with(&[(1482, None), (312, Some(12))]).await;
     server.history.as_ref().unwrap().started();
+    films(&server, FILMED, b"clip");
     let (_, session) = Phone::paired(&server, "Mine").await;
     let response = get(&server, Some(&session)).await;
     assert_eq!(response.code, StatusCode::OK);

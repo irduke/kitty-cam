@@ -8,7 +8,7 @@ import { test as base, type Browser, expect, type Page } from '@playwright/test'
 
 const program = '../server/target/release/kittycam';
 
-type CatDetection = 'off' | 'while-watched' | 'all-day';
+export type CatDetection = 'off' | 'while-watched' | 'all-day';
 
 /** A running server with its own data, controlled the way its owner would. */
 export class Server {
@@ -19,6 +19,7 @@ export class Server {
     private readonly port: number,
     /** A change counts from the next switching on. */
     public catDetection: CatDetection,
+    private readonly keepClips = false,
   ) {}
 
   get origin() {
@@ -34,6 +35,7 @@ export class Server {
       env: {
         ...process.env,
         KITTYCAM_CAT_DETECTION: this.catDetection,
+        KITTYCAM_KEEP_CLIPS: String(this.keepClips),
       },
     });
     await expect(async () => {
@@ -104,6 +106,8 @@ export class Phone {
 interface Fixtures {
   /** When the server looks for cats. Its test pattern always holds one. */
   catDetection: CatDetection;
+  /** Whether it keeps a clip of each visit, which needs `all-day`. */
+  keepClips: boolean;
   server: Server;
   /** A phone that has never been paired. */
   newPhone: Phone;
@@ -113,9 +117,10 @@ interface Fixtures {
 
 export const test = base.extend<Fixtures>({
   catDetection: ['off', { option: true }],
-  server: async ({ catDetection }, use, testInfo) => {
+  keepClips: [false, { option: true }],
+  server: async ({ catDetection, keepClips }, use, testInfo) => {
     const dataDir = await mkdtemp(join(tmpdir(), 'kittycam-'));
-    const server = new Server(dataDir, 18080 + testInfo.parallelIndex, catDetection);
+    const server = new Server(dataDir, 18080 + testInfo.parallelIndex, catDetection, keepClips);
     await server.switchOn();
     await use(server);
     await server.switchOff();
