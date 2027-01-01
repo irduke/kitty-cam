@@ -151,6 +151,8 @@ assert (environment { }).KITTYCAM_PICTURE_MEGABYTES == "2000";
 assert (environment { pictureDays = 30; }).KITTYCAM_PICTURE_DAYS == "30";
 assert (environment { pictureMegabytes = 500; }).KITTYCAM_PICTURE_MEGABYTES == "500";
 assert !options.pictureDays.type.check 0;
+assert options.pictureDays.type.check 3650;
+assert !options.pictureDays.type.check 3651;
 assert !options.pictureMegabytes.type.check 99;
 pkgs.runCommand "camera-test"
   {

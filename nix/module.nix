@@ -108,7 +108,7 @@ in
     };
 
     pictureDays = lib.mkOption {
-      type = lib.types.ints.positive;
+      type = lib.types.ints.between 1 3650;
       default = 3;
       description = ''
         Days after which a kept picture is deleted. Also holds for pictures that are left after

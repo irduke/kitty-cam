@@ -134,12 +134,12 @@ struct PictureOptions {
         value_parser = clap::builder::BoolishValueParser::new()
     )]
     keep_pictures: bool,
-    /// Days after which a kept picture is deleted.
+    /// Days after which a kept picture is deleted, at most 3650.
     #[arg(
         long,
         env = "KITTYCAM_PICTURE_DAYS",
         default_value_t = 3,
-        value_parser = clap::value_parser!(u32).range(1..)
+        value_parser = clap::value_parser!(u32).range(1..=3650)
     )]
     picture_days: u32,
     /// Space that kept pictures may take together, in millions of bytes, at least 100.

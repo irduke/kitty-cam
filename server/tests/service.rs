@@ -269,7 +269,11 @@ fn the_limits_for_kept_pictures_can_be_set() {
 #[test]
 fn unusable_limits_for_kept_pictures_are_refused() {
     let dir = TempDir::new().unwrap();
-    for (option, value) in [("--picture-days", "0"), ("--picture-megabytes", "99")] {
+    for (option, value) in [
+        ("--picture-days", "0"),
+        ("--picture-days", "3651"),
+        ("--picture-megabytes", "99"),
+    ] {
         let output = service(dir.path()).args([option, value]).output().unwrap();
         assert!(!output.status.success(), "{option} {value:?}");
         let text = String::from_utf8(output.stderr).unwrap();
