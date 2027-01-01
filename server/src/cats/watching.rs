@@ -173,7 +173,7 @@ fn look(
         }
         let cats = lookout.look(&picture);
         if let Some(keeper) = &mut keeper {
-            keeper.looked_at(&picture, lookout.saw_something());
+            keeper.looked_at(&picture, lookout.saw_something(), !cats.is_empty());
         }
         found.send_if_modified(|shown| {
             let in_time = pictures.borrow().given_up == given_up;

@@ -28,8 +28,8 @@ use crate::{
 /// Where they are, in the data directory.
 pub const DIRECTORY: &str = "pictures";
 
-/// How long after a sighting pictures are still kept.
-const AFTER_A_SIGHTING: Duration = Duration::from_secs(10);
+/// How long after a cat was last on show pictures are still kept.
+const AFTER_A_CAT: Duration = Duration::from_secs(10);
 /// How many pictures of possible cats may be kept at once, and how often one more. Something that
 /// is taken for a cat all day must not fill the disk.
 const AT_ONCE: u32 = 300;
@@ -56,7 +56,7 @@ pub struct Limits {
 /// Why a picture is kept, which its name says.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Kind {
-    /// The detector saw something in it, or just before it.
+    /// The detector saw something in it, or a cat was on show just before it.
     Cat,
     /// One now and then, whatever is in it, to find the cats that the detector misses.
     Random,
@@ -90,17 +90,20 @@ impl Default for Choice {
 
 impl Choice {
     /// Why to keep the picture just looked at, if at all. `sighting` says whether anything was seen
-    /// in it.
-    fn choose(&mut self, sighting: bool) -> Option<Kind> {
+    /// in it, however faint, and `on_show` whether there is a box around a cat after it. Only the
+    /// latter keeps the pictures that follow too, or something faintly like a cat now and then
+    /// would use up the budget that real visits need.
+    fn choose(&mut self, sighting: bool, on_show: bool) -> Option<Kind> {
         let now = Instant::now();
-        if sighting {
-            self.cats_until = Some(now + AFTER_A_SIGHTING);
+        if on_show {
+            self.cats_until = Some(now + AFTER_A_CAT);
         }
         if now >= self.next_random {
             self.next_random = now + RANDOM_EVERY;
             return Some(Kind::Random);
         }
-        let may_be_a_cat = self.cats_until.is_some_and(|until| now <= until);
+        let follows_a_cat = self.cats_until.is_some_and(|until| now <= until);
+        let may_be_a_cat = sighting || follows_a_cat;
         (may_be_a_cat && self.budget.try_take().is_ok()).then_some(Kind::Cat)
     }
 
@@ -142,8 +145,8 @@ impl Keeper {
     }
 
     /// Never waits, so that the looks go on whatever the disk does.
-    pub(crate) fn looked_at(&mut self, picture: &Bytes, sighting: bool) {
-        let Some(kind) = self.choice.choose(sighting) else {
+    pub(crate) fn looked_at(&mut self, picture: &Bytes, sighting: bool, on_show: bool) {
+        let Some(kind) = self.choice.choose(sighting, on_show) else {
             return;
         };
         let taken = (self.clock)().date;
@@ -311,18 +314,18 @@ mod tests {
         megabytes: 100,
     };
 
-    /// What is kept of looks a second apart, and whether the detector saw anything in each.
+    /// What is kept of looks a second apart, and whether a cat was on show in each.
     async fn choose(choice: &mut Choice, sightings: &[bool]) -> Vec<Option<Kind>> {
         let mut chosen = vec![];
         for &sighting in sightings {
-            chosen.push(choice.choose(sighting));
+            chosen.push(choice.choose(sighting, sighting));
             advance(SECOND).await;
         }
         chosen
     }
 
     #[tokio::test(start_paused = true)]
-    async fn keeps_every_picture_until_10_seconds_after_the_last_sighting() {
+    async fn keeps_every_picture_until_10_seconds_after_a_cat_was_last_on_show() {
         let mut choice = Choice::default();
         choose(&mut choice, &[false]).await;
         assert_eq!(choose(&mut choice, &[false; 5]).await, [None; 5]);
@@ -338,6 +341,33 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn a_faint_sighting_keeps_only_its_own_picture() {
+        let mut choice = Choice::default();
+        choose(&mut choice, &[false]).await;
+        assert_eq!(choice.choose(true, false), Some(Kind::Cat));
+        advance(SECOND).await;
+        assert_eq!(choice.choose(false, false), None);
+    }
+
+    /// Something that is faintly like a cat now and then must leave the budget for real visits.
+    #[tokio::test(start_paused = true)]
+    async fn a_visit_is_kept_in_full_after_hours_of_faint_sightings() {
+        /// As often as the detector looks while nobody watches.
+        const LOOK: Duration = Duration::from_millis(400);
+        let mut choice = Choice::default();
+        // Two hours, with one every 30 seconds.
+        for look in 0..18_000 {
+            choice.choose(look % 75 == 0, false);
+            advance(LOOK).await;
+        }
+        // A minute.
+        for look in 0..150 {
+            assert!(choice.choose(true, true).is_some(), "look {look}");
+            advance(LOOK).await;
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn keeps_one_at_the_start_and_then_every_5_minutes_whatever_is_in_it() {
         let mut choice = Choice::default();
         let chosen = choose(&mut choice, &[false; 901]).await;
@@ -349,25 +379,29 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_cat_that_stays_is_kept_within_a_budget_that_random_pictures_ignore() {
         let mut choice = Choice::default();
-        assert_eq!(choice.choose(true), Some(Kind::Random), "both at once");
+        assert_eq!(
+            choice.choose(true, true),
+            Some(Kind::Random),
+            "both at once"
+        );
         let at_once = (0..1000)
-            .filter(|_| choice.choose(true) == Some(Kind::Cat))
+            .filter(|_| choice.choose(true, true) == Some(Kind::Cat))
             .count();
         assert_eq!(at_once, 300);
 
         advance(9 * SECOND).await;
-        assert_eq!(choice.choose(true), None);
+        assert_eq!(choice.choose(true, true), None);
         advance(SECOND).await;
-        assert_eq!(choice.choose(true), Some(Kind::Cat));
-        assert_eq!(choice.choose(true), None);
+        assert_eq!(choice.choose(true, true), Some(Kind::Cat));
+        assert_eq!(choice.choose(true, true), None);
 
         // At 5 minutes there is a random one, which leaves the one more for a possible cat.
         advance(289 * SECOND).await;
-        while choice.choose(true) == Some(Kind::Cat) {}
+        while choice.choose(true, true) == Some(Kind::Cat) {}
         advance(SECOND).await;
-        assert_eq!(choice.choose(true), Some(Kind::Random));
-        assert_eq!(choice.choose(true), Some(Kind::Cat));
-        assert_eq!(choice.choose(true), None);
+        assert_eq!(choice.choose(true, true), Some(Kind::Random));
+        assert_eq!(choice.choose(true, true), Some(Kind::Cat));
+        assert_eq!(choice.choose(true, true), None);
     }
 
     #[tokio::test(start_paused = true)]
@@ -382,7 +416,7 @@ mod tests {
         };
         let picture = Bytes::from(vec![0; PICTURE_BYTES]);
         for _ in 0..10 {
-            keeper.looked_at(&picture, true);
+            keeper.looked_at(&picture, true, true);
         }
         assert_eq!(waiting.try_iter().count(), 2);
     }
@@ -408,15 +442,15 @@ mod tests {
             kind: Kind::Cat,
         };
         keeper.queue.try_send(filler).ok().expect("there is room");
-        keeper.looked_at(&picture, false);
+        keeper.looked_at(&picture, false, false);
         advance(SECOND).await;
-        keeper.looked_at(&picture, false);
+        keeper.looked_at(&picture, false, false);
         waiting.try_recv().expect("the filler");
 
-        keeper.looked_at(&picture, false);
+        keeper.looked_at(&picture, false, false);
         let taken = waiting.try_recv().expect("it is still due");
         assert_eq!(taken.kind, Kind::Random);
-        keeper.looked_at(&picture, false);
+        keeper.looked_at(&picture, false, false);
         assert!(waiting.try_recv().is_err(), "the next one in 5 minutes");
     }
 
@@ -425,9 +459,9 @@ mod tests {
         let (queue, waiting) = mpsc::sync_channel(1);
         let mut keeper = keeper(queue);
         let picture = Bytes::from(vec![0; PICTURE_BYTES]);
-        keeper.looked_at(&picture, true);
+        keeper.looked_at(&picture, true, true);
         assert_eq!(keeper.problems.current(), None);
-        keeper.looked_at(&picture, true);
+        keeper.looked_at(&picture, true, true);
         let dropping = keeper.problems.current().map(str::to_owned);
         assert!(
             dropping
@@ -438,13 +472,13 @@ mod tests {
         // A writer that is only a little too slow is one problem, not a new one each time.
         for _ in 0..20 {
             waiting.try_recv().unwrap();
-            keeper.looked_at(&picture, true);
-            keeper.looked_at(&picture, true);
+            keeper.looked_at(&picture, true, true);
+            keeper.looked_at(&picture, true, true);
             assert_eq!(keeper.problems.current(), dropping.as_deref());
         }
         for _ in 0..2 * WAITING {
             waiting.try_recv().unwrap();
-            keeper.looked_at(&picture, true);
+            keeper.looked_at(&picture, true, true);
         }
         assert_eq!(keeper.problems.current(), None, "it has caught up");
     }

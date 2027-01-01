@@ -121,6 +121,30 @@ async fn keeps_private_pictures_as_the_camera_sees_them() {
 }
 
 #[tokio::test]
+async fn the_pictures_after_a_cat_that_is_on_show_are_kept_too() {
+    let home = TempDir::new().unwrap();
+    let mut first = true;
+    // A clear cat once, and then nothing.
+    let detector = Watcher(move |_: &[u8]| {
+        let cat = kittycam::test_pattern::CAT;
+        let sighting = Sighting { cat, score: 0.9 };
+        Ok(Vec::from_iter(
+            std::mem::take(&mut first).then_some(sighting),
+        ))
+    });
+    let keeper = Keeper::start(home.path(), Arc::new(Moment::now));
+    let _camera = command_camera::start_with_cats(
+        film_and_take_pictures(home.path()),
+        detector,
+        watch::channel(vec![]).0,
+        false,
+        Some(keeper),
+    );
+
+    wait_for(|| (kept(home.path()).len() >= 10).then_some(())).await;
+}
+
+#[tokio::test]
 async fn pictures_that_cannot_be_written_stop_neither_the_looks_nor_the_video() {
     let home = TempDir::new().unwrap();
     // A file where the directory belongs.
