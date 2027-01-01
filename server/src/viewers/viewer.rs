@@ -263,7 +263,10 @@ impl Viewer {
             Event::Connected => self.stage = Stage::WaitingForKeyframe,
             Event::ChannelOpen(id, label) => self.note_channel(*id, label),
             Event::ChannelClose(id) if self.cats == Some(*id) => self.cats = None,
-            Event::ChannelClose(id) if self.viewers == Some(*id) => self.viewers = None,
+            Event::ChannelClose(id) if self.viewers == Some(*id) => {
+                self.viewers = None;
+                self.told_count = None;
+            }
             Event::IceConnectionStateChange(IceConnectionState::Disconnected) => {
                 self.rtc.disconnect();
             }
@@ -573,6 +576,23 @@ mod tests {
             call.viewer.show_count(2);
             call.run_for(Duration::from_millis(200));
         }
+        assert_eq!(call.phone.counts, [r#"{"count":2}"#]);
+    }
+
+    #[test]
+    fn a_phone_that_opens_its_channel_again_is_told_the_count_again() {
+        let mut call = Call::start_from(Phone::with_count);
+        call.run_for(Duration::from_secs(1));
+        call.viewer.show_count(2);
+        call.phone.close_last_channel();
+        call.run_for(Duration::from_secs(1));
+        call.phone.open_channel("viewers");
+        call.run_for(Duration::from_secs(1));
+        call.phone.counts.clear();
+
+        call.viewer.show_count(2);
+        call.run_for(Duration::from_millis(200));
+
         assert_eq!(call.phone.counts, [r#"{"count":2}"#]);
     }
 

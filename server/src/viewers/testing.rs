@@ -71,7 +71,7 @@ impl Phone {
                 label: label.to_owned(),
                 ..ChannelConfig::default()
             };
-            // As the web app asks: only the last count must arrive, so the others may be lost.
+            // As the web app asks: the count must arrive, and the rest may be lost.
             if label != "viewers" {
                 config.ordered = false;
                 config.reliability = Reliability::MaxRetransmits { retransmits: 0 };
@@ -129,6 +129,16 @@ impl Phone {
     pub fn say(&mut self, text: &str) {
         let mut channel = self.rtc.channel(self.channels[0].1).expect("it is open");
         assert!(channel.write(false, text.as_bytes()).unwrap());
+        self.drain();
+    }
+
+    pub fn open_channel(&mut self, label: &str) {
+        let config = ChannelConfig {
+            label: label.to_owned(),
+            ..ChannelConfig::default()
+        };
+        let channel = self.rtc.direct_api().create_data_channel(config);
+        self.channels.push((label.to_owned(), channel));
         self.drain();
     }
 

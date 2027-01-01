@@ -165,6 +165,9 @@ mod tests {
 
     const SERVER: &str = "192.0.2.1:8080";
 
+    /// In which the audience advances once.
+    const ONE_TURN: Duration = Duration::from_millis(5);
+
     /// An audience and the phones that ever joined it, on a perfect network.
     struct Party {
         phone: fn(SocketAddr, Instant) -> (Phone, String),
@@ -231,8 +234,8 @@ mod tests {
         fn run_for(&mut self, time: Duration) {
             let end = self.now + time;
             while self.now < end {
-                self.now += Duration::from_millis(5);
-                self.wall_clock += Duration::from_millis(5);
+                self.now += ONE_TURN;
+                self.wall_clock += ONE_TURN;
                 for phone in &mut self.phones {
                     phone.advance(self.now);
                     for packet in mem::take(&mut phone.outbox) {
@@ -346,7 +349,8 @@ mod tests {
         let one = party.watch(&Pass::new());
         assert_eq!(party.counts(one), [count(1)]);
 
-        let other = party.watch(&lost);
+        let other = party.invite_to(Quality::Low, &lost).unwrap();
+        party.run_for(Duration::from_millis(500));
         let example = include_str!("../../../api/examples/viewers.json").trim();
         assert_eq!(party.counts(one), [example]);
         assert_eq!(party.counts(other), [example]);
@@ -354,7 +358,7 @@ mod tests {
         assert!(party.counts(one).is_empty(), "nothing has changed");
 
         lost.revoke();
-        party.run_for(Duration::from_millis(500));
+        party.run_for(ONE_TURN);
 
         assert_eq!(party.counts(one), [count(1)]);
         assert!(party.counts(other).is_empty());
@@ -368,7 +372,7 @@ mod tests {
         party.counts(one);
 
         party.phones[other].hang_up();
-        party.run_for(Duration::from_millis(500));
+        party.run_for(ONE_TURN);
 
         assert_eq!(party.counts(one), [count(1)]);
     }

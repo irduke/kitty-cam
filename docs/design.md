@@ -169,6 +169,7 @@ between phone and server, and no cloud software handles it.
   it lasts. Video that is already playing goes on.
 - A phone that goes without a word, as when its network drops, counts as watching for about 15
   seconds more.
+- Devices that share a passkey, such as a phone and a tablet, count as one viewer.
 - After a long power cut, a login that has expired works until the server hears the right time.
 - A paired phone with its own software can send on thousands of raw data stream numbers without
   opening channels. `str0m` neither reports nor limits these, and each makes video cost the server
