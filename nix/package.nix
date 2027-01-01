@@ -16,7 +16,8 @@ let
   };
 in
 rustPlatform.buildRustPackage {
-  name = "kittycam";
+  pname = "kittycam";
+  inherit ((lib.importTOML ../server/Cargo.toml).package) version;
   src = lib.fileset.toSource {
     root = ../.;
     fileset = lib.fileset.unions [
