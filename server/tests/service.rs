@@ -227,10 +227,14 @@ fn old_picture(data_dir: &Path, days: u64, bytes: u64) -> PathBuf {
     picture
 }
 
-fn goes(picture: &Path) {
+/// Waits until `service` has deleted a picture, and stops it before failing otherwise.
+fn goes(picture: &Path, service: &mut Child) {
     let waiting = Instant::now();
     while picture.exists() {
-        assert!(waiting.elapsed() < Duration::from_secs(5), "still there");
+        if waiting.elapsed() >= Duration::from_secs(5) {
+            stop(service);
+            panic!("still there: {picture:?}");
+        }
         sleep(Duration::from_millis(10));
     }
 }
@@ -240,7 +244,7 @@ fn old_pictures_are_deleted_also_while_none_are_kept() {
     let dir = TempDir::new().unwrap();
     let old = old_picture(dir.path(), 4, 1);
     let mut service = start(&mut service(dir.path()));
-    goes(&old);
+    goes(&old, &mut service);
     stop(&mut service);
 }
 
@@ -255,8 +259,8 @@ fn the_limits_for_kept_pictures_can_be_set() {
             .env("KITTYCAM_PICTURE_DAYS", "7")
             .env("KITTYCAM_PICTURE_MEGABYTES", "100"),
     );
-    goes(&too_old);
-    goes(&too_much);
+    goes(&too_old, &mut service);
+    goes(&too_much, &mut service);
     sleep(Duration::from_millis(100));
     stop(&mut service);
     assert!(young.exists());
