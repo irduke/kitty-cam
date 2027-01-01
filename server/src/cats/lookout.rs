@@ -1,12 +1,7 @@
 //! Looks for cats whichever way up they lie, one look at each picture.
 
-use super::{Cat, Detector, Sighting, steady::Steady};
+use super::{Cat, Detector, Sighting, Thresholds, steady::Steady};
 use crate::problem_log::ProblemLog;
-
-/// The score at which a cat appears.
-const APPEARS_AT: f32 = 0.3;
-/// Higher in a turned picture, where most of what looks a little like a cat is none.
-const APPEARS_AT_WHEN_TURNED: f32 = 0.5;
 
 /// A detector that keeps looking the way that last found a cat. After a look that finds none, it
 /// looks at the next picture the other way round.
@@ -37,17 +32,22 @@ impl<D: Detector> Lookout<D> {
 
     /// The boxes to show after this picture. A detector that fails has seen nothing.
     pub fn look(&mut self, picture: &[u8]) -> Vec<Cat> {
+        let Thresholds {
+            appears_at,
+            appears_at_when_turned,
+            stays_at,
+        } = self.detector.thresholds();
         let (seen, appears_at) = if self.turned {
             let seen = self.sightings(&turn_picture(picture));
             (
                 seen.into_iter().map(turn_back).collect(),
-                APPEARS_AT_WHEN_TURNED,
+                appears_at_when_turned,
             )
         } else {
-            (self.sightings(picture), APPEARS_AT)
+            (self.sightings(picture), appears_at)
         };
         self.saw_something = !seen.is_empty();
-        if !self.boxes.update(&seen, appears_at) {
+        if !self.boxes.update(&seen, appears_at, stays_at) {
             self.turned = !self.turned;
         }
         self.boxes.cats()
@@ -96,7 +96,7 @@ mod tests {
     use std::{collections::VecDeque, error::Error};
 
     use super::*;
-    use crate::cats::{PICTURE_BYTES, Sighting};
+    use crate::cats::{PICTURE_SIZE, PictureSize, Sighting, TEST_THRESHOLDS};
 
     /// The cat as the camera sees it, and in the picture turned by 180 degrees.
     const CAT: Cat = Cat {
@@ -118,6 +118,14 @@ mod tests {
     }
 
     impl Detector for Scripted {
+        fn picture_size(&self) -> PictureSize {
+            PICTURE_SIZE
+        }
+
+        fn thresholds(&self) -> Thresholds {
+            TEST_THRESHOLDS
+        }
+
         fn sightings(&mut self, seen: &[u8]) -> Result<Vec<Sighting>, Box<dyn Error>> {
             let mut turned = picture();
             // Only the corner is not black.
@@ -134,7 +142,7 @@ mod tests {
 
     /// Black, with one pixel at the top left whose blue, green and red differ.
     fn picture() -> Vec<u8> {
-        let mut picture = vec![0; PICTURE_BYTES];
+        let mut picture = vec![0; PICTURE_SIZE.bytes()];
         picture[..3].copy_from_slice(&[1, 2, 3]);
         picture
     }

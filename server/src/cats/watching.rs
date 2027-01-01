@@ -15,7 +15,7 @@ use tokio::{
     time::{Instant, sleep_until},
 };
 
-use super::{Cat, Detector, PICTURE_BYTES, kept::Keeper, lookout::Lookout};
+use super::{Cat, Detector, kept::Keeper, lookout::Lookout};
 use crate::{camera::LONGEST_SILENCE, wanted::until_told};
 
 /// How much the detector gives way to the rest of the machine.
@@ -37,6 +37,8 @@ struct Latest {
 pub struct Watching {
     latest: watch::Sender<Latest>,
     found: watch::Sender<Vec<Cat>>,
+    /// How long each picture is.
+    bytes: usize,
 }
 
 impl Watching {
@@ -48,9 +50,14 @@ impl Watching {
         keeper: Option<Keeper>,
     ) -> Self {
         let latest = watch::Sender::default();
+        let bytes = detector.picture_size().bytes();
         let (pictures, theirs, runtime) = (latest.subscribe(), found.clone(), Handle::current());
         thread::spawn(move || look(detector, pictures, &theirs, keeper, &runtime));
-        Self { latest, found }
+        Self {
+            latest,
+            found,
+            bytes,
+        }
     }
 
     /// Reads pictures from `output` for the detector, which takes the newest whenever it is free,
@@ -89,7 +96,7 @@ impl Watching {
         let mut next_look = Instant::now();
         loop {
             // All are read, also when not all are looked at, so that the one looked at is new.
-            let mut picture = vec![0; PICTURE_BYTES];
+            let mut picture = vec![0; self.bytes];
             if let Err(problem) = output.read_exact(&mut picture).await {
                 return problem;
             }

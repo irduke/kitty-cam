@@ -422,3 +422,32 @@ fn wrap_up_reaches_the_service_that_looks_for_cats_all_day() {
         assert!(said.contains(expected), "{detection}: {said}");
     }
 }
+
+#[test]
+fn a_model_can_be_tried_on_kept_pictures_without_the_service() {
+    let dir = TempDir::new().unwrap();
+    let grey = vec![128; 416 * 234 * 3];
+    jpeg_encoder::Encoder::new_file(dir.path().join("1798761600000-random.jpg"), 95)
+        .unwrap()
+        .encode(&grey, 416, 234, jpeg_encoder::ColorType::Rgb)
+        .unwrap();
+    let pictures = dir.path().to_str().unwrap();
+    let assets = concat!(env!("CARGO_MANIFEST_DIR"), "/assets/yolox-nano-416x234");
+    let model = format!("{assets}.onnx");
+    for arguments in [
+        &["try", pictures][..],
+        &["try", "--model", &model, pictures],
+    ] {
+        let output = kittycam(dir.path(), arguments);
+        assert!(output.status.success(), "{output:?}");
+        let text = String::from_utf8(output.stdout).unwrap();
+        let expected = "Visits: 0\nPictures: 1, 0 of them with a cat on show\nTime for a look: ";
+        assert!(text.starts_with(expected), "{text}");
+    }
+
+    // Another model in its place would make the result worthless.
+    let no_model = format!("{assets}.txt");
+    let output = kittycam(dir.path(), &["try", "--model", &no_model, pictures]);
+    assert!(!output.status.success());
+    assert!(output.stdout.is_empty(), "{output:?}");
+}

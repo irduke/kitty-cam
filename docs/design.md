@@ -54,8 +54,8 @@ between phone and server, and no cloud software handles it.
   of cats in the picture after each look, over a WebRTC data channel, and the phone draws the boxes.
   The video itself is not touched. A list that is lost is not sent again, and a phone that falls
   behind gets none until it has caught up. The test pattern has a pretend cat.
-- **Real cats (10).** GStreamer adds a third output, 416x234 pictures at most 5 times a second, only
-  when cats are looked for. YOLOX-Nano ([Apache 2.0](../server/assets/yolox-nano-416x256.txt)),
+- **Real cats (10).** GStreamer adds a third output, small pictures at most 5 times a second, only
+  when cats are looked for. YOLOX-Nano ([Apache 2.0](../server/assets/yolox-nano-416x234.txt)),
   built into the program and run by `tract`, looks at the newest one on its own low-priority thread,
   so a slow or broken detector never holds up the video. The model knows cats that are the right
   way up: until it finds one, it looks at every second picture upside down, and then stays with the
@@ -95,8 +95,8 @@ between phone and server, and no cloud software handles it.
   A tap opens the list. The program knows no schedule: the module's `wrapUp.schedule` makes a
   systemd timer, which follows the time zone of the machine and makes up for a time that was missed.
 - **Kept pictures (15).** Pictures of your own cats, to test and improve the detector with. Off
-  unless `--keep-pictures` is given. A kept picture is the one that the camera gave, 416x234, never
-  the turned copy, saved as a JPEG of quality 95 with colour for every pixel, in `pictures` in the
+  unless `--keep-pictures` is given. A kept picture is the one that the detector got, 416x234 with
+  the usual model, never the turned copy, saved as a JPEG of quality 95 with colour for every pixel, in `pictures` in the
   data directory, which only kitty-cam's user and root can read. A picture in which the detector saw
   anything, even far too unlikely for a box, is kept. While a cat is on show, and for 10 seconds
   after, every picture looked at is kept, so that a visit can be played back. A faint sighting alone
@@ -108,6 +108,14 @@ between phone and server, and no cloud software handles it.
   has less than 500 MB free, which pairings and visits need more. Pictures go after 3 days, and the
   oldest once all take more than 2 GB, both of which can be set. This goes on while nothing is kept
   any more. People may be in the pictures.
+- **Other models (16).** `--model` names an ONNX file to look for cats with, in
+  [a format of our own](models.md): a picture in, boxes with scores out. Padding, colours, decoding and
+  the limits for a score are in the file, as they differ between models, so the program knows no
+  kind of model, and ours is a file like any other. It is tried on an empty picture at the start. If
+  that fails, the log says why and the built-in model is used, since a worse detector is better than
+  none. `kittycam try` runs a model over kept pictures with the same code for looks and visits, and
+  never falls back, as its answer would be about the wrong model. Training and choosing models are not
+  part of kitty-cam.
 
 ## Slices
 | # | Slice | First failing test | State |
@@ -128,6 +136,7 @@ between phone and server, and no cloud software handles it.
 | 13 | Cat spotted | A cat that comes sends one notification | Done |
 | 14 | Wrap-up | Each visit is told of once | Done |
 | 15 | Kept pictures | What may be a cat is kept, and deleted in time | Done |
+| 16 | Other models | A file that cannot be used makes way for the built-in model | Done |
 
 ## Known limits
 - A paired phone, or someone on the network path who repeats a packet they saw, can make the server

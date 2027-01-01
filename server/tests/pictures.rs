@@ -18,14 +18,16 @@ use std::{
 use kittycam::{
     access::Moment,
     camera::Camera,
-    cats::{PICTURE_BYTES, PICTURE_SIZE, Sighting, kept::Keeper},
+    cats::{PictureSize, Sighting, kept::Keeper},
     command_camera,
     quality::Quality,
 };
 use tempfile::TempDir;
 use tokio::{sync::watch, time::sleep};
 use video::{film, next, wait_for};
-use watcher::Watcher;
+use watcher::{PICTURE_SIZE, Watcher};
+
+const PICTURE_BYTES: usize = PICTURE_SIZE.bytes();
 
 /// Blue, green and red.
 const TOP: [u8; 3] = [200, 100, 30];
@@ -91,7 +93,7 @@ async fn keeps_private_pictures_as_the_camera_sees_them() {
     // It may have been made by hand.
     fs::create_dir(&directory).unwrap();
     fs::set_permissions(&directory, fs::Permissions::from_mode(0o755)).unwrap();
-    let keeper = Keeper::start(home.path(), Arc::new(Moment::now));
+    let keeper = Keeper::start(home.path(), PICTURE_SIZE, Arc::new(Moment::now));
     let _camera = command_camera::start_with_cats(
         film_and_take_pictures(home.path()),
         faint(Arc::default()),
@@ -107,7 +109,7 @@ async fn keeps_private_pictures_as_the_camera_sees_them() {
     let name = |file: &PathBuf| file.file_name().unwrap().to_str().unwrap().to_owned();
     assert!(name(&files[0]).ends_with("-random.jpg"), "{files:?}");
     assert!(name(&files[1]).ends_with("-cat.jpg"), "{files:?}");
-    let (width, height) = PICTURE_SIZE;
+    let PictureSize { width, height } = PICTURE_SIZE;
     for file in &files {
         assert_eq!(mode(file), 0o600);
         let pixels = pixels(file);
@@ -132,7 +134,7 @@ async fn the_pictures_after_a_cat_that_is_on_show_are_kept_too() {
             std::mem::take(&mut first).then_some(sighting),
         ))
     });
-    let keeper = Keeper::start(home.path(), Arc::new(Moment::now));
+    let keeper = Keeper::start(home.path(), PICTURE_SIZE, Arc::new(Moment::now));
     let _camera = command_camera::start_with_cats(
         film_and_take_pictures(home.path()),
         detector,
@@ -156,7 +158,7 @@ async fn the_pictures_after_something_faint_are_not_kept() {
         let first = counted.fetch_add(1, Ordering::Relaxed) == 0;
         Ok(Vec::from_iter(first.then_some(sighting)))
     });
-    let keeper = Keeper::start(home.path(), Arc::new(Moment::now));
+    let keeper = Keeper::start(home.path(), PICTURE_SIZE, Arc::new(Moment::now));
     let _camera = command_camera::start_with_cats(
         film_and_take_pictures(home.path()),
         detector,
@@ -179,7 +181,7 @@ async fn a_disk_that_fails_stops_nothing_and_pictures_are_kept_once_it_works() {
     let in_the_way = home.path().join("pictures");
     fs::write(&in_the_way, "in the way").unwrap();
     let looks = Arc::new(AtomicUsize::new(0));
-    let keeper = Keeper::start(home.path(), Arc::new(Moment::now));
+    let keeper = Keeper::start(home.path(), PICTURE_SIZE, Arc::new(Moment::now));
     let camera = command_camera::start_with_cats(
         film_and_take_pictures(home.path()),
         faint(Arc::clone(&looks)),

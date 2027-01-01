@@ -60,40 +60,72 @@ async fn tell_phones(notifier: Notifier) {
     write_line(io::stdout(), line);
 }
 
+/// Makes visits of looks. All times are since one moment, whichever it is.
+#[derive(Default)]
+pub(super) struct Visits {
+    looks_with_a_cat: u32,
+    is_ongoing: bool,
+    /// Since when no cat has been on show during a visit, if none is.
+    gone_since: Option<Duration>,
+}
+
+impl Visits {
+    /// Takes in whether a cat was on show after a look. Returns whether that starts a visit.
+    pub fn look(&mut self, now: Duration, has_cat: bool) -> bool {
+        if self.is_ongoing {
+            self.gone_since = (!has_cat).then(|| self.gone_since.unwrap_or(now));
+            return false;
+        }
+        self.looks_with_a_cat = if has_cat {
+            self.looks_with_a_cat + 1
+        } else {
+            0
+        };
+        self.is_ongoing = self.looks_with_a_cat >= LOOKS_TO_START;
+        self.is_ongoing
+    }
+
+    pub fn is_ongoing(&self) -> bool {
+        self.is_ongoing
+    }
+
+    /// When the visit is over, unless a cat is seen before.
+    fn over_at(&self) -> Option<Duration> {
+        self.gone_since.map(|since| since + GONE_AFTER)
+    }
+
+    /// Ends the visit if it is over by now. Returns how long ago the cat was last on show.
+    pub fn end_if_over(&mut self, now: Duration) -> Option<Duration> {
+        let since = self.gone_since.filter(|since| *since + GONE_AFTER <= now)?;
+        *self = Self::default();
+        Some(now - since)
+    }
+}
+
 /// Reports the visits in what `cats` hears after every look, until its sender is gone. With each
 /// comes how long ago the cat was last on show.
 async fn follow(mut cats: watch::Receiver<Vec<Cat>>, mut report: impl FnMut(Visit, Duration)) {
+    let began = Instant::now();
+    let mut visits = Visits::default();
     loop {
-        let mut looks_with_a_cat = 0;
-        while looks_with_a_cat < LOOKS_TO_START {
-            if cats.changed().await.is_err() {
-                return;
-            }
-            let is_empty = cats.borrow_and_update().is_empty();
-            looks_with_a_cat = if is_empty { 0 } else { looks_with_a_cat + 1 };
-        }
-        report(Visit::Started, Duration::ZERO);
-        // Since when no cat has been on show, if none is.
-        let mut gone_since: Option<Instant> = None;
-        loop {
-            let look = match gone_since {
-                Some(since) => match timeout_at(since + GONE_AFTER, cats.changed()).await {
-                    Ok(look) => look,
-                    Err(_) => {
-                        report(Visit::Ended, since.elapsed());
-                        break;
+        let look = match visits.over_at() {
+            Some(over) => match timeout_at(began + over, cats.changed()).await {
+                Ok(look) => look,
+                Err(_) => {
+                    if let Some(since_the_cat) = visits.end_if_over(began.elapsed()) {
+                        report(Visit::Ended, since_the_cat);
                     }
-                },
-                None => cats.changed().await,
-            };
-            if look.is_err() {
-                return;
-            }
-            gone_since = if cats.borrow_and_update().is_empty() {
-                gone_since.or_else(|| Some(Instant::now()))
-            } else {
-                None
-            };
+                    continue;
+                }
+            },
+            None => cats.changed().await,
+        };
+        if look.is_err() {
+            return;
+        }
+        let has_cat = !cats.borrow_and_update().is_empty();
+        if visits.look(began.elapsed(), has_cat) {
+            report(Visit::Started, Duration::ZERO);
         }
     }
 }

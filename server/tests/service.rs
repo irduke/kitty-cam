@@ -191,6 +191,42 @@ fn a_camera_gives_pictures_for_the_detector_only_when_cats_are_looked_for() {
     }
 }
 
+#[test]
+fn a_model_that_cannot_be_used_makes_way_for_the_one_that_is_built_in() {
+    let assets = concat!(env!("CARGO_MANIFEST_DIR"), "/assets");
+    let usable = format!("{assets}/yolox-nano-416x234.onnx");
+    let no_model = format!("{assets}/yolox-nano-416x234.txt");
+    let stand_in = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/stand-in");
+    let path = format!("{stand_in}:{}", std::env::var("PATH").unwrap());
+    for (model, line) in [
+        (&*usable, "looking for cats with the model in"),
+        (&*no_model, "cannot use the model in"),
+        ("/nowhere/cats.onnx", "cannot use the model in"),
+    ] {
+        let dir = TempDir::new().unwrap();
+        let notes = dir.path().join("notes");
+        let mut service = start(
+            service(dir.path())
+                .env("PATH", &path)
+                .env("STAND_IN_NOTES", &notes)
+                .env("KITTYCAM_CAMERA", "videotestsrc")
+                .env("KITTYCAM_CAT_DETECTION", "all-day")
+                .env("KITTYCAM_MODEL", model)
+                .stderr(Stdio::piped()),
+        );
+        let started = started(&notes);
+        stop(&mut service);
+        let log = std::io::read_to_string(service.stderr.take().unwrap()).unwrap();
+        assert!(log.contains(&format!("{line} {model}")), "{log}");
+        assert!(!log.contains("cannot look for cats"), "{log}");
+        let (_, words) = started.expect("it starts GStreamer");
+        assert!(
+            words.iter().any(|word| word == "fd=3"),
+            "{model}: {words:?}"
+        );
+    }
+}
+
 /// A camera that fails is otherwise left alone until somebody watches.
 #[test]
 fn a_camera_that_looks_all_day_is_tried_again_while_nobody_watches() {

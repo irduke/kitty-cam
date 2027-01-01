@@ -146,8 +146,9 @@ nowhere.
 
 It keeps the pictures in which it saw something that may be a cat, and while it shows a box around
 one, and for 10 seconds after, every picture that it looks at: up to 300 at once and then one every
-10 seconds. Besides, it keeps one every 5 minutes whatever is in it. They are small, 416x234 JPEG files in `/var/lib/kittycam/pictures`, named by the
-time in milliseconds since 1970 and `-cat` or `-random`, and only kitty-cam and root can read them.
+10 seconds. Besides, it keeps one every 5 minutes whatever is in it. They are small JPEG files,
+416x234 with the usual model, in `/var/lib/kittycam/pictures`, named by the time in milliseconds since
+1970 and `-cat` or `-random`, and only kitty-cam and root can read them.
 
 They are deleted after 3 days, and the oldest earlier once all take more than 2 GB. To change that:
 
@@ -171,6 +172,8 @@ Without NixOS, the same is set with `--keep-pictures`, `--picture-days` and `--p
 `KITTYCAM_KEEP_PICTURES=true`, `KITTYCAM_PICTURE_DAYS` and `KITTYCAM_PICTURE_MEGABYTES`, on
 `kittycam serve` with `--cat-detection all-day`. The pictures are in `pictures` in the data
 directory.
+
+What to do with them is in [Models that find cats](models.md).
 
 ## Every day
 | To | Run on the server |

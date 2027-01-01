@@ -92,6 +92,7 @@ assert
     "enable"
     "helpers"
     "keepPictures"
+    "model"
     "origin"
     "package"
     "pictureDays"
@@ -138,6 +139,12 @@ assert !options.catDetection.type.check "always";
 assert router { } == "upnp";
 assert router { router = "manual"; } == "manual";
 assert !options.router.type.check "none";
+assert (environment { }).KITTYCAM_MODEL == null;
+assert
+  (environment { model = "/var/lib/kittycam/100%.onnx"; }).KITTYCAM_MODEL
+  == "/var/lib/kittycam/100%%.onnx";
+# The service cannot read where a flake's own files were.
+assert lib.hasPrefix builtins.storeDir (environment { model = ./camera.nix; }).KITTYCAM_MODEL;
 assert (environment { }).KITTYCAM_KEEP_PICTURES == "false";
 assert (environment (keeping "all-day")).KITTYCAM_KEEP_PICTURES == "true";
 assert complaints (keeping "all-day") == [ ];
