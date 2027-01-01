@@ -4,10 +4,10 @@ use std::{
     fs,
     io::{BufRead, BufReader, ErrorKind},
     net::UdpSocket,
-    path::Path,
+    path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     thread::sleep,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use serde_json::{Value, json};
@@ -213,6 +213,104 @@ fn a_camera_that_looks_all_day_is_tried_again_while_nobody_watches() {
         }
         stop(&mut service);
         assert_eq!(count() >= 3, tried_again, "{detection}: {}", count());
+    }
+}
+
+/// A picture as if kept this many days ago.
+fn old_picture(data_dir: &Path, days: u64, bytes: u64) -> PathBuf {
+    let directory = data_dir.join("pictures");
+    fs::create_dir_all(&directory).unwrap();
+    let taken = SystemTime::now() - Duration::from_secs(days * 24 * 60 * 60);
+    let taken = taken.duration_since(UNIX_EPOCH).unwrap().as_millis();
+    let picture = directory.join(format!("{taken}-cat.jpg"));
+    fs::File::create(&picture).unwrap().set_len(bytes).unwrap();
+    picture
+}
+
+fn goes(picture: &Path) {
+    let waiting = Instant::now();
+    while picture.exists() {
+        assert!(waiting.elapsed() < Duration::from_secs(5), "still there");
+        sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn old_pictures_are_deleted_also_while_none_are_kept() {
+    let dir = TempDir::new().unwrap();
+    let old = old_picture(dir.path(), 4, 1);
+    let mut service = start(&mut service(dir.path()));
+    goes(&old);
+    stop(&mut service);
+}
+
+#[test]
+fn the_limits_for_kept_pictures_can_be_set() {
+    let dir = TempDir::new().unwrap();
+    let too_old = old_picture(dir.path(), 8, 1);
+    let too_much = old_picture(dir.path(), 5, 60_000_000);
+    let young = old_picture(dir.path(), 4, 60_000_000);
+    let mut service = start(
+        service(dir.path())
+            .env("KITTYCAM_PICTURE_DAYS", "7")
+            .env("KITTYCAM_PICTURE_MEGABYTES", "100"),
+    );
+    goes(&too_old);
+    goes(&too_much);
+    sleep(Duration::from_millis(100));
+    stop(&mut service);
+    assert!(young.exists());
+}
+
+#[test]
+fn unusable_limits_for_kept_pictures_are_refused() {
+    let dir = TempDir::new().unwrap();
+    for (option, value) in [("--picture-days", "0"), ("--picture-megabytes", "99")] {
+        let output = service(dir.path()).args([option, value]).output().unwrap();
+        assert!(!output.status.success(), "{option} {value:?}");
+        let text = String::from_utf8(output.stderr).unwrap();
+        assert!(text.contains(&format!("'{option} <")), "{text}");
+    }
+}
+
+#[test]
+fn says_that_pictures_are_kept_only_when_they_are() {
+    let stand_in = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/stand-in");
+    let path = format!("{stand_in}:{}", std::env::var("PATH").unwrap());
+    for (camera, detection, keep, says) in [
+        (Some("videotestsrc"), "all-day", "true", true),
+        (Some("videotestsrc"), "all-day", "false", false),
+        (Some("videotestsrc"), "off", "true", false),
+        // The test pattern has no detector.
+        (None, "all-day", "true", false),
+    ] {
+        let dir = TempDir::new().unwrap();
+        let mut asked = service(dir.path());
+        asked
+            .env("PATH", &path)
+            .env("STAND_IN_NOTES", dir.path().join("notes"))
+            .env("KITTYCAM_CAT_DETECTION", detection)
+            .env("KITTYCAM_KEEP_PICTURES", keep)
+            .stderr(Stdio::piped());
+        if let Some(camera) = camera {
+            asked.env("KITTYCAM_CAMERA", camera);
+        }
+        let mut service = start(&mut asked);
+        stop(&mut service);
+        let log = std::io::read_to_string(service.stderr.take().unwrap()).unwrap();
+        let directory = dir.path().join("pictures");
+        let line = format!(
+            "keeping pictures of what it looks at in {}",
+            directory.display()
+        );
+        assert_eq!(
+            log.matches(&line).count(),
+            usize::from(says),
+            "{detection} {keep}: {log}"
+        );
+        if !says {
+            assert!(!directory.exists());
+        }
     }
 }
 

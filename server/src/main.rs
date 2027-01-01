@@ -14,7 +14,13 @@ use kittycam::{
     access::{Access, Moment},
     admin::{self, Command},
     camera::Camera,
-    cats::{Cat, history::History, visits, yolox::Yolox},
+    cats::{
+        Cat,
+        history::History,
+        kept::{self, Keeper},
+        visits,
+        yolox::Yolox,
+    },
     film_command,
     gstreamer_camera::{self, Rotation, Source},
     notifications::Notifier,
@@ -55,6 +61,8 @@ enum Task {
         origin: Url,
         #[command(flatten)]
         camera: CameraOptions,
+        #[command(flatten)]
+        pictures: PictureOptions,
         #[command(flatten)]
         remote: remote::Options,
     },
@@ -116,6 +124,34 @@ struct CameraOptions {
     cat_detection: CatDetection,
 }
 
+#[derive(clap::Args)]
+struct PictureOptions {
+    /// Keep some of the pictures that cats are looked for in, in `pictures` in the data directory,
+    /// to test and improve the detector with. People may be in them.
+    #[arg(
+        long,
+        env = "KITTYCAM_KEEP_PICTURES",
+        value_parser = clap::builder::BoolishValueParser::new()
+    )]
+    keep_pictures: bool,
+    /// Days after which a kept picture is deleted.
+    #[arg(
+        long,
+        env = "KITTYCAM_PICTURE_DAYS",
+        default_value_t = 3,
+        value_parser = clap::value_parser!(u32).range(1..)
+    )]
+    picture_days: u32,
+    /// Space that kept pictures may take together, in millions of bytes, at least 100.
+    #[arg(
+        long,
+        env = "KITTYCAM_PICTURE_MEGABYTES",
+        default_value_t = 2000,
+        value_parser = clap::value_parser!(u64).range(100..)
+    )]
+    picture_megabytes: u64,
+}
+
 #[derive(Clone, Copy, PartialEq, ValueEnum)]
 enum CatDetection {
     /// Never.
@@ -127,8 +163,9 @@ enum CatDetection {
 }
 
 impl CameraOptions {
-    /// Returns the camera and where it sees cats, which stays silent unless asked to look.
-    fn open(self) -> (Arc<dyn Camera>, watch::Receiver<Vec<Cat>>) {
+    /// Returns the camera and where it sees cats, which stays silent unless asked to look. Pictures
+    /// that are looked at are kept in `keep_in`, if given.
+    fn open(self, keep_in: Option<&Path>) -> (Arc<dyn Camera>, watch::Receiver<Vec<Cat>>) {
         match self.camera {
             Some(source) => {
                 let (rotation, frame_rate) = (self.camera_rotation, self.camera_frame_rate);
@@ -141,6 +178,12 @@ impl CameraOptions {
                 });
                 if let Some(detector) = detector {
                     let (found, cats) = watch::channel(vec![]);
+                    let keeper = keep_in.map(|data_dir| {
+                        let directory = data_dir.join(kept::DIRECTORY);
+                        let directory = directory.display();
+                        eprintln!("keeping pictures of what it looks at in {directory}");
+                        Keeper::start(data_dir, Arc::new(Moment::now))
+                    });
                     let camera = gstreamer_camera::start_with_cats(
                         source,
                         rotation,
@@ -148,7 +191,7 @@ impl CameraOptions {
                         detector,
                         found,
                         self.cat_detection == CatDetection::AllDay,
-                        None,
+                        keeper,
                     );
                     (Arc::new(camera), cats)
                 } else {
@@ -193,8 +236,9 @@ fn main() -> ExitCode {
             addr,
             origin,
             camera,
+            pictures,
             remote,
-        } => serve(&data_dir, addr, &origin, camera, remote),
+        } => serve(&data_dir, addr, &origin, camera, &pictures, remote),
         Task::Pair => tell(admin::send(&data_dir, &Command::Pair)),
         Task::Phones => tell(admin::send(&data_dir, &Command::Phones)),
         Task::Revoke { name } => tell(admin::send(&data_dir, &Command::Revoke { name })),
@@ -240,6 +284,7 @@ async fn serve(
     addr: SocketAddr,
     origin: &Url,
     camera: CameraOptions,
+    pictures: &PictureOptions,
     options: remote::Options,
 ) -> io::Result<()> {
     let mut terminated = signal(SignalKind::terminate())?;
@@ -250,7 +295,14 @@ async fn serve(
     let access = Access::open(data_dir, origin, Arc::new(Moment::now))?;
     let notifier = Notifier::open(data_dir, access.clone());
     let all_day = camera.cat_detection == CatDetection::AllDay;
-    let (camera, cats) = camera.open();
+    let limits = kept::Limits {
+        days: pictures.picture_days,
+        megabytes: pictures.picture_megabytes,
+    };
+    // Also while none are kept, for those that are left from before.
+    let tidying = kept::tidy_regularly(data_dir.to_owned(), limits, Arc::new(Moment::now));
+    tokio::spawn(tidying);
+    let (camera, cats) = camera.open(pictures.keep_pictures.then_some(data_dir));
     let history = all_day.then(|| History::open(data_dir, Arc::new(Moment::now)));
     if let Some(history) = &history {
         let announcing = visits::announce(cats.clone(), notifier.clone(), history.clone());
