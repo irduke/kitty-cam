@@ -7,7 +7,11 @@ use std::{
     time::{Duration, UNIX_EPOCH},
 };
 
-use axum::http::{Method, StatusCode};
+use axum::{
+    body::Body,
+    http::{Method, Request, StatusCode},
+};
+use futures_util::StreamExt;
 use kittycam::wrap_up::wrap_up;
 use serde_json::{Value, json};
 use support::{
@@ -90,6 +94,28 @@ async fn a_logged_in_phone_gets_the_clip_of_a_visit() {
     assert_eq!(response.headers["content-type"], "video/mp4");
     assert_eq!(response.headers["cache-control"], "no-store");
     assert_eq!(response.body, b"clip");
+}
+
+/// So that answers that nobody reads cannot use up the memory.
+#[tokio::test]
+async fn a_clip_is_sent_piece_by_piece_and_in_full_also_when_it_is_deleted_meanwhile() {
+    let server = Server::start().await;
+    let contents: Vec<u8> = (0..=250).cycle().take(1_000_000).collect();
+    films(&server, NOW, &contents);
+    let (_, session) = Phone::paired(&server, "Mine").await;
+    let request = Request::get(format!("{VISITS}/{NOW}/clip")).header("cookie", session);
+    let response = server.respond(request.body(Body::empty()).unwrap()).await;
+    assert_eq!(response.headers()["content-length"], "1000000");
+
+    fs::remove_file(server.data_dir.path().join(format!("data/clips/{NOW}.mp4"))).unwrap();
+    let mut body = response.into_body().into_data_stream();
+    let mut received = vec![];
+    while let Some(piece) = body.next().await {
+        let piece = piece.unwrap();
+        assert!(piece.len() <= 64 * 1024, "{} bytes at once", piece.len());
+        received.extend_from_slice(&piece);
+    }
+    assert!(received == contents);
 }
 
 #[tokio::test]

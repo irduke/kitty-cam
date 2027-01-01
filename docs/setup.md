@@ -51,9 +51,9 @@ processor time while the camera films.
 
 To have cats looked for also while nobody watches, use `"all-day"` instead. The camera is then on all
 day, about two pictures a second are looked at, without making video, and they stay in memory,
-unless you [keep some](#keep-pictures-of-your-cats). It
-takes processor time all day, so the server gets warmer. Watch how warm it gets, and give a small one
-a heatsink.
+unless you [keep some](#keep-pictures-of-your-cats). With `keepClips`, below, video is also made for
+a short while at each visit, and kept. It takes processor time all day, so the server gets warmer.
+Watch how warm it gets, and give a small one a heatsink.
 
 With `"all-day"`, the phones with [notifications](#5-get-notifications) on also get "Cat spotted" when
 a cat comes, and again only after no cat has been seen for 10 minutes. The app then also has a list of

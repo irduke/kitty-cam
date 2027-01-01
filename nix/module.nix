@@ -86,10 +86,10 @@ in
       default = "off";
       description = ''
         When to look for cats. `while-watched` looks while somebody watches, and draws boxes around
-        them on the phones. `all-day` also looks while nobody watches, without making video, about
-        twice a second, and sends a notification when a cat comes, to the phones that have
-        notifications on. The camera is then on all day. The pictures stay in memory, and none are
-        kept unless `keepPictures` is on. When the cats came and went is kept for 14 days, and the
+        them on the phones. `all-day` also looks while nobody watches, about twice a second, and
+        sends a notification when a cat comes, to the phones that have notifications on. The camera
+        is then on all day. No video is made for this and the pictures stay in memory, unless
+        `keepClips` or `keepPictures` is on. When the cats came and went is kept for 14 days, and the
         app shows the last 7.
       '';
     };

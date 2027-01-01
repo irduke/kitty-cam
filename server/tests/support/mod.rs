@@ -152,8 +152,13 @@ impl Server {
         self.now.lock().unwrap().date -= by;
     }
 
+    /// The answer as it is sent, without waiting for all of it.
+    pub async fn respond(&self, request: Request<Body>) -> axum::response::Response {
+        self.app.clone().oneshot(request).await.unwrap()
+    }
+
     pub async fn send(&self, request: Request<Body>) -> Response {
-        let response = self.app.clone().oneshot(request).await.unwrap();
+        let response = self.respond(request).await;
         let (parts, body) = response.into_parts();
         Response {
             code: parts.status,

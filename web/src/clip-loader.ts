@@ -13,13 +13,19 @@ export function createClipLoader(fetcher: Fetcher) {
   const held = new Map<number, Download>();
   let turns = 0;
 
-  async function fetchClip(start: number, signal: AbortSignal): Promise<Loaded> {
+  /**
+   * The server ends each connection after about a minute, also halfway through a clip. One that broke
+   * off is asked for once more, which the browser does on a new connection.
+   */
+  async function fetchClip(start: number, signal: AbortSignal, triesLeft = 2): Promise<Loaded> {
     try {
       const response = await fetcher(`/api/visits/${start}/clip`, { signal });
       if (response.status === 401) return 'login';
       return response.ok ? await response.blob() : 'failed';
-    } catch {
-      return 'failed';
+    } catch (error) {
+      const { name } = error as Error;
+      const isGivenUp = signal.aborted || name === 'AbortError' || name === 'TimeoutError';
+      return isGivenUp || triesLeft === 1 ? 'failed' : fetchClip(start, signal, triesLeft - 1);
     }
   }
 

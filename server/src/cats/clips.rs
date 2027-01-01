@@ -4,7 +4,8 @@
 mod mp4;
 
 use std::{
-    fs, io,
+    fs::File,
+    io,
     path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
@@ -55,10 +56,13 @@ pub(crate) fn exists(data_dir: &Path, start: u64) -> bool {
     path(data_dir, start).is_file()
 }
 
-/// The clip of the visit that started at `start`, if there is one. Reads the disk.
-pub(crate) fn read(data_dir: &Path, start: u64) -> io::Result<Option<Vec<u8>>> {
-    match fs::read(path(data_dir, start)) {
-        Ok(clip) => Ok(Some(clip)),
+/// The clip of the visit that started at `start` and how many bytes it has, if there is one. Reads
+/// the disk. Once open, it can be read in full also after it has been deleted.
+pub(crate) fn open(data_dir: &Path, start: u64) -> io::Result<Option<(File, u64)>> {
+    let opened = File::open(path(data_dir, start))
+        .and_then(|clip| clip.metadata().map(|metadata| (clip, metadata.len())));
+    match opened {
+        Ok(opened) => Ok(Some(opened)),
         Err(error) => unless_missing(Err(error)).map(|()| None),
     }
 }
@@ -159,13 +163,15 @@ async fn collect(frames: &mut broadcast::Receiver<Frame>) -> (Vec<Frame>, Durati
             Err(RecvError::Closed) => break,
         }
     }
-    // The last one stays as long as the one before it did.
+    // The last one stays as long as the one before it did, which after a gap must not make the clip
+    // longer than any other.
     let end = match clip.as_slice() {
         [.., before, last] => last.timestamp + last.timestamp.saturating_sub(before.timestamp),
         [only] => only.timestamp,
         [] => Duration::ZERO,
     };
-    (clip, end)
+    let longest = clip.first().map(|first| first.timestamp + LENGTH);
+    (clip, longest.map_or(end, |longest| end.min(longest)))
 }
 
 fn store(
@@ -180,7 +186,9 @@ fn store(
     if free_space(&directory)? < LEFT_FREE {
         return Err(io::Error::other("less than 500 MB are free on the disk"));
     }
-    files.add(&name(start), clip)
+    // Waits for the disk, as a clip cut short by a power cut would be offered for days. What a
+    // failed write leaves, the tidying deletes.
+    files.write(&name(start), clip)
 }
 
 #[cfg(test)]
@@ -304,27 +312,29 @@ mod tests {
             self.data.path().join(format!("clips/{START}.mp4"))
         }
 
-        /// The numbers of the pictures in the clip, and how long it is in milliseconds.
         fn clip(&self) -> (Vec<u8>, u64) {
-            let file = fs::read(self.file()).expect("there is a clip");
-            let mut rest = &file[..];
-            let atoms: Vec<_> =
-                std::iter::from_fn(|| Any::decode_maybe(&mut rest).unwrap()).collect();
-            let [_, Any::Moov(moov), Any::Mdat(mdat)] = &atoms[..] else {
-                panic!("not a clip");
-            };
-            let StszSamples::Different { sizes } = &moov.trak[0].mdia.minf.stbl.stsz.samples else {
-                panic!("pictures of one size");
-            };
-            let mut data = &mdat.data[..];
-            let numbers = sizes.iter().map(|&size| {
-                let (sample, after) = data.split_at(size as usize);
-                data = after;
-                sample[sample.len() - 2]
-            });
-            let numbers = numbers.collect();
-            (numbers, moov.mvhd.duration.unwrap())
+            parts(&fs::read(self.file()).expect("there is a clip"))
         }
+    }
+
+    /// The numbers of the pictures in a clip, and how long it is in milliseconds.
+    fn parts(file: &[u8]) -> (Vec<u8>, u64) {
+        let mut rest = file;
+        let atoms: Vec<_> = std::iter::from_fn(|| Any::decode_maybe(&mut rest).unwrap()).collect();
+        let [_, Any::Moov(moov), Any::Mdat(mdat)] = &atoms[..] else {
+            panic!("not a clip");
+        };
+        let StszSamples::Different { sizes } = &moov.trak[0].mdia.minf.stbl.stsz.samples else {
+            panic!("pictures of one size");
+        };
+        let mut data = &mdat.data[..];
+        let numbers = sizes.iter().map(|&size| {
+            let (sample, after) = data.split_at(size as usize);
+            data = after;
+            sample[sample.len() - 2]
+        });
+        let numbers = numbers.collect();
+        (numbers, moov.mvhd.duration.unwrap())
     }
 
     #[tokio::test(start_paused = true)]
@@ -367,6 +377,19 @@ mod tests {
             let length = home.file().exists().then(|| home.clip().1);
             assert_eq!(length, expected, "{pictures} pictures");
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_camera_that_stops_after_a_gap_gives_no_longer_clip() {
+        let home = Home::new().await;
+        let recording = home.start().await;
+        // At 0, 1 and 9 seconds.
+        home.films([0, 10, 90]).await;
+        let Home { data, camera, .. } = home;
+        drop(camera);
+        recording.await.unwrap();
+        let file = fs::read(data.path().join(format!("clips/{START}.mp4"))).unwrap();
+        assert_eq!(parts(&file).1, 10_000);
     }
 
     #[tokio::test(start_paused = true)]

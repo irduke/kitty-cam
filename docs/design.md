@@ -174,6 +174,8 @@ between phone and server, and no cloud software handles it.
   ahead by more than the days that pictures are kept, all of them are deleted. Pictures from a time
   when it was ahead stay that much longer. One taken while it was behind, as it may be right after a
   power cut, can be deleted early once it is right. The limits are checked once an hour.
+- A clip needs a connection of about half a megabit per second. The server ends each connection after
+  about a minute, and a download that this cuts off is tried once more, from the start.
 - A clip misses about the first 4 seconds of a visit: the looks that start one, and the wait for a
   keyframe. There is one clip for each visit, however long it lasts, and it may show people. A
   restart while it is recorded loses it.
