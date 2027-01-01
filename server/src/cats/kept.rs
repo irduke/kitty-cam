@@ -465,7 +465,7 @@ mod tests {
             taken: UNIX_EPOCH,
             kind: Kind::Cat,
         };
-        keeper.queue.try_send(filler).ok().expect("there is room");
+        assert!(keeper.queue.try_send(filler).is_ok(), "there is room");
         keeper.looked_at(&picture, false, false);
         advance(SECOND).await;
         keeper.looked_at(&picture, false, false);
