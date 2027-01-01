@@ -1,6 +1,9 @@
 {
   description = "Watch a camera live from an iPhone";
 
+  # Shows in the prompt that this is `nix develop`.
+  nixConfig.bash-prompt-prefix = "❄️ ";
+
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
 
   outputs =
