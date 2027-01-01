@@ -34,7 +34,7 @@ use crate::{
 const MAX_WAITING_TO_JOIN: usize = 8;
 
 /// The offer is not valid SDP, does not accept H.264 video, or holds more than one video and one
-/// channel.
+/// section for data channels.
 #[derive(Debug, PartialEq, Eq)]
 pub struct UnusableOffer;
 
