@@ -27,7 +27,7 @@ pub struct Notification {
     body: String,
     is_silent: bool,
     /// The part of the app that a tap opens, as it stands after the `#`.
-    part: Option<&'static str>,
+    part: Option<String>,
 }
 
 impl Notification {
@@ -53,16 +53,16 @@ impl Notification {
     }
 
     /// The same, but a tap opens the app at `part`.
-    pub(crate) fn opening(self, part: &'static str) -> Self {
+    pub(crate) fn opening(self, part: impl Into<String>) -> Self {
         Self {
-            part: Some(part),
+            part: Some(part.into()),
             ..self
         }
     }
 
     fn message(&self, app: &Url) -> Vec<u8> {
         let mut link = app.clone();
-        link.set_fragment(self.part);
+        link.set_fragment(self.part.as_deref());
         let message = json!({
             "web_push": DECLARATIVE,
             "notification": {

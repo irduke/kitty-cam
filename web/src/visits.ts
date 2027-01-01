@@ -1,9 +1,11 @@
+import { createClipPlayer } from './clip-player';
+import { type Clip, clipsLink, dayClips, isVisitsLink, linkedClips } from './clips';
 import type { Fetcher } from './fetcher';
 import { createSheet } from './sheet';
 import { byDay, type Day, type ShownVisit, type Visit } from './visit-days';
 
-/** Where the app opens with the visits on show, as the wrap-up's notification does. */
-export const VISITS_HASH = '#visits';
+/** Where the app opens with the visits on show, as the wrap-up's notification does without clips. */
+const VISITS_HASH = '#visits';
 
 const SVG = 'http://www.w3.org/2000/svg';
 /** The narrowest visit in a day's strip, in percent, so that a short one can still be seen. */
@@ -15,26 +17,49 @@ export interface Visits {
   close(): void;
 }
 
-/** Lets `button` open `dialog`, which lists the cats' visits. */
-export function createVisits(button: HTMLElement, dialog: HTMLDialogElement, fetcher: Fetcher): Visits {
+/**
+ * Lets `button` open `dialog`, which lists the cats' visits and plays their clips in `clips`, which
+ * are downloaded with `download`, as they take longer than the rest.
+ */
+export function createVisits(
+  button: HTMLElement,
+  dialog: HTMLDialogElement,
+  clips: HTMLDialogElement,
+  fetcher: Fetcher,
+  download: Fetcher,
+): Visits {
   const sheet = createSheet(dialog);
   const list = dialog.querySelector('.days')!;
   const ask = () => fetcher('/api/visits').catch(() => undefined);
   const setHash = (hash: string) => history.replaceState(null, '', location.pathname + hash);
 
-  async function open() {
+  /** The page starts over, which asks for Face ID and then opens what `hash` says. */
+  function startOver(hash: string) {
+    setHash(hash);
+    location.reload();
+  }
+  const player = createClipPlayer(clips, download, (rest) => startOver(clipsLink(rest)));
+  const close = () => {
+    player.close();
+    sheet.close();
+  };
+
+  /** Shows the visits, and plays the clips that `link` names, if any. */
+  async function open(link = VISITS_HASH) {
     setHash(''); // So that the same link counts as new the next time.
+    player.close();
     list.replaceChildren(element('p', 'Loading…'));
     sheet.open();
     const response = await ask();
     if (response?.status === 401) {
-      // The page starts over, which asks for Face ID and then opens the sheet.
-      setHash(VISITS_HASH);
-      location.reload();
+      startOver(link);
     } else if (response?.ok) {
       const { visits } = (await response.json()) as { visits: Visit[] };
       const isHere = visits.some(({ isOngoing }) => isOngoing);
-      list.replaceChildren(...byDay(visits, new Date()).map((day) => section(day, isHere)));
+      const days = byDay(visits, new Date());
+      list.replaceChildren(...days.map((day) => section(day, isHere, player.play)));
+      // The sheet may have been closed meanwhile.
+      if (dialog.open) player.play(linkedClips(link, days));
     } else {
       list.replaceChildren(element('p', 'Couldn’t load the visits. Close this and try again.'));
     }
@@ -42,34 +67,73 @@ export function createVisits(button: HTMLElement, dialog: HTMLDialogElement, fet
 
   async function refresh() {
     button.hidden = (await ask())?.status === 404;
-    if (location.hash !== VISITS_HASH) return;
+    if (!isVisitsLink(location.hash)) return;
     if (button.hidden) setHash('');
-    else await open();
+    else await open(location.hash);
   }
 
-  button.addEventListener('click', open);
+  button.addEventListener('click', () => void open());
   // Else the list would be old when the app comes back.
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) sheet.close();
+    if (document.hidden) close();
+  });
+  // The clips belong to the sheet, however it is closed.
+  dialog.addEventListener('close', () => {
+    if (!dialog.open) player.close();
   });
 
-  return { refresh, close: sheet.close };
+  return { refresh, close };
 }
 
-function section({ heading, visits }: Day, isHere: boolean) {
+function section(day: Day, isHere: boolean, play: (clips: Clip[]) => void) {
+  const { heading, visits } = day;
   const section = document.createElement('section');
   const list = document.createElement('ul');
-  list.append(...visits.map(row));
+  const clips = dayClips(day);
+  list.append(...visits.map((visit) => row(visit, clips, play)));
   const words = visits.length ? list : element('p', isHere ? 'Still here from before midnight.' : 'No cats today. Suspicious.');
-  section.append(element('h3', heading), strip(visits), hours(), words);
+  const title = document.createElement('div');
+  title.className = 'day';
+  title.append(element('h3', heading));
+  if (clips.length) {
+    const all = element('button', 'Watch clips');
+    all.addEventListener('click', () => play(clips));
+    title.append(all);
+  }
+  section.append(title, strip(visits), hours(), words);
   return section;
 }
 
-function row({ time, length, isOngoing }: ShownVisit) {
-  const row = element('li', `${time} `);
-  if (length) row.append(element('span', length));
+/** A visit with a clip is a button, which plays it and those of the same day that came after. */
+function row({ start, time, length, isOngoing, hasClip }: ShownVisit, clips: Clip[], play: (clips: Clip[]) => void) {
+  const row = document.createElement('li');
   row.classList.toggle('ongoing', isOngoing);
+  const words = [`${time} `, ...(length ? [element('span', length)] : [])];
+  const from = hasClip ? clips.findIndex((clip) => clip.start === start) : -1;
+  if (from < 0) {
+    row.append(...words);
+    return row;
+  }
+  const button = document.createElement('button');
+  button.setAttribute('aria-label', ['Play clip', clips[from]!.when, length].filter(Boolean).join(', '));
+  // Together, so that the sign stays at the end of the row also when large text wraps them.
+  const visit = element('span', '');
+  visit.className = 'visit';
+  visit.append(...words);
+  button.append(visit, playSign());
+  button.addEventListener('click', () => play(clips.slice(from)));
+  row.append(button);
   return row;
+}
+
+function playSign() {
+  const sign = document.createElementNS(SVG, 'svg');
+  sign.setAttribute('viewBox', '0 0 24 24');
+  sign.setAttribute('aria-hidden', 'true');
+  const triangle = document.createElementNS(SVG, 'path');
+  triangle.setAttribute('d', 'M8 5v14l11-7z');
+  sign.append(triangle);
+  return sign;
 }
 
 /** The 24 hours of a day as a strip, with the visits lit up. The rows say the same in words. */
@@ -99,7 +163,7 @@ function hours() {
   return hours;
 }
 
-function element(name: 'h3' | 'li' | 'p' | 'span', text: string) {
+function element(name: 'button' | 'h3' | 'p' | 'span', text: string) {
   const element = document.createElement(name);
   element.textContent = text;
   return element;

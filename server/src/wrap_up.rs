@@ -5,7 +5,10 @@ use std::{io, time::Duration};
 use tokio::task::spawn_blocking;
 
 use crate::{
-    cats::history::{History, Untold},
+    cats::{
+        clips,
+        history::{History, Untold},
+    },
     command_socket::Reply,
     notifications::{Notification, Notifier},
     notify_command::summary,
@@ -26,8 +29,17 @@ pub async fn wrap_up(history: Option<&History>, notifier: &Notifier, silent: boo
     if let Some(problem) = notifier.problem() {
         return Err(problem.to_owned());
     }
-    let notification = Notification::new("Cat wrap-up", &in_words(&untold), silent)?;
-    let deliveries = notifier.send(&notification.opening("visits")).await;
+    let mut body = in_words(&untold);
+    // With clips to see, a tap plays them from the first of these visits on.
+    let part = if any_has_clip(&history, &untold).await {
+        body.push_str(" Tap to watch.");
+        let first = untold.iter().map(|visit| visit.start).min();
+        format!("clips={}", first.unwrap_or_default())
+    } else {
+        "visits".to_owned()
+    };
+    let notification = Notification::new("Cat wrap-up", &body, silent)?;
+    let deliveries = notifier.send(&notification.opening(part)).await;
     let outcome = format!("Cat wrap-up: {}", summary(&deliveries));
     write_line(io::stdout(), &outcome);
     let is_taken = deliveries.iter().any(|delivery| delivery.result.is_ok());
@@ -38,6 +50,18 @@ pub async fn wrap_up(history: Option<&History>, notifier: &Notifier, silent: boo
     // A failure to save is logged, and does not undo that the phones were told.
     let _ = spawn_blocking(move || history.save()).await;
     Ok(outcome)
+}
+
+async fn any_has_clip(history: &History, visits: &[Untold]) -> bool {
+    let data_dir = history.data_dir().to_owned();
+    let starts: Vec<_> = visits.iter().map(|visit| visit.start).collect();
+    let found = spawn_blocking(move || {
+        starts
+            .into_iter()
+            .any(|start| clips::exists(&data_dir, start))
+    });
+    // Without an answer, the list is still there to open.
+    found.await.unwrap_or_default()
 }
 
 /// Such as "5 visits, the longest 42 min.".

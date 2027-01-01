@@ -3,6 +3,8 @@ export interface Visit {
   start: number;
   end?: number;
   isOngoing: boolean;
+  /** Whether there is a clip of it to play. */
+  hasClip?: boolean;
 }
 
 export interface Day {
@@ -11,6 +13,8 @@ export interface Day {
 }
 
 export interface ShownVisit {
+  start: number;
+  hasClip: boolean;
   time: string;
   /** How long it lasted, or nothing if that is not known. */
   length: string;
@@ -41,6 +45,8 @@ export function byDay(visits: Visit[], now: Date, locale?: string): Day[] {
     const ended = visit.isOngoing ? now : new Date((visit.end ?? visit.start) * 1000);
     const from = shareOfDay(started);
     day.visits.push({
+      start: visit.start,
+      hasClip: visit.hasClip ?? false,
       time: time.format(started),
       length: length(visit),
       isOngoing: visit.isOngoing,

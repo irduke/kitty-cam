@@ -2,6 +2,7 @@ import './style.css';
 import { beat, blink } from './blink';
 import { browserPasskeys } from './browser-passkeys';
 import { createBoxes } from './boxes';
+import { isVisitsLink } from './clips';
 import { completeForm } from './complete-form';
 import { connect } from './connect';
 import { createControls } from './controls';
@@ -22,7 +23,7 @@ import { createSheet } from './sheet';
 import { takeSnapshot } from './snapshot';
 import { fetchServerState } from './status';
 import { videoOpener } from './video-opener';
-import { createVisits, VISITS_HASH } from './visits';
+import { createVisits } from './visits';
 import { onWake, pauseUntilWoken } from './wake';
 
 const find = <T extends Element = HTMLElement>(selector: string) => document.querySelector<T>(selector)!;
@@ -49,7 +50,13 @@ const push = isIosTab ? undefined : pushManager;
 const bell = createBell(find('#notifications'), find('#notifications-notice'), push, fetcher);
 const settings = createSheet(find<HTMLDialogElement>('#settings'));
 find('#show-settings').addEventListener('click', settings.open);
-const visits = createVisits(find('#show-visits'), find<HTMLDialogElement>('#visits'), fetcher);
+const visits = createVisits(
+  find('#show-visits'),
+  find<HTMLDialogElement>('#visits'),
+  find<HTMLDialogElement>('#clips'),
+  fetcher,
+  createFetcher(fetch, 30_000), // A clip takes a while on a slow connection.
+);
 const screen = createScreen(find('main'), player, notice, refreshPill, find('#hint'));
 
 function ask(
@@ -80,7 +87,7 @@ async function askToLogIn(earlierProblem: string) {
 // A link opened in this same tab changes only the hash, which does not load the page again. The one to
 // the visits needs no new page, but a pairing link does.
 window.addEventListener('hashchange', () => {
-  if (location.hash === VISITS_HASH) void visits.refresh();
+  if (isVisitsLink(location.hash)) void visits.refresh();
   else location.reload();
 });
 onWake(refreshPill);

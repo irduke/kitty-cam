@@ -121,6 +121,20 @@ in
       '';
     };
 
+    keepClips = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = ''
+        Whether to keep a short clip of the start of each visit, which the app plays, and which a
+        tap on the wrap-up's notification opens. A clip is 10 seconds of the large video, without
+        the first few seconds of the visit. People may be in the clips. They are kept for 7 days,
+        the oldest go earlier once all take more than 1 GB, and none are kept while the disk has
+        less than 500 MB free. They are in `clips` in {file}`/var/lib/kittycam`, which only
+        kitty-cam and root can read, and kitty-cam sends them only to paired phones. Needs
+        `catDetection` to be `all-day`.
+      '';
+    };
+
     pictureDays = lib.mkOption {
       type = lib.types.ints.between 1 3650;
       default = 3;
@@ -226,6 +240,10 @@ in
         assertion = cfg.keepPictures -> cfg.catDetection == "all-day";
         message = ''services.kitty-cam.keepPictures needs services.kitty-cam.catDetection = "all-day".'';
       }
+      {
+        assertion = cfg.keepClips -> cfg.catDetection == "all-day";
+        message = ''services.kitty-cam.keepClips needs services.kitty-cam.catDetection = "all-day".'';
+      }
     ];
 
     system.checks = [ sourceCheck ] ++ lib.optional (cfg.wrapUp.schedule != null) scheduleCheck;
@@ -257,6 +275,7 @@ in
         KITTYCAM_MODEL =
           if cfg.model == null then null else lib.replaceStrings [ "%" ] [ "%%" ] "${cfg.model}";
         KITTYCAM_ROUTER = cfg.router;
+        KITTYCAM_KEEP_CLIPS = lib.boolToString cfg.keepClips;
         KITTYCAM_KEEP_PICTURES = lib.boolToString cfg.keepPictures;
         KITTYCAM_PICTURE_DAYS = toString cfg.pictureDays;
         KITTYCAM_PICTURE_MEGABYTES = toString cfg.pictureMegabytes;

@@ -103,6 +103,24 @@
       </header>
       <div class="body days"></div>
     </dialog>
+    <!-- Over the visits, to play their clips like stories. The video is added while it is open. -->
+    <dialog id="clips" aria-label="Clips">
+      <button class="back" aria-label="Previous clip"></button>
+      <button class="onward" aria-label="Next clip"></button>
+      <header>
+        <div class="bars" aria-hidden="true"></div>
+        <div class="title">
+          <h2 tabindex="-1" autofocus></h2>
+          <button class="close" aria-label="Close">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M7 7l10 10M17 7 7 17" />
+            </svg>
+          </button>
+        </div>
+      </header>
+      <p class="notice" aria-live="polite"></p>
+      <button class="tap" hidden>Tap to play</button>
+    </dialog>
     <dialog id="settings" class="sheet" aria-labelledby="settings-heading">
       <header>
         <h2 id="settings-heading" tabindex="-1" autofocus>Settings</h2>

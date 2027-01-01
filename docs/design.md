@@ -121,6 +121,17 @@ between phone and server, and no cloud software handles it.
   none. `kittycam try` runs a model over kept pictures with the same code for looks and visits, and
   never falls back, as its answer would be about the wrong model. Training and choosing models are not
   part of kitty-cam.
+- **Wrap-up clips (17).** With `--keep-clips`, which is off unless given and needs `all-day`, each
+  visit that starts gets a clip: 10 seconds of the large video from its first keyframe, as the camera
+  encoded it, put into an MP4 file without transcoding. While nobody watches, the recording wakes the
+  encoder for as long as it needs, and `kittycam film` is not shortened or extended by it. A camera
+  that gives less than all of it in 20 seconds leaves what came, if that is at least a second. Clips
+  are in `clips` in the data directory, which only kitty-cam's user and root can read, named after
+  the visit's start. They go after 7 days, as the app then no longer lists the visit, and the oldest
+  once all take more than 1 GB, also while none are made any more. None is written while the disk has
+  less than 500 MB free. The app gets all of a clip at once and plays it from memory, so the server
+  needs no byte ranges. The clips play like stories, over the list of visits. A wrap-up that tells of
+  a visit with a clip opens them from the first visit that it tells of. People may be in the clips.
 
 ## Slices
 | # | Slice | First failing test | State |
@@ -142,6 +153,7 @@ between phone and server, and no cloud software handles it.
 | 14 | Wrap-up | Each visit is told of once | Done |
 | 15 | Kept pictures | What may be a cat is kept, and deleted in time | Done |
 | 16 | Other models | A file that cannot be used makes way for the built-in model | Done |
+| 17 | Wrap-up clips | A visit that starts gets a clip that the phone can play | Done |
 
 ## Known limits
 - A paired phone, or someone on the network path who repeats a packet they saw, can make the server
@@ -162,6 +174,11 @@ between phone and server, and no cloud software handles it.
   ahead by more than the days that pictures are kept, all of them are deleted. Pictures from a time
   when it was ahead stay that much longer. One taken while it was behind, as it may be right after a
   power cut, can be deleted early once it is right. The limits are checked once an hour.
+- A clip misses about the first 4 seconds of a visit: the looks that start one, and the wait for a
+  keyframe. There is one clip for each visit, however long it lasts, and it may show people. A
+  restart while it is recorded loses it.
+- A clip's age is told by the time in its name, so a server's clock that jumps deletes clips early or
+  late, as it does pictures.
 - A restart ends a visit without its length, and a cat still in view then counts as a second one. A
   visit that goes on during a wrap-up is told of only then, with its length so far.
 - While a wrap-up is on its way, `pair`, `phones` and `revoke` wait for it, at most about 10 seconds.

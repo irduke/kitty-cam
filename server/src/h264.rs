@@ -1,6 +1,6 @@
 //! Cuts an H.264 stream in Annex B format into pictures.
 
-use std::iter::successors;
+use std::iter::{from_fn, successors};
 
 use bytes::{Bytes, BytesMut};
 
@@ -159,6 +159,21 @@ fn find_nal_unit(stream: &[u8], from: usize) -> Option<NalUnit> {
 fn nal_units(stream: &[u8]) -> impl Iterator<Item = NalUnit> {
     successors(find_nal_unit(stream, 0), |unit| {
         find_nal_unit(stream, unit.header)
+    })
+}
+
+/// The NAL units of a picture, each without its start code and any zeros after it.
+pub(crate) fn units(picture: &[u8]) -> impl Iterator<Item = &[u8]> {
+    let mut units = nal_units(picture).peekable();
+    from_fn(move || {
+        let unit = units.next()?;
+        let end = units.peek().map_or(picture.len(), |next| next.start);
+        let unit = &picture[unit.header..end];
+        let length = unit
+            .iter()
+            .rposition(|byte| *byte != 0)
+            .map_or(0, |last| last + 1);
+        Some(&unit[..length])
     })
 }
 

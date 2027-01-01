@@ -7,12 +7,13 @@ declare global {
   }
 }
 
-/** Resolves once two different, non-blank pictures have been shown from now on. */
-export async function seesMovingPicture(page: Page, timeout: number) {
-  await page.evaluate(() => delete document.querySelector('video')?.picturesSeen);
+/** Resolves once two different, non-blank pictures have been shown from now on, by the live video unless
+ * `selector` names another. */
+export async function seesMovingPicture(page: Page, timeout: number, selector = 'video') {
+  await page.evaluate((selector) => delete document.querySelector<HTMLVideoElement>(selector)?.picturesSeen, selector);
   await page.waitForFunction(
-    () => {
-      const video = document.querySelector('video');
+    (selector) => {
+      const video = document.querySelector<HTMLVideoElement>(selector);
       if (!video?.videoWidth) return false;
       const canvas = document.createElement('canvas');
       canvas.width = 64;
@@ -25,7 +26,7 @@ export async function seesMovingPicture(page: Page, timeout: number) {
       seen.add(pixels.join());
       return seen.size >= 2;
     },
-    undefined,
+    selector,
     { timeout, polling: 50 },
   );
 }

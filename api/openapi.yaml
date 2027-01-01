@@ -167,7 +167,8 @@ paths:
         What the server then sends through the push service is a Declarative Web Push message, encrypted
         for this phone (RFC 8291). See examples/notification.json. A tap opens the address in
         `navigate`, which is always this app. The wrap-up of the cats' visits opens it at `#visits`,
-        where the app shows them.
+        where the app shows them, or, if any of those it tells of has a clip, at `#clips=<start>` with
+        the `start` of the first of them, where the app plays the clips from then on.
       requestBody:
         required: true
         content:
@@ -229,15 +230,41 @@ paths:
                     type: array
                     items:
                       type: object
-                      required: [start, isOngoing]
+                      required: [start, isOngoing, hasClip]
                       properties:
                         start: { type: integer }
                         end: { type: integer, description: When the cat was last on show. }
                         isOngoing: { type: boolean }
+                        hasClip:
+                          type: boolean
+                          description: >
+                            There is a clip to get, from /api/visits/{start}/clip. A visit that goes
+                            on may have one already.
         '401':
           description: The phone is not logged in.
         '404':
           description: The server does not look for cats all day, so it knows of no visits.
+  /api/visits/{start}/clip:
+    get:
+      summary: The first seconds of a visit, as video
+      parameters:
+        - name: start
+          in: path
+          required: true
+          description: The visit's `start`.
+          schema: { type: integer }
+      responses:
+        '200':
+          description: >
+            H.264 video in an MP4 file, without sound. There are no ranges: the app gets all of it.
+          content:
+            video/mp4: {}
+        '401':
+          description: The phone is not logged in.
+        '404':
+          description: >
+            There is no such clip, or the server does not look for cats all day. Clips are only made
+            if the server keeps them, and are deleted after a while.
 components:
   schemas:
     Cats:
