@@ -247,3 +247,4 @@ Automated tests cannot cover these.
       with the app closed and with it in the background
 - [ ] In Low Power Mode, clips play, or "Tap to play" works
 - [ ] On cellular, clips load and play
+- [ ] After watching clips, the live video goes on

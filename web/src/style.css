@@ -376,7 +376,8 @@ body:has(.sheet[open]) #cat { visibility: hidden; }
   font-size: min(0.9375rem, 8vw);
 }
 
-#visits section + section { margin-top: 28px; }
+/* With the 8px above a day's heading, which does not collapse into this, 28px apart. */
+#visits section + section { margin-top: 20px; }
 
 #visits h3 {
   margin: 8px 0;
@@ -521,6 +522,7 @@ body:has(.sheet[open]) #cat { visibility: hidden; }
   padding: 0;
   border-radius: 0;
   background: none;
+  -webkit-tap-highlight-color: transparent; /* Else half the clip flashes. */
 }
 
 #clips .back { left: 0; width: 33.34%; }

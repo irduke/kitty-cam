@@ -179,7 +179,8 @@ test('a tap on the right goes on, one on the left goes back, and each clip gives
   await expect(player(page)).toBeHidden();
   await expect(sheet(page)).toBeVisible();
 
-  // A row plays from its clip on.
+  // A row plays from its clip on, once the sheet listens to taps again.
+  await page.waitForTimeout(500);
   await rows(page).nth(1).click();
   await expect(heading(page)).toHaveText(/10:00\sAM/);
   expect(await bars(page)).toHaveLength(2);
@@ -288,4 +289,95 @@ test('the clips fit small screens with large text', async ({ newPhone, server, r
     await close(page).click();
     await sheet(page).getByRole('button', { name: 'Close' }).click();
   }
+});
+
+test('taps that come too late for the last clip do not land on the sheet', async ({ newPhone, server, recorded }) => {
+  const { page } = newPhone;
+  await pretendsVisits(page, recorded);
+  await newPhone.pair(server, 'My iPhone');
+  await button(page).click();
+  const row = (await rows(page).last().boundingBox())!;
+  const { width, height } = page.viewportSize()!;
+  await rows(page).first().click();
+  await expect(heading(page)).toHaveText(/12:00\sPM/);
+  // On through the last clip, then onto a row and outside the sheet, as fast as a thumb that does not stop.
+  await page.mouse.click(width * 0.7, height / 2);
+  await page.mouse.click(row.x + row.width / 2, row.y + row.height / 2);
+  await page.mouse.click(2, 2);
+  await expect(player(page)).toBeHidden();
+  await expect(sheet(page)).toBeVisible();
+
+  // Soon the sheet listens again.
+  await page.waitForTimeout(500);
+  await rows(page).first().click();
+  await expect(player(page)).toBeVisible();
+  // And at once after closing on purpose.
+  await close(page).click();
+  await page.mouse.click(2, 2);
+  await expect(sheet(page)).toBeHidden();
+});
+
+test('an older answer that comes late does not take the place of a newer link', async ({ newPhone, server, recorded }) => {
+  const { page } = newPhone;
+  await pretendsVisits(page, recorded);
+  await newPhone.pair(server, 'My iPhone');
+  await expect(button(page)).toBeVisible();
+  let asked = 0;
+  let answer = async () => {};
+  await page.route('**/api/visits', async (route) => {
+    // The second is the list of the first link. The one before only asks whether there are visits.
+    if (++asked === 2) answer = () => route.fallback();
+    else await route.fallback();
+  });
+  await page.evaluate((start) => { location.hash = `clips=${start}`; }, LATE);
+  await expect.poll(() => asked).toBe(2);
+  await page.evaluate((start) => { location.hash = `clips=${start}-${start}`; }, EARLY);
+  await expect(heading(page)).toHaveText(/9:00\sAM/);
+
+  const answered = page.waitForResponse('**/api/visits');
+  await answer();
+  await (await answered).finished();
+  await page.waitForTimeout(200);
+  await expect(heading(page)).toHaveText(/9:00\sAM/);
+  expect(await bars(page)).toHaveLength(1);
+});
+
+test('a clip that the phone pauses goes on with a tap', async ({ newPhone, server, recorded }) => {
+  const { page } = newPhone;
+  await pretendsVisits(page, recorded);
+  await newPhone.pair(server, 'My iPhone');
+  await button(page).click();
+  await watchClips(page).click();
+  await seesMovingPicture(page, 5000, CLIP);
+  const tap = player(page).getByRole('button', { name: 'Tap to play' });
+  await expect(tap).toBeHidden();
+  // As for a call.
+  await page.locator(CLIP).evaluate((video: HTMLVideoElement) => video.pause());
+  await tap.click();
+  await expect(tap).toBeHidden();
+  await seesMovingPicture(page, 5000, CLIP);
+});
+
+test('a refusal to play that comes late says nothing about the next clip', async ({ newPhone, server, recorded }) => {
+  const { page } = newPhone;
+  await pretendsVisits(page, recorded);
+  await page.addInitScript(() => {
+    const play = HTMLMediaElement.prototype.play;
+    let isFirst = true;
+    HTMLMediaElement.prototype.play = function () {
+      if (!isFirst || !this.closest('#clips')) return play.call(this);
+      isFirst = false;
+      return new Promise((_resolve, reject) => {
+        Object.assign(window, { refuse: () => reject(new DOMException('late', 'NotAllowedError')) });
+      });
+    };
+  });
+  await newPhone.pair(server, 'My iPhone');
+  await button(page).click();
+  await watchClips(page).click();
+  await page.waitForFunction(() => 'refuse' in window);
+  await next(page).click();
+  await seesMovingPicture(page, 5000, CLIP);
+  await page.evaluate(() => (window as unknown as { refuse(): void }).refuse());
+  await expect(player(page).getByRole('button', { name: 'Tap to play' })).toBeHidden();
 });

@@ -55,7 +55,8 @@ const visits = createVisits(
   find<HTMLDialogElement>('#visits'),
   find<HTMLDialogElement>('#clips'),
   fetcher,
-  createFetcher(fetch, 30_000), // A clip takes a while on a slow connection.
+  // A clip takes long on a slow connection. Skipping it or closing gives up at once anyway.
+  createFetcher(fetch, 120_000),
 );
 const screen = createScreen(find('main'), player, notice, refreshPill, find('#hint'));
 

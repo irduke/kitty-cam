@@ -10,12 +10,14 @@ export interface ClipPlayer {
 
 /**
  * Plays clips in `dialog`, one after the other, as stories: a tap on the right goes on, one on the
- * left goes back, and after the last it closes. `logIn` hears which clips to play after logging in.
+ * left goes back, and after the last it closes. `logIn` hears which clips to play after logging in,
+ * and `finished` that it closed after the last one.
  */
 export function createClipPlayer(
   dialog: HTMLDialogElement,
   fetcher: Fetcher,
   logIn: (clips: Clip[]) => void,
+  finished: () => void,
 ): ClipPlayer {
   const find = (selector: string) => dialog.querySelector<HTMLElement>(selector)!;
   const [bars, when, notice, prompt] = [find('.bars'), find('h2'), find('.notice'), find('.tap')];
@@ -48,7 +50,8 @@ export function createClipPlayer(
     [...bars.children].forEach((bar, at) => {
       (bar.firstElementChild as HTMLElement).style.scale = `${at < index ? 1 : 0} 1`;
     });
-    when.textContent = clips[index]!.when;
+    // Only a change, as a screen reader would read the same words again.
+    if (when.textContent !== clips[index]!.when) when.textContent = clips[index]!.when;
     notice.textContent = 'Loading…';
     const clip = await loader.load(clips[index]!.start, clips[index + 1]?.start);
     if (current !== turn) return;
@@ -67,16 +70,21 @@ export function createClipPlayer(
   }
 
   async function start() {
+    const current = turn;
     try {
       await video!.play();
-      prompt.hidden = true;
+      if (current === turn) prompt.hidden = true;
     } catch (error) {
       // iOS refuses in Low Power Mode. Anything else is another clip taking over, or the video's own error.
-      if ((error as DOMException).name === 'NotAllowedError') prompt.hidden = false;
+      if (current === turn && (error as DOMException).name === 'NotAllowedError') prompt.hidden = false;
     }
   }
 
-  const next = () => (index + 1 < clips.length ? void show(index + 1) : close());
+  function next() {
+    if (index + 1 < clips.length) return void show(index + 1);
+    close();
+    finished();
+  }
   const previous = () => void show(Math.max(index - 1, 0));
 
   function createVideo() {
@@ -88,6 +96,10 @@ export function createClipPlayer(
       if (url) fill(video.currentTime / video.duration || 0);
     });
     video.addEventListener('ended', next);
+    // The phone pauses it for a call, say. Taking a clip away pauses it too, which is heard later.
+    video.addEventListener('pause', () => {
+      if (url && video.paused && !video.ended && !video.error) prompt.hidden = false;
+    });
     video.addEventListener('error', () => {
       if (url) notice.textContent = 'Couldn’t play this clip.';
     });
@@ -134,6 +146,8 @@ export function createClipPlayer(
         bar.append(document.createElement('span'));
         return bar;
       }));
+      // Before it opens, so that a screen reader hears it once, as it moves there.
+      when.textContent = clips[0]!.when;
       if (!dialog.open) dialog.showModal();
       void show(0);
     },

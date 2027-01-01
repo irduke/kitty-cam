@@ -10,6 +10,8 @@ const VISITS_HASH = '#visits';
 const SVG = 'http://www.w3.org/2000/svg';
 /** The narrowest visit in a day's strip, in percent, so that a short one can still be seen. */
 const NARROWEST = 1.5;
+/** How long a tap after the last clip is still taken to be meant for the clips. */
+const STRAY_TAPS_MS = 400;
 
 export interface Visits {
   /** Shows the button if the server keeps visits, and the sheet if a link asks for it. */
@@ -38,23 +40,39 @@ export function createVisits(
     setHash(hash);
     location.reload();
   }
-  const player = createClipPlayer(clips, download, (rest) => startOver(clipsLink(rest)));
+  // Whoever taps through the clips may tap once more than there are, which must not land on the sheet.
+  let deafUntil = 0;
+  dialog.addEventListener('click', (event) => {
+    if (performance.now() < deafUntil) event.stopPropagation();
+  }, true);
+  const player = createClipPlayer(
+    clips,
+    download,
+    (rest) => startOver(clipsLink(rest)),
+    () => { deafUntil = performance.now() + STRAY_TAPS_MS; },
+  );
   const close = () => {
     player.close();
     sheet.close();
   };
 
+  /** Counts the openings, so that an answer that comes after a newer one is left alone. */
+  let turn = 0;
+
   /** Shows the visits, and plays the clips that `link` names, if any. */
   async function open(link = VISITS_HASH) {
+    const current = ++turn;
     setHash(''); // So that the same link counts as new the next time.
     player.close();
     list.replaceChildren(element('p', 'Loading…'));
     sheet.open();
     const response = await ask();
+    if (current !== turn) return;
     if (response?.status === 401) {
       startOver(link);
     } else if (response?.ok) {
       const { visits } = (await response.json()) as { visits: Visit[] };
+      if (current !== turn) return;
       const isHere = visits.some(({ isOngoing }) => isOngoing);
       const days = byDay(visits, new Date());
       list.replaceChildren(...days.map((day) => section(day, isHere, player.play)));
