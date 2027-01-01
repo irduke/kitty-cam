@@ -274,10 +274,20 @@ fn unusable_limits_for_kept_pictures_are_refused() {
         ("--picture-days", "3651"),
         ("--picture-megabytes", "99"),
     ] {
-        let output = service(dir.path()).args([option, value]).output().unwrap();
-        assert!(!output.status.success(), "{option} {value:?}");
+        let mut asked = service(dir.path());
+        asked.args([option, value]);
+        asked.stdout(Stdio::null()).stderr(Stdio::piped());
+        let mut asked = asked.spawn().unwrap();
+        // One that takes the value would go on as a server.
+        let waiting = Instant::now();
+        while asked.try_wait().unwrap().is_none() && waiting.elapsed() < Duration::from_secs(5) {
+            sleep(Duration::from_millis(10));
+        }
+        let _ = asked.kill();
+        let output = asked.wait_with_output().unwrap();
         let text = String::from_utf8(output.stderr).unwrap();
-        assert!(text.contains(&format!("'{option} <")), "{text}");
+        let complaint = format!("'{option} <");
+        assert!(text.contains(&complaint), "{option} {value}: {text}");
     }
 }
 
