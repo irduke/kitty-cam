@@ -38,6 +38,10 @@ pub struct Viewer {
     format: Pt,
     /// The open channel that the phone wants to hear about cats on.
     cats: Option<ChannelId>,
+    /// The open channel that the phone wants to hear how many are watching on.
+    viewers: Option<ChannelId>,
+    /// The last count that the phone was told.
+    told_count: Option<usize>,
     channels_opened: usize,
     addresses: Vec<SocketAddr>,
     phone_addresses: Vec<SocketAddr>,
@@ -83,6 +87,8 @@ impl Viewer {
             video,
             format,
             cats: None,
+            viewers: None,
+            told_count: None,
             channels_opened: 0,
             addresses: addresses.to_vec(),
             phone_addresses: vec![],
@@ -203,6 +209,22 @@ impl Viewer {
         }
     }
 
+    /// Tells the phone how many are watching, unless that is what it was last told. One that
+    /// cannot be told yet is told at a later call.
+    pub fn show_count(&mut self, count: usize) {
+        if self.told_count == Some(count) {
+            return;
+        }
+        let Some(mut channel) = self.viewers.and_then(|id| self.rtc.channel(id)) else {
+            return;
+        };
+        let news = serde_json::json!({ "count": count }).to_string();
+        if matches!(channel.write(false, news.as_bytes()), Ok(true)) {
+            self.told_count = Some(count);
+        }
+        self.drain();
+    }
+
     /// Shows nothing more until a keyframe, because pictures were missed.
     pub fn skip_to_keyframe(&mut self) {
         if self.stage == Stage::Watching {
@@ -241,6 +263,7 @@ impl Viewer {
             Event::Connected => self.stage = Stage::WaitingForKeyframe,
             Event::ChannelOpen(id, label) => self.note_channel(*id, label),
             Event::ChannelClose(id) if self.cats == Some(*id) => self.cats = None,
+            Event::ChannelClose(id) if self.viewers == Some(*id) => self.viewers = None,
             Event::IceConnectionStateChange(IceConnectionState::Disconnected) => {
                 self.rtc.disconnect();
             }
@@ -254,6 +277,8 @@ impl Viewer {
             self.rtc.disconnect();
         } else if label == "cats" {
             self.cats.get_or_insert(id);
+        } else if label == "viewers" {
+            self.viewers.get_or_insert(id);
         }
     }
 }
@@ -534,6 +559,21 @@ mod tests {
         let old = heard.iter().filter(|cats| *cats != CATS).count();
         assert!(old < 100, "{old} old lists");
         assert!(heard.ends_with(&[CATS.to_owned()]), "it goes on");
+    }
+
+    /// What could not be sent must not count as told.
+    #[test]
+    fn a_count_from_before_the_phone_connected_is_told_once_it_can_be() {
+        let mut call = Call::start_from(Phone::with_count);
+        call.viewer.show_count(2);
+        call.run_for(Duration::from_secs(1));
+        assert!(call.phone.counts.is_empty());
+
+        for _ in 0..2 {
+            call.viewer.show_count(2);
+            call.run_for(Duration::from_millis(200));
+        }
+        assert_eq!(call.phone.counts, [r#"{"count":2}"#]);
     }
 
     #[test]

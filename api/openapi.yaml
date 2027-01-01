@@ -26,13 +26,23 @@ paths:
         that wants the other one makes another call.
 
 
-        The offer may also hold one data channel, and nothing else. The server sends on the channel
-        labelled `cats`, which should be unordered and without retransmits, whenever it has looked
-        for cats, in either quality. Each message is text: the full list of cats in the picture now,
-        as JSON, so an empty list when there are none. See examples/cats.json, which both test suites
-        use, and components/schemas/Cats. Nothing is sent while the server does not look for cats, and
-        the server ignores what the phone sends. examples/offer.sdp holds only video, and
-        examples/offer-with-cats.sdp also the channel.
+        The offer may also hold one section for data channels, and nothing else. The server sends on
+        two of them, in either quality, and ignores what the phone sends. Each message is text.
+
+
+        On the channel labelled `cats`, which should be unordered and without retransmits, it sends
+        whenever it has looked for cats: the full list of cats in the picture now, as JSON, so an
+        empty list when there are none. See examples/cats.json, which both test suites use, and
+        components/schemas/Cats. Nothing is sent while the server does not look for cats.
+
+
+        On the channel labelled `viewers`, which should be ordered and reliable, as the last message
+        must arrive, it says how many phones are watching: once the channel is open, and then at each
+        change. See examples/viewers.json, which both test suites use, and components/schemas/Viewers.
+
+
+        examples/offer.sdp holds only video, and examples/offer-with-cats.sdp also the section for
+        channels.
       parameters:
         - name: quality
           in: query
@@ -52,7 +62,7 @@ paths:
         '400':
           description: >
             The offer is not valid SDP, does not accept H.264 video or holds more than one video and
-            one channel, or there is no such quality.
+            one section for data channels, or there is no such quality.
         '401':
           description: The phone is not logged in.
         '415':
@@ -278,3 +288,11 @@ components:
           y: { type: number }
           width: { type: number }
           height: { type: number }
+    Viewers:
+      description: >
+        How many phones are watching, the one that is told included. A phone counts once, however many
+        calls it has, and not before it has connected.
+      type: object
+      required: [count]
+      properties:
+        count: { type: integer, minimum: 1 }

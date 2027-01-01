@@ -119,16 +119,34 @@ impl Audience {
             .min()
     }
 
-    /// Brings every viewer up to date, sends away those whose pass is no longer valid, and
-    /// forgets those who have gone. Returns the packets to send.
+    /// Brings every viewer up to date, sends away those whose pass is no longer valid, forgets
+    /// those who have gone, and tells the rest how many are watching. Returns the packets to send.
     pub fn advance(&mut self, now: Instant) -> Vec<Transmit> {
         self.dismiss(|member| !member.pass.is_valid(now));
         for member in &mut self.members {
             member.viewer.advance(now);
+        }
+        let gone = self.members.extract_if(.., |m| !m.viewer.is_present());
+        self.outbox
+            .extend(gone.flat_map(|mut member| member.viewer.take_packets()));
+        let count = self.phones_watching();
+        for member in &mut self.members {
+            member.viewer.show_count(count);
             self.outbox.extend(member.viewer.take_packets());
         }
-        self.members.retain(|member| member.viewer.is_present());
         mem::take(&mut self.outbox)
+    }
+
+    /// How many different passes are connected. One phone may have two calls for a moment.
+    fn phones_watching(&self) -> usize {
+        let connected = self.members.iter().filter(|m| !m.viewer.is_connecting());
+        let mut passes: Vec<&Pass> = vec![];
+        for member in connected {
+            if !passes.iter().any(|pass| pass.is_same_as(&member.pass)) {
+                passes.push(&member.pass);
+            }
+        }
+        passes.len()
     }
 
     fn dismiss(&mut self, is_leaving: impl Fn(&Member) -> bool) {
@@ -251,6 +269,11 @@ mod tests {
                 .collect()
         }
 
+        /// What the phone has been told about how many are watching, since it was last asked.
+        fn counts(&mut self, index: usize) -> Vec<String> {
+            mem::take(&mut self.phones[index].counts)
+        }
+
         /// Which phones get the next picture.
         fn who_sees(&mut self, frame: Frame) -> Vec<usize> {
             self.who_sees_in(Quality::High, frame)
@@ -314,6 +337,72 @@ mod tests {
         lost.revoke();
 
         assert_eq!(party.who_hears_of_cats(), [high, low]);
+    }
+
+    #[test]
+    fn every_phone_is_told_how_many_are_watching_once_per_change() {
+        let mut party = Party::of(Phone::with_count);
+        let lost = Pass::new();
+        let one = party.watch(&Pass::new());
+        assert_eq!(party.counts(one), [count(1)]);
+
+        let other = party.watch(&lost);
+        let example = include_str!("../../../api/examples/viewers.json").trim();
+        assert_eq!(party.counts(one), [example]);
+        assert_eq!(party.counts(other), [example]);
+        party.run_for(Duration::from_secs(3));
+        assert!(party.counts(one).is_empty(), "nothing has changed");
+
+        lost.revoke();
+        party.run_for(Duration::from_millis(500));
+
+        assert_eq!(party.counts(one), [count(1)]);
+        assert!(party.counts(other).is_empty());
+    }
+
+    #[test]
+    fn a_phone_that_hangs_up_stops_counting() {
+        let mut party = Party::of(Phone::with_count);
+        let one = party.watch(&Pass::new());
+        let other = party.watch(&Pass::new());
+        party.counts(one);
+
+        party.phones[other].hang_up();
+        party.run_for(Duration::from_millis(500));
+
+        assert_eq!(party.counts(one), [count(1)]);
+    }
+
+    /// As for a moment when a phone reloads or changes quality.
+    #[test]
+    fn two_calls_of_one_phone_count_once() {
+        let mut party = Party::of(Phone::with_count);
+        let pass = Pass::new();
+        let high = party.watch(&pass);
+        let low = party.invite_to(Quality::Low, &pass).unwrap();
+        party.run_for(Duration::from_millis(500));
+
+        assert_eq!(party.counts(high), [count(1)]);
+        assert_eq!(party.counts(low), [count(1)]);
+    }
+
+    #[test]
+    fn a_viewer_does_not_count_before_it_connects() {
+        let mut party = Party::of(Phone::with_count);
+        let one = party.watch(&Pass::new());
+        // Its phone never hears the answer.
+        let (_, connecting) = party.call_from("198.51.100.2:5000".parse().unwrap());
+        party
+            .audience
+            .admit(connecting, Quality::High, Pass::new(), party.now)
+            .unwrap();
+        party.run_for(Duration::from_millis(500));
+
+        assert_eq!(party.counts(one), [count(1)]);
+    }
+
+    fn count(count: usize) -> String {
+        format!(r#"{{"count":{count}}}"#)
     }
 
     #[test]
