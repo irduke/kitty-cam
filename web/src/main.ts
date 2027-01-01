@@ -23,6 +23,7 @@ import { createSheet } from './sheet';
 import { takeSnapshot } from './snapshot';
 import { fetchServerState } from './status';
 import { videoOpener } from './video-opener';
+import { createViewerCount } from './viewer-count';
 import { createVisits } from './visits';
 import { onWake, pauseUntilWoken } from './wake';
 
@@ -35,6 +36,7 @@ const player = createPlayer(video, find('#play'), createControls(find('#controls
 const clock = find('#live');
 createLiveClock(clock, video, () => beat(clock));
 const boxes = createBoxes(find<SVGSVGElement>('#cats'), video);
+const viewerCount = createViewerCount(find('#viewers'));
 const refreshPill = createPill(find('[role=status]'), () => fetchServerState(fetcher));
 // Reached through functions, because a browser that blocks storage throws at the mere mention of it.
 const quality = createQualityChoice({
@@ -105,7 +107,8 @@ const pairingProblem = pairingCode ? await askToPair(pairingCode) : '';
 
 async function connectToServer() {
   screen.connecting();
-  const stream = await connect(new RTCPeerConnection(), fetcher, quality.current, boxes.show);
+  const handlers = { cats: boxes.show, viewers: viewerCount.show };
+  const stream = await connect(new RTCPeerConnection(), fetcher, quality.current, handlers);
   void bell.refresh(); // Only now is the phone sure to be logged in.
   void visits.refresh();
   return stream;

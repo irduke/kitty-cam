@@ -10,9 +10,9 @@ afterEach(() => { vi.useRealTimers(); });
 class FakePeer extends EventTarget {
   private readonly opened = Date.now();
   localDescription = { type: 'offer', sdp: 'the offer' };
-  channel = new EventTarget();
+  channels: Record<string, EventTarget> = {};
   addTransceiver = vi.fn();
-  createDataChannel = vi.fn(() => this.channel);
+  createDataChannel = vi.fn((label: string) => (this.channels[label] = new EventTarget()));
   close = vi.fn();
   setLocalDescription = vi.fn();
 
@@ -30,8 +30,9 @@ class FakePeer extends EventTarget {
 
 function connectTo(peer: FakePeer) {
   const [connected, failed, showCats] = [vi.fn(), vi.fn(), vi.fn()];
+  const handlers = { cats: showCats, viewers: vi.fn() };
   const accepts = vi.fn(async (_url: string) => new Response('the answer', { status: 201 }));
-  void connect(peer as unknown as RTCPeerConnection, accepts, 'low', showCats).then(connected, failed);
+  void connect(peer as unknown as RTCPeerConnection, accepts, 'low', handlers).then(connected, failed);
   return { accepts, connected, failed, showCats };
 }
 
@@ -61,6 +62,6 @@ test('passes on where the cats are, for as long as the video lasts', async () =>
   const { connected, showCats } = connectTo(peer);
   await vi.advanceTimersByTimeAsync(200);
   expect(connected).toHaveBeenCalledOnce();
-  for (const data of ['[]', 'more']) peer.channel.dispatchEvent(new MessageEvent('message', { data }));
+  for (const data of ['[]', 'more']) peer.channels.cats!.dispatchEvent(new MessageEvent('message', { data }));
   expect(showCats.mock.calls).toEqual([['[]'], ['more']]);
 });

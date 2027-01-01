@@ -6,13 +6,16 @@ import { LoginNeeded, openStream } from './stream';
 
 const offer = readFileSync('../api/examples/offer.sdp', 'utf8');
 const cats = readFileSync('../api/examples/cats.json', 'utf8');
+const viewers = readFileSync('../api/examples/viewers.json', 'utf8');
 const live = { id: 'live' } as MediaStream;
 
 /** A peer connection that receives `live` once it is given an answer. */
 class FakePeer extends EventTarget {
-  channel = new EventTarget();
+  /** The channels that were offered, by label. */
+  channels: Record<string, EventTarget> = {};
   addTransceiver = vi.fn();
-  createDataChannel = vi.fn(() => this.channel);
+  createDataChannel = vi.fn((label: string, _options?: RTCDataChannelInit) =>
+    (this.channels[label] = new EventTarget()));
   close = vi.fn();
   setLocalDescription = vi.fn(async () => {
     this.localDescription = { type: 'offer', sdp: offer };
@@ -23,8 +26,10 @@ class FakePeer extends EventTarget {
   localDescription: RTCSessionDescriptionInit | null = null;
 }
 
-const open = (peer: FakePeer, fetcher: Fetcher, quality: Quality = 'high', showCats = vi.fn()) =>
-  openStream(peer as unknown as RTCPeerConnection, fetcher, quality, showCats);
+const handlers = () => ({ cats: vi.fn(), viewers: vi.fn() });
+
+const open = (peer: FakePeer, fetcher: Fetcher, quality: Quality = 'high', handle = handlers()) =>
+  openStream(peer as unknown as RTCPeerConnection, fetcher, quality, handle);
 
 const answers = async () => new Response('the answer', { status: 201 });
 
@@ -40,17 +45,28 @@ test('asks only to receive video', async () => {
   expect(peer.addTransceiver.mock.calls).toEqual([['video', { direction: 'recvonly' }]]);
 });
 
-test('offers a channel for cats that drops what comes late, and passes on its messages', async () => {
+test('offers a channel for cats that drops what comes late, and one for the count that does not', async () => {
   const peer = new FakePeer();
-  const showCats = vi.fn();
-  await open(peer, answers, 'low', showCats);
-  expect(peer.createDataChannel.mock.calls).toEqual([['cats', { ordered: false, maxRetransmits: 0 }]]);
+  await open(peer, answers);
+  expect(peer.createDataChannel.mock.calls).toEqual([
+    ['cats', { ordered: false, maxRetransmits: 0 }],
+    ['viewers'],
+  ]);
   const [offered, described] = [peer.createDataChannel, peer.setLocalDescription];
-  expect(offered.mock.invocationCallOrder[0]).toBeLessThan(described.mock.invocationCallOrder[0]!);
+  expect(Math.max(...offered.mock.invocationCallOrder))
+    .toBeLessThan(described.mock.invocationCallOrder[0]!);
+});
 
-  expect(showCats).not.toHaveBeenCalled();
-  peer.channel.dispatchEvent(new MessageEvent('message', { data: cats }));
-  expect(showCats.mock.calls).toEqual([[cats]]);
+test.each([
+  ['cats', cats],
+  ['viewers', viewers],
+] as const)('passes on what comes through the channel for %s', async (label, data) => {
+  const peer = new FakePeer();
+  const handle = handlers();
+  await open(peer, answers, 'low', handle);
+  peer.channels[label]!.dispatchEvent(new MessageEvent('message', { data }));
+  const calls = { cats: handle.cats.mock.calls, viewers: handle.viewers.mock.calls };
+  expect(calls).toEqual({ cats: [], viewers: [], [label]: [[data]] });
 });
 
 test.each(['high', 'low'] as const)('offers to watch in %s quality and accepts the answer', async (quality) => {

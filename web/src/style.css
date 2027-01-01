@@ -215,7 +215,8 @@ form:not([hidden]) ~ #hint { display: none; }
 #controls button:active { background: rgb(244 244 245 / 0.2); }
 
 #controls svg,
-.sheet header svg {
+.sheet header svg,
+#viewers svg {
   width: 24px;
   fill: none;
   stroke: currentColor;
@@ -646,9 +647,13 @@ body:has(.sheet[open]) #cat { visibility: hidden; }
   pointer-events: none;
 }
 
-/* The clock takes the place of the status while there is a picture. */
+/*
+ * The clock takes the place of the status while there is a picture. Opposite them is how many are
+ * watching.
+ */
 [role='status'],
-#live:not([hidden]) {
+#live:not([hidden]),
+#viewers {
   position: fixed;
   top: calc(env(safe-area-inset-top) + 12px);
   left: calc(env(safe-area-inset-left) + 12px);
@@ -663,7 +668,20 @@ body:has(.sheet[open]) #cat { visibility: hidden; }
   font-weight: 500;
 }
 
-#live { font-variant-numeric: tabular-nums; }
+#live,
+#viewers { font-variant-numeric: tabular-nums; }
+
+#viewers {
+  left: auto;
+  right: calc(env(safe-area-inset-right) + 12px);
+  pointer-events: none;
+}
+
+#viewers svg { width: 1.25em; }
+
+/* Only with the video, and only once the server has said. */
+#controls[hidden] ~ #viewers,
+#viewers:has(span:empty) { display: none; }
 
 [role='status']:empty { opacity: 0; }
 
@@ -690,11 +708,12 @@ body:has(.sheet[open]) #cat { visibility: hidden; }
 #controls[data-idle]:not([hidden], :has(:focus-visible)),
 #controls[data-idle]:not([hidden]) ~ #live[hidden] ~ [data-state='online'] { opacity: 0.25; }
 
-/* The time stays readable. */
-#controls[data-idle]:not([hidden]) ~ #live { opacity: 0.7; }
+/* The time and the count stay readable. */
+#controls[data-idle]:not([hidden]) ~ #live,
+#controls[data-idle]:not([hidden]) ~ #viewers { opacity: 0.7; }
 
 @media (prefers-reduced-motion: no-preference) {
-  main, #controls, #live, [role='status'] { transition: opacity 0.4s; }
+  main, #controls, #live, #viewers, [role='status'] { transition: opacity 0.4s; }
 
   form, #play, #controls { animation: appear 0.4s; }
 
