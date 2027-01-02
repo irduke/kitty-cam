@@ -123,7 +123,7 @@ test.describe('when the server looks for cats', () => {
     };
 
     await restart('while-watched');
-    await page.waitForTimeout(3000); // Time enough for a visit to start.
+    await page.waitForTimeout(5000); // Time enough for a visit to start.
     expect(pushService.takeReceived()).toEqual([]);
 
     await restart('all-day');
