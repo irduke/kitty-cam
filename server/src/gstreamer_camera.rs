@@ -10,6 +10,7 @@ use crate::{
     cats::{Cat, Detector, PictureSize, kept::Keeper},
     command_camera,
     quality::Quality,
+    switch::Switch,
 };
 
 /// The start of a GStreamer pipeline, up to where it gives raw video.
@@ -41,13 +42,14 @@ pub enum Rotation {
 
 /// Films with `gst-launch-1.0`, at `frame_rate` pictures a second. Must be called within a Tokio
 /// runtime.
-pub fn start(source: Source, rotation: Rotation, frame_rate: u32) -> LiveCamera {
-    command_camera::start(command(source, rotation, frame_rate, None))
+pub fn start(source: Source, rotation: Rotation, frame_rate: u32, switch: Switch) -> LiveCamera {
+    command_camera::start(command(source, rotation, frame_rate, None), switch)
 }
 
 /// Like `start`, and has `detector` look for cats while it films. `found` hears after every look
 /// which ones to show, and that there are none when the camera rests. With `all_day`, it never does.
 /// `keeper`, if there is one, keeps some of the pictures that were looked at.
+#[expect(clippy::too_many_arguments, reason = "each is a setting of its own")]
 pub fn start_with_cats(
     source: Source,
     rotation: Rotation,
@@ -56,9 +58,10 @@ pub fn start_with_cats(
     found: watch::Sender<Vec<Cat>>,
     all_day: bool,
     keeper: Option<Keeper>,
+    switch: Switch,
 ) -> LiveCamera {
     let command = command(source, rotation, frame_rate, Some(detector.picture_size()));
-    command_camera::start_with_cats(command, detector, found, all_day, keeper)
+    command_camera::start_with_cats(command, detector, found, all_day, keeper, switch)
 }
 
 /// The start of a branch from the `tee`, which keeps only the newest picture.

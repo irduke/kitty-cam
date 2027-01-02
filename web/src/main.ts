@@ -3,11 +3,14 @@ import { beat, blink } from './blink';
 import { browserPasskeys } from './browser-passkeys';
 import { createBoxes } from './boxes';
 import { isVisitsLink } from './clips';
+import { createCameraSwitch } from './camera-switch';
 import { completeForm } from './complete-form';
 import { connect } from './connect';
 import { createControls } from './controls';
 import { createDataSaver } from './data-saver';
 import { createFetcher } from './fetcher';
+import { createFlight } from './flight';
+import { holdWhileAsking } from './hold';
 import { keepWatching } from './keep-watching';
 import { createLiveClock } from './live-clock';
 import { outcomes } from './outcomes';
@@ -33,7 +36,8 @@ const fetcher = createFetcher(fetch);
 
 const notice = find('[role=alert]');
 const video = find<HTMLVideoElement>('video');
-const player = createPlayer(video, find('#play'), createControls(find('#controls')));
+const dock = createControls(find('#controls'));
+const player = createPlayer(video, find('#play'), dock);
 const clock = find('#live');
 createLiveClock(clock, video, () => beat(clock));
 const boxes = createBoxes(find<SVGSVGElement>('#cats'), video);
@@ -61,7 +65,39 @@ const visits = createVisits(
   // A clip takes long on a slow connection. Skipping it or closing gives up at once anyway.
   createFetcher(fetch, 120_000),
 );
-const screen = createScreen(find('main'), player, notice, refreshPill, find('#hint'));
+const wakeButton = find('#wake');
+const screen = holdWhileAsking(createScreen(find('main'), player, notice, refreshPill, find('#hint'), {
+  button: wakeButton,
+  dock,
+  flight: createFlight(video, find<HTMLCanvasElement>('#still'), find('#cat .lens')),
+  knows(isOn) {
+    cameraSwitch.knows(isOn);
+    // Without a video to do it: the login is good, and a notification may have asked for the visits.
+    if (!isOn) refreshWhatNeedsALogin();
+  },
+}));
+
+/** Makes the next connection at once, also in a pause between two attempts. */
+let reconnect = () => {};
+const asked = () => new Promise<void>((resolve) => { reconnect = resolve; });
+
+const cameraSwitch = createCameraSwitch({
+  toggle: find('#camera'),
+  notice: find('#camera-notice'),
+  button: wakeButton,
+  screen,
+  closeSettings: settings.close,
+  fetcher,
+  logIn: () => askToLogIn(''),
+  reconnect: () => reconnect(),
+});
+// Else the focus would go nowhere with the button.
+wakeButton.addEventListener('click', () => notice.focus());
+
+function refreshWhatNeedsALogin() {
+  void bell.refresh();
+  void visits.refresh();
+}
 
 function ask(
   form: HTMLFormElement,
@@ -81,11 +117,20 @@ function askToPair(code: string) {
   return ask(find('#pairing'), () => pairPhone(code, name.value.trim(), browserPasskeys, fetcher));
 }
 
+let loggingIn: Promise<unknown> | undefined;
+/** Shows the login form until it is done. Whoever asks meanwhile waits for the same one. */
 async function askToLogIn(earlierProblem: string) {
-  visits.close();
-  settings.close(); // A sheet would keep the form out of reach.
-  screen.loggingIn();
-  await ask(find('#login'), () => logIn(browserPasskeys, fetcher), earlierProblem);
+  if (!loggingIn) {
+    visits.close();
+    settings.close(); // A sheet would keep the form out of reach.
+    screen.loggingIn();
+    loggingIn = ask(find('#login'), () => logIn(browserPasskeys, fetcher), earlierProblem)
+      .finally(() => {
+        loggingIn = undefined;
+        screen.loggedIn();
+      });
+  }
+  await loggingIn;
 }
 
 // A link opened in this same tab changes only the hash, which does not load the page again. The one to
@@ -112,10 +157,9 @@ async function connectToServer() {
   screen.connecting();
   const handlers = { cats: boxes.show, viewers: viewerCount.show };
   const stream = await connect(new RTCPeerConnection(), fetcher, quality.current, handlers);
-  void bell.refresh(); // Only now is the phone sure to be logged in.
-  void visits.refresh();
+  refreshWhatNeedsALogin(); // Only now is the phone sure to be logged in.
   return stream;
 }
 
 const openVideo = videoOpener(connectToServer, askToLogIn, pairingProblem);
-keepWatching(openVideo, screen, pauseUntilWoken, () => quality.changed());
+keepWatching(openVideo, screen, pauseUntilWoken, () => Promise.race([quality.changed(), asked()]));

@@ -11,6 +11,8 @@
   </head>
   <body>
     <video aria-label="Live camera" muted playsinline></video>
+    <!-- The last picture, on its way out, as the video itself turns black with its connection. -->
+    <canvas id="still" width="0" height="0" aria-hidden="true" hidden></canvas>
     <svg id="cats" viewBox="0 0 1280 720" aria-hidden="true"></svg>
     <main data-state="connecting">
       <!-- The cat of icon.svg, in parts that can move. -->
@@ -29,6 +31,8 @@
             <circle class="glint" cx="282" cy="256" r="12" />
           </g>
         </g>
+        <!-- Closed with its lashes, while the camera is off. -->
+        <path class="lid" d="M194 268q62 52 124 0M256 295v26M218 287l-12 23M294 287l12 23" />
       </svg>
       <div id="panel">
         <form id="pairing" hidden>
@@ -47,8 +51,9 @@
           <p>Your phone paused the video.</p>
           <button>Tap to play</button>
         </div>
-        <div role="alert"></div>
+        <div role="alert" tabindex="-1"></div>
         <p id="hint"></p>
+        <button id="wake" hidden>Turn on</button>
       </div>
     </main>
     <div id="controls" hidden>
@@ -138,6 +143,14 @@
         </button>
       </header>
       <div class="body">
+        <button id="camera" class="setting" role="switch" aria-checked="true" aria-label="Camera" aria-describedby="camera-words">
+          <span class="words">
+            <span class="title">Camera</span>
+            <span id="camera-words">On or off for every phone</span>
+          </span>
+          <span class="toggle" aria-hidden="true"></span>
+        </button>
+        <div id="camera-notice" aria-live="polite"></div>
         <button id="data-saver" class="setting" role="switch" aria-checked="false" aria-label="Data saver" aria-describedby="data-saver-words">
           <span class="words">
             <span class="title">Data saver</span>

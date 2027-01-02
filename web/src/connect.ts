@@ -11,13 +11,17 @@ export async function connect(
   quality: Quality,
   handlers: Handlers,
 ): Promise<Stream> {
-  const video = await openStream(peer, fetcher, quality, handlers);
+  let hangUp!: () => void;
+  const hungUp = new Promise<void>((resolve) => { hangUp = resolve; });
+  const video = await openStream(peer, fetcher, quality, handlers, hangUp);
   const close = () => peer.close();
   try {
-    await untilArriving(peer);
+    const hungUpEarly = hungUp.then(() => { throw new Error('The server hung up'); });
+    await Promise.race([untilArriving(peer), hungUpEarly]);
   } catch (error) {
     close();
     throw error;
   }
-  return { video, ended: untilStalled(peer), close };
+  // A hang-up that gets lost still shows as a stall.
+  return { video, ended: Promise.race([hungUp, untilStalled(peer)]), close };
 }

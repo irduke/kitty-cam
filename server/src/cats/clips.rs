@@ -7,6 +7,7 @@ use std::{
     fs::File,
     io,
     path::{Path, PathBuf},
+    pin::pin,
     sync::Arc,
     time::Duration,
 };
@@ -113,16 +114,26 @@ impl Recorder {
     /// Keeps a clip of the visit that started at `start`, in seconds since 1970. A problem only goes
     /// to the log, as the video and the rest go on without clips.
     pub(super) async fn record(&self, start: u64) {
+        let switch = self.viewers.switch();
+        // Turning the camera off ends the clip with what has come, and waits until it has.
+        let Some(in_use) = switch.try_use() else {
+            return;
+        };
         // Listens before it asks, so that the first keyframe is not missed.
         let mut frames = self.camera.watch(Quality::High);
         let recording = self.viewers.record();
-        let (frames, end) = collect(&mut frames).await;
-        drop(recording);
+        let (frames, end) = collect(&mut frames, switch.off()).await;
+        let turned_off = !switch.is_on();
+        drop((recording, in_use));
 
         let length = frames
             .first()
             .map(|first| end.saturating_sub(first.timestamp));
         if length.is_none_or(|length| length < SHORTEST) {
+            // Then the camera is not to blame.
+            if turned_off {
+                return;
+            }
             let problem = "no clip of the visit, as the camera gave less than a second of video";
             write_line(io::stderr(), problem);
             return;
@@ -139,13 +150,22 @@ impl Recorder {
     }
 }
 
-/// The pictures of a clip, from a keyframe on, and when the last one ends.
-async fn collect(frames: &mut broadcast::Receiver<Frame>) -> (Vec<Frame>, Duration) {
+/// The pictures of a clip, from a keyframe on, and when the last one ends. Takes no more once
+/// `ended` is.
+async fn collect(
+    frames: &mut broadcast::Receiver<Frame>,
+    ended: impl Future<Output = ()>,
+) -> (Vec<Frame>, Duration) {
+    let mut ended = pin!(ended);
     let give_up = Instant::now() + GIVE_UP_AFTER;
     let mut clip: Vec<Frame> = vec![];
     // Whether pictures are missing, so that only a keyframe makes sense.
     let mut needs_keyframe = true;
-    while let Ok(received) = timeout_at(give_up, frames.recv()).await {
+    while let Some(Ok(received)) = tokio::select! {
+        biased;
+        () = &mut ended => None,
+        received = timeout_at(give_up, frames.recv()) => Some(received),
+    } {
         match received {
             Ok(frame) => {
                 if needs_keyframe && !frame.is_keyframe {
@@ -208,7 +228,7 @@ mod tests {
     };
 
     use super::*;
-    use crate::{access::Moment, camera::Frame, quality::Quality};
+    use crate::{access::Moment, camera::Frame, quality::Quality, switch::Switch};
 
     const SECOND: Duration = Duration::from_secs(1);
     const DAY: Duration = Duration::from_secs(24 * 60 * 60);
@@ -237,6 +257,7 @@ mod tests {
         high: broadcast::WeakSender<Frame>,
         low: broadcast::Sender<Frame>,
         watched: watch::Sender<bool>,
+        switch: Switch,
     }
 
     impl Camera for Fake {
@@ -248,6 +269,10 @@ mod tests {
                     .map_or_else(|| broadcast::channel(1).1, |frames| frames.subscribe()),
                 Quality::Low => self.low.subscribe(),
             }
+        }
+
+        fn switch(&self) -> Switch {
+            self.switch.clone()
         }
 
         fn set_watched(&self, quality: Quality, watched: bool) {
@@ -275,6 +300,7 @@ mod tests {
                 high: camera.downgrade(),
                 low: broadcast::Sender::new(1),
                 watched,
+                switch: Switch::default(),
             });
             let (_, no_cats) = watch::channel(vec![]);
             let address = "127.0.0.1:0".parse().unwrap();
@@ -424,6 +450,22 @@ mod tests {
         let expected: Vec<u8> = (0..15).chain(20..100).collect();
         assert_eq!(numbers, expected);
         assert_eq!(length, 10_000, "the pictures keep their times");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn turning_the_camera_off_ends_the_clip_with_what_came() {
+        let home = Home::new().await;
+        let switch = home.recorder.viewers.switch().clone();
+        let started = Instant::now();
+        let recording = home.start().await;
+        home.films(0..30).await;
+
+        switch.turn(false).await.1.unwrap();
+        recording.await.unwrap();
+
+        assert!(started.elapsed() < 5 * SECOND, "not waiting for the rest");
+        assert_eq!(home.clip().1, 3000);
+        assert!(!*home.wanted.borrow());
     }
 
     #[test]

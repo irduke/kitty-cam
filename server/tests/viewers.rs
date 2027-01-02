@@ -3,6 +3,7 @@ use std::sync::Arc;
 use kittycam::{
     pass::Pass,
     quality::Quality,
+    switch::Switch,
     test_pattern,
     viewers::{CannotWatch, Viewers},
 };
@@ -12,7 +13,7 @@ const OFFER: &str = include_str!("../../api/examples/offer.sdp");
 const OFFER_WITH_CATS: &str = include_str!("../../api/examples/offer-with-cats.sdp");
 
 async fn answer_from(addr: &str, offer: &str) -> Result<String, CannotWatch> {
-    let camera = Arc::new(test_pattern::start());
+    let camera = Arc::new(test_pattern::start(Switch::default()));
     let (_, no_cats) = watch::channel(vec![]);
     let viewers = Viewers::bind(addr.parse().unwrap(), camera, no_cats)
         .await
@@ -111,7 +112,7 @@ fn candidate_addresses(sdp: &str) -> Vec<(String, String)> {
 
 #[tokio::test]
 async fn the_answer_includes_the_public_address_once_known() {
-    let camera = Arc::new(test_pattern::start());
+    let camera = Arc::new(test_pattern::start(Switch::default()));
     let (_, no_cats) = watch::channel(vec![]);
     let viewers = Viewers::bind("127.0.0.1:0".parse().unwrap(), camera, no_cats)
         .await

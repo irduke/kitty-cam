@@ -5,6 +5,7 @@ use std::{future::pending, sync::Arc, time::Duration};
 use kittycam::{
     camera::{Camera, LiveCamera},
     film_command::{Desk, Request},
+    switch::Switch,
     viewers::Viewers,
 };
 use tokio::{
@@ -20,7 +21,7 @@ const HOUR: Duration = Duration::from_secs(60 * 60);
 /// A camera at rest, and whether it has to film in high quality.
 async fn resting_camera() -> (Viewers, watch::Receiver<bool>) {
     let mut watched = None;
-    let camera = LiveCamera::start(|frames, heard| {
+    let camera = LiveCamera::start(Switch::default(), |frames, heard| {
         watched = Some(heard.high);
         async move {
             let _still_works = frames;
@@ -31,6 +32,22 @@ async fn resting_camera() -> (Viewers, watch::Receiver<bool>) {
     let viewers = serve(camera).await;
     hears(&mut watched, false).await;
     (viewers, watched)
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_camera_that_is_turned_off_is_not_filmed_with() {
+    let switch = Switch::default();
+    let camera = LiveCamera::start(switch.clone(), async |frames, _watched| {
+        let _still_works = frames;
+        pending().await
+    });
+    let desk = Desk::new(serve(camera).await);
+    switch.turn(false).await.1.unwrap();
+
+    let answer = desk.answer(CLAUDE, Request { minutes: 3 }).await;
+
+    let refusal = "The camera is turned off. Turn it on in the app.";
+    assert_eq!(answer, Err(refusal.to_owned()));
 }
 
 async fn serve(camera: impl Camera) -> Viewers {
@@ -97,7 +114,7 @@ async fn everybody_but_root_shares_a_limit() {
 
 #[tokio::test]
 async fn a_camera_that_has_stopped_is_an_error() {
-    let viewers = serve(LiveCamera::start(async |_frames, _watched| {})).await;
+    let viewers = serve(LiveCamera::start(Switch::default(), async |_, _| {})).await;
     viewers.stopped().await;
     let answer = Desk::new(viewers)
         .answer(CLAUDE, Request { minutes: 1 })

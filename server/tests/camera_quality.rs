@@ -11,6 +11,7 @@ use kittycam::{
     camera::{Camera, Frame},
     gstreamer_camera::{self, Rotation},
     quality::Quality,
+    switch::Switch,
     test_pattern,
 };
 use tokio::{
@@ -22,12 +23,17 @@ use video::{next, size};
 /// Noise, because simple pictures take so few bytes that a pipe holds minutes of them.
 fn gstreamer() -> impl Camera {
     let source = "videotestsrc is-live=true pattern=snow ! video/x-raw,width=1280,height=720";
-    gstreamer_camera::start(source.parse().unwrap(), Rotation::None, 30)
+    gstreamer_camera::start(
+        source.parse().unwrap(),
+        Rotation::None,
+        30,
+        Switch::default(),
+    )
 }
 
 #[tokio::test]
 async fn test_pattern_films_in_both_qualities_at_once() {
-    films_in_both_qualities_at_once(&test_pattern::start(), false).await;
+    films_in_both_qualities_at_once(&test_pattern::start(Switch::default()), false).await;
 }
 
 #[tokio::test]
@@ -37,7 +43,7 @@ async fn gstreamer_films_in_both_qualities_at_once() {
 
 #[tokio::test]
 async fn test_pattern_comes_back_fresh_after_a_rest() {
-    comes_back_fresh_after_a_rest(&test_pattern::start(), false).await;
+    comes_back_fresh_after_a_rest(&test_pattern::start(Switch::default()), false).await;
 }
 
 #[tokio::test]

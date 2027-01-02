@@ -18,6 +18,7 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
+use str0m::net::Transmit;
 use tokio::{
     sync::{broadcast::error::RecvError, mpsc, oneshot, watch},
     time::{self, sleep_until},
@@ -29,6 +30,7 @@ use crate::{
     cats::Cat,
     pass::Pass,
     quality::Quality,
+    switch::Switch,
 };
 
 const MAX_WAITING_TO_JOIN: usize = 8;
@@ -44,6 +46,8 @@ pub enum CannotWatch {
     UnusableOffer,
     NotAllowed,
     NoRoom,
+    /// The camera is turned off.
+    Off,
     CameraStopped,
 }
 
@@ -53,16 +57,20 @@ impl From<UnusableOffer> for CannotWatch {
     }
 }
 
-/// Everyone watching, sharing one UDP port. Clones refer to the same viewers.
+/// Everyone watching, sharing one UDP port. Nobody watches while the camera's switch is off. Clones
+/// refer to the same viewers.
 #[derive(Clone)]
 pub struct Viewers {
     address: SocketAddr,
     public_ip: watch::Sender<Option<IpAddr>>,
     joining: mpsc::Sender<Newcomer>,
-    /// The camera films until then, whether anyone watches or not.
-    film_until: watch::Sender<time::Instant>,
+    /// The camera films until then, whether anyone watches or not, unless it is turned off after
+    /// the switch's period in which that was asked.
+    film_until: watch::Sender<(time::Instant, u64)>,
     /// How many `Recording`s there are, which the camera films for too.
     recordings: watch::Sender<usize>,
+    /// The camera's.
+    switch: Switch,
 }
 
 /// Keeps the camera filming the high quality, for a clip, until it is dropped.
@@ -92,9 +100,10 @@ impl Viewers {
         let socket = Socket::bind(addr).await?;
         let address = socket.address();
         let (joining, newcomers) = mpsc::channel(MAX_WAITING_TO_JOIN);
-        let (film_until, filming) = watch::channel(time::Instant::now());
+        let (film_until, filming) = watch::channel((time::Instant::now(), 0));
         let recordings = watch::Sender::new(0);
         let recording = recordings.subscribe();
+        let switch = camera.switch();
         tokio::spawn(serve(socket, camera, cats, newcomers, filming, recording));
         Ok(Self {
             address,
@@ -102,7 +111,13 @@ impl Viewers {
             joining,
             film_until,
             recordings,
+            switch,
         })
+    }
+
+    /// The switch that turns the camera off and on.
+    pub fn switch(&self) -> &Switch {
+        &self.switch
     }
 
     /// Sets the address that phones away from home can reach, which the router passes on to this
@@ -124,6 +139,9 @@ impl Viewers {
         quality: Quality,
         pass: Pass,
     ) -> Result<String, CannotWatch> {
+        if !self.switch.is_on() {
+            return Err(CannotWatch::Off);
+        }
         let mut addresses = addresses::reachable(self.address);
         let public_ip = *self.public_ip.borrow();
         addresses.extend(public_ip.map(|ip| SocketAddr::new(ip, self.address.port())));
@@ -151,8 +169,9 @@ impl Viewers {
     /// Films the high quality for `duration` from now, in place of any time still left, without
     /// showing it to anyone new.
     pub async fn film(&self, duration: Duration) -> Result<(), CannotWatch> {
+        let period = self.switch.period().ok_or(CannotWatch::Off)?;
         let until = time::Instant::now() + duration;
-        let sent = self.film_until.send(until);
+        let sent = self.film_until.send((until, period));
         sent.map_err(|_| CannotWatch::CameraStopped)
     }
 }
@@ -163,25 +182,41 @@ async fn serve(
     camera: Arc<dyn Camera>,
     mut cats: watch::Receiver<Vec<Cat>>,
     mut newcomers: mpsc::Receiver<Newcomer>,
-    mut film_until: watch::Receiver<time::Instant>,
+    mut film_until: watch::Receiver<(time::Instant, u64)>,
     mut recordings: watch::Receiver<usize>,
 ) {
     let mut high = camera.watch(Quality::High);
     let mut low = camera.watch(Quality::Low);
     let mut audience = Audience::default();
+    let switch = camera.switch();
+    // Held while viewers may be let in. Turning off waits until it is let go of.
+    let mut in_use = None;
 
     loop {
-        let until = *film_until.borrow_and_update();
-        let filming = (time::Instant::now() < until).then_some(until);
-        let recording = *recordings.borrow_and_update() > 0;
+        let period = switch.period();
+        if period.is_none() {
+            audience.hang_up_all();
+            send(&socket, audience.advance(Instant::now())).await;
+        } else if in_use.is_none() {
+            in_use = switch.try_use();
+        }
+        let (until, asked_in) = *film_until.borrow_and_update();
+        let is_due = period == Some(asked_in) && time::Instant::now() < until;
+        let filming = is_due.then_some(until);
+        let recording = period.is_some() && *recordings.borrow_and_update() > 0;
         for quality in [Quality::High, Quality::Low] {
             let asked_for = quality == Quality::High && (filming.is_some() || recording);
             camera.set_watched(quality, asked_for || audience.watches(quality));
+        }
+        // Only now that everybody has gone and the camera has been told.
+        if period.is_none() {
+            in_use = None;
         }
         tokio::select! {
             // In this order, so that nobody joins once the camera has stopped, and everybody
             // has joined before their first packet is read.
             biased;
+            () = flipped(&switch, period.is_some()) => {}
             frame = high.recv() => match show(&mut audience, Quality::High, frame) {
                 ControlFlow::Continue(()) => {}
                 ControlFlow::Break(()) => return,
@@ -192,8 +227,16 @@ async fn serve(
             },
             newcomer = newcomers.recv() => match newcomer {
                 Some(Newcomer { viewer, quality, pass, decision }) => {
+                    if in_use.is_none() {
+                        in_use = switch.try_use();
+                    }
+                    let admitted = if in_use.is_some() && switch.is_on() {
+                        audience.admit(viewer, quality, pass, Instant::now())
+                    } else {
+                        Err(CannotWatch::Off)
+                    };
                     // Whoever asked may have given up. The viewer then never connects.
-                    let _ = decision.send(audience.admit(viewer, quality, pass, Instant::now()));
+                    let _ = decision.send(admitted);
                 }
                 None => return,
             },
@@ -206,10 +249,23 @@ async fn serve(
             () = reach(audience.wake_at().map(Into::into)) => {}
         }
 
-        for packet in audience.advance(Instant::now()) {
-            // An unsendable packet is as good as lost, which video over UDP allows for.
-            let _ = socket.send(&packet.contents, packet.destination).await;
-        }
+        send(&socket, audience.advance(Instant::now())).await;
+    }
+}
+
+async fn send(socket: &Socket, packets: Vec<Transmit>) {
+    for packet in packets {
+        // An unsendable packet is as good as lost, which video over UDP allows for.
+        let _ = socket.send(&packet.contents, packet.destination).await;
+    }
+}
+
+/// Waits until `switch` is no longer as it was.
+async fn flipped(switch: &Switch, was_on: bool) {
+    if was_on {
+        switch.off().await;
+    } else {
+        drop(switch.on().await);
     }
 }
 
@@ -250,6 +306,7 @@ mod tests {
 
     use super::*;
     use crate::{
+        switch::Switch,
         test_pattern,
         viewers::testing::{Phone, change, keyframe},
     };
@@ -261,6 +318,7 @@ mod tests {
         watched: watch::Sender<Watched>,
         /// How often it was told whether a quality is watched.
         times_told: Arc<AtomicUsize>,
+        switch: Switch,
     }
 
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -295,6 +353,7 @@ mod tests {
                 low_film: broadcast::Sender::new(2),
                 watched: watch::Sender::new(BOTH),
                 times_told: Arc::default(),
+                switch: Switch::default(),
             }
         }
     }
@@ -308,6 +367,10 @@ mod tests {
                 }
                 Quality::Low => self.low_film.subscribe(),
             }
+        }
+
+        fn switch(&self) -> Switch {
+            self.switch.clone()
         }
 
         fn set_watched(&self, quality: Quality, watched: bool) {
@@ -401,7 +464,7 @@ mod tests {
 
     #[tokio::test]
     async fn every_phone_gets_the_pictures_exactly_as_filmed_in_its_own_quality() {
-        let camera = test_pattern::start();
+        let camera = test_pattern::start(Switch::default());
         let mut high_film = camera.watch(Quality::High);
         let mut low_film = camera.watch(Quality::Low);
         let viewers = serve(camera).await;
@@ -728,6 +791,59 @@ mod tests {
         hears(&mut watched, NOTHING, 1).await;
     }
 
+    #[tokio::test]
+    async fn turning_the_camera_off_hangs_up_on_everybody_and_lets_nobody_in() {
+        let camera = broadcast::Sender::new(2);
+        let fake = FakeCamera::new(&camera);
+        let (switch, watched) = (fake.switch.clone(), fake.watched.subscribe());
+        let viewers = serve(fake).await;
+        let mut one = Watching::start(&viewers).await;
+        let mut two = Watching::start(&viewers).await;
+        film_until(&camera, async {
+            tokio::join!(one.until(has_a_picture), two.until(has_a_picture));
+        })
+        .await;
+
+        switch.turn(false).await.1.unwrap();
+
+        assert_eq!(*watched.borrow(), NOTHING, "by the time that it is off");
+        let offer = Phone::new(viewers.address, Instant::now()).1;
+        let refused = viewers.watch(&offer, Quality::High, Pass::new()).await;
+        assert_eq!(refused, Err(CannotWatch::Off));
+        let gone = |phone: &Phone| phone.has_been_hung_up_on;
+        tokio::join!(one.until(gone), two.until(gone));
+
+        switch.turn(true).await.1.unwrap();
+
+        let mut again = Watching::start(&viewers).await;
+        film_until(&camera, again.until(has_a_picture)).await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn turning_the_camera_off_ends_filming_that_was_asked_for() {
+        let camera = broadcast::Sender::new(2);
+        let fake = FakeCamera::new(&camera);
+        let switch = fake.switch.clone();
+        let mut watched = fake.watched.subscribe();
+        let viewers = serve(fake).await;
+        viewers.film(10 * MINUTE).await.unwrap();
+        hears(&mut watched, HIGH, 1).await;
+
+        switch.turn(false).await.1.unwrap();
+
+        assert_eq!(*watched.borrow(), NOTHING);
+        assert_eq!(viewers.film(MINUTE).await, Err(CannotWatch::Off));
+        let _recording = viewers.record();
+        sleep(Duration::from_secs(1)).await;
+        assert_eq!(*watched.borrow(), NOTHING, "not for a recording either");
+        drop(_recording);
+
+        switch.turn(true).await.1.unwrap();
+
+        sleep(Duration::from_secs(1)).await;
+        assert_eq!(*watched.borrow(), NOTHING, "the filming does not resume");
+    }
+
     /// Checks that the camera films for `time` from now, and no longer.
     async fn rests_after(watched: &mut watch::Receiver<Watched>, time: Duration) {
         let started = tokio::time::Instant::now();
@@ -774,7 +890,7 @@ mod tests {
             eprintln!("not tested, because this machine has no IPv6");
             return;
         }
-        let camera = Arc::new(test_pattern::start());
+        let camera = Arc::new(test_pattern::start(Switch::default()));
         let (_, no_cats) = watch::channel(vec![]);
         let viewers = Viewers::bind(everywhere, camera, no_cats).await.unwrap();
         let addresses = addresses::reachable(viewers.address);

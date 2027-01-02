@@ -171,6 +171,15 @@ impl Access {
         &self.origin
     }
 
+    /// Tells the log `what` the phone with this pass did.
+    pub(crate) fn tell(&self, pass: &Pass, what: &str) {
+        let state = self.state();
+        let phone = state.phones.iter().find(|phone| phone.holds(pass));
+        // It may have been revoked a moment ago.
+        let name = phone.map_or("a revoked phone", |phone| phone.name.as_str());
+        self.visitors.did(name, what);
+    }
+
     /// Makes a code that pairs one phone within 10 minutes. Any earlier code stops working.
     pub fn new_pairing_code(&self) -> String {
         let (typed, code) = PairingCode::new(self.now().elapsed);

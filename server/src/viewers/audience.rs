@@ -69,6 +69,11 @@ impl Audience {
             .map(|(index, _)| index)
     }
 
+    /// Sends everybody away. The packets that tell them so go out with the next `advance`.
+    pub fn hang_up_all(&mut self) {
+        self.dismiss(|_| true);
+    }
+
     pub fn watches(&self, quality: Quality) -> bool {
         self.members.iter().any(|member| member.quality == quality)
     }

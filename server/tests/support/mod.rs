@@ -19,7 +19,9 @@ use kittycam::{
     access::{Access, Clock, Moment},
     cats::history::History,
     notifications::Notifier,
-    router, test_pattern,
+    router,
+    switch::Switch,
+    test_pattern,
     viewers::Viewers,
 };
 use passkey::{
@@ -108,7 +110,8 @@ impl Server {
             }));
         let history = all_day.then(|| History::open(&data, clock));
         let notifier = Notifier::open(&data, access.clone());
-        let camera = Arc::new(test_pattern::start());
+        let switch = Switch::open(&data).unwrap();
+        let camera = Arc::new(test_pattern::start(switch));
         let (_, no_cats) = watch::channel(vec![]);
         let viewers = Viewers::bind("127.0.0.1:0".parse().unwrap(), camera, no_cats)
             .await
