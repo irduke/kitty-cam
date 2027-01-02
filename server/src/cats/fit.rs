@@ -4,7 +4,7 @@ use std::error::Error;
 
 use fast_image_resize::{
     FilterType, PixelType, ResizeAlg, ResizeOptions, Resizer,
-    images::{Image, ImageRef},
+    images::{CroppedImageMut, Image, ImageRef},
 };
 use image::ImageFormat;
 
@@ -23,32 +23,31 @@ pub fn fit(jpeg: &[u8], size: PictureSize) -> Result<Vec<u8>, Box<dyn Error>> {
     let frame_width = f64::from(width).max(f64::from(height) * shape);
     let frame_height = f64::from(height).max(f64::from(width) / shape);
     // How many of the fitted picture's pixels the picture takes, across and down.
-    let taken = |side: u32, frame: f64, of: usize| {
-        let taken = (f64::from(side) / frame * of as f64).round() as usize;
+    let taken = |side: u32, frame: f64, of: u32| {
+        let taken = (f64::from(side) / frame * f64::from(of)).round() as u32;
         taken.clamp(1, of)
     };
-    let inner_width = taken(width, frame_width, size.width);
-    let inner_height = taken(height, frame_height, size.height);
+    let (full_width, full_height) = (u32::try_from(size.width)?, u32::try_from(size.height)?);
+    let inner_width = taken(width, frame_width, full_width);
+    let inner_height = taken(height, frame_height, full_height);
 
     let source = ImageRef::new(width, height, picture.as_raw(), PixelType::U8x3)?;
-    let mut scaled = Image::new(
-        u32::try_from(inner_width)?,
-        u32::try_from(inner_height)?,
-        PixelType::U8x3,
-    );
+    // Black.
+    let mut fitted = Image::new(full_width, full_height, PixelType::U8x3);
+    let mut inner = CroppedImageMut::new(
+        &mut fitted,
+        (full_width - inner_width) / 2,
+        (full_height - inner_height) / 2,
+        inner_width,
+        inner_height,
+    )?;
     // Averages all pixels that become one, and is smooth when there are more than before.
     let how = ResizeOptions::new().resize_alg(ResizeAlg::Convolution(FilterType::Bilinear));
-    Resizer::new().resize(&source, &mut scaled, &how)?;
+    Resizer::new().resize(&source, &mut inner, &how)?;
 
-    let mut fitted = vec![0; size.bytes()];
-    let left = (size.width - inner_width) / 2;
-    let top = (size.height - inner_height) / 2;
-    let rows = fitted.chunks_exact_mut(size.width * 3).skip(top);
-    for (row, scaled) in rows.zip(scaled.buffer().chunks_exact(inner_width * 3)) {
-        let pixels = row[left * 3..][..inner_width * 3].as_chunks_mut::<3>().0;
-        for (pixel, &[red, green, blue]) in pixels.iter_mut().zip(scaled.as_chunks::<3>().0) {
-            *pixel = [blue, green, red];
-        }
+    let mut fitted = fitted.into_vec();
+    for pixel in fitted.as_chunks_mut::<3>().0 {
+        pixel.reverse();
     }
     Ok(fitted)
 }

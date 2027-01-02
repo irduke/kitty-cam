@@ -9,8 +9,8 @@ use std::{
     time::Duration,
 };
 
-use bytes::Bytes;
 use command_fds::{CommandFdExt, FdMapping};
+use futures_util::StreamExt;
 use rustix::process::{Pid, Signal, kill_process_group, test_kill_process_group};
 use tokio::{
     io::{AsyncRead, AsyncReadExt},
@@ -19,6 +19,7 @@ use tokio::{
     sync::{broadcast, watch},
     time::{Instant, sleep, sleep_until, timeout},
 };
+use tokio_util::codec::FramedRead;
 
 use crate::{
     camera::{Feeds, Frame, LONGEST_SILENCE, LiveCamera, Still, Stills},
@@ -231,7 +232,7 @@ async fn run(
 /// resting, and then the run is over for whoever receives them. Returns what was wrong, and when the
 /// last picture came.
 async fn pass_on(
-    mut pipe: impl AsyncRead + Unpin,
+    pipe: impl AsyncRead + Unpin,
     stills: &watch::Sender<Still>,
     resting: watch::Receiver<bool>,
 ) -> (Error, Instant) {
@@ -239,13 +240,14 @@ async fn pass_on(
     let came = watch::Sender::new(Instant::now());
     let problem = tokio::select! {
         problem = async {
-            let mut jpegs = Jpegs::default();
+            let mut jpegs = FramedRead::new(pipe, Jpegs::default());
             let mut next = Instant::now();
             // All are read, also when not all are passed on, so that the one passed on is new.
             let problem = loop {
-                let jpeg = match next_still(&mut pipe, &mut jpegs).await {
-                    Ok(jpeg) => jpeg,
-                    Err(problem) => break problem,
+                let jpeg = match jpegs.next().await {
+                    Some(Ok(jpeg)) => jpeg,
+                    Some(Err(problem)) => break problem,
+                    None => break ErrorKind::UnexpectedEof.into(),
                 };
                 let now = Instant::now();
                 came.send_replace(now);
@@ -254,7 +256,7 @@ async fn pass_on(
                     stills.send_modify(|still| still.jpeg = Some(jpeg));
                 }
             };
-            drop(pipe);
+            drop(jpegs);
             // While there is video, it shows that the camera works.
             until_told(&resting, true).await;
             problem
@@ -265,19 +267,6 @@ async fn pass_on(
     };
     let last = *came.borrow();
     (problem, last)
-}
-
-async fn next_still(pipe: &mut (impl AsyncRead + Unpin), jpegs: &mut Jpegs) -> Result<Bytes> {
-    let mut buffer = [0; READ_SIZE];
-    loop {
-        if let Some(jpeg) = jpegs.next() {
-            return Ok(jpeg);
-        }
-        match pipe.read(&mut buffer).await? {
-            0 => return Err(ErrorKind::UnexpectedEof.into()),
-            length => jpegs.push(&buffer[..length]),
-        }
-    }
 }
 
 /// Waits until there has been no picture for too long while `resting`, counted from when that

@@ -1,86 +1,88 @@
 //! Splits JPEG files that come one after the other, as from a camera's pipe, into each file.
 
+use std::io::Error;
+
 use bytes::{Buf, Bytes, BytesMut};
+use tokio_util::codec::Decoder;
 
 /// Far more than any real picture, so whatever is arriving is not a JPEG file.
 const LARGEST: usize = 32_000_000;
 
-/// The bytes of a stream as they arrive, from which the files are taken.
+/// Takes the files from the bytes of a stream, and skips whatever is no JPEG file.
 #[derive(Default)]
 pub struct Jpegs {
-    buffer: BytesMut,
     /// How far into the buffer the first file has been walked.
     walked: usize,
     /// Whether that is in a scan's data, and not at a marker.
     in_scan: bool,
 }
 
-impl Jpegs {
-    pub fn push(&mut self, bytes: &[u8]) {
-        self.buffer.extend_from_slice(bytes);
-    }
+impl Decoder for Jpegs {
+    type Item = Bytes;
+    type Error = Error;
 
-    /// The next file, once all of it has come. Whatever is no JPEG file is skipped.
-    pub fn next(&mut self) -> Option<Bytes> {
+    /// The next file, once all of it has come.
+    fn decode(&mut self, buffer: &mut BytesMut) -> Result<Option<Bytes>, Error> {
         loop {
-            if self.walked == 0 && !self.find_start() {
-                return None;
+            if self.walked == 0 && !self.find_start(buffer) {
+                return Ok(None);
             }
-            match self.end() {
+            match self.end(buffer) {
                 Ok(Some(end)) => {
-                    let file =
-                        (end <= LARGEST).then(|| Bytes::copy_from_slice(&self.buffer[..end]));
-                    self.buffer.advance(end);
+                    let file = (end <= LARGEST).then(|| Bytes::copy_from_slice(&buffer[..end]));
+                    buffer.advance(end);
                     self.walked = 0;
                     if file.is_some() {
-                        return file;
+                        return Ok(file);
                     }
                 }
-                Ok(None) if self.buffer.len() <= LARGEST => return None,
+                Ok(None) if buffer.len() <= LARGEST => return Ok(None),
                 // Too large, or its markers are broken. What has been walked is let go, and the
                 // next start is looked for in what follows.
                 Ok(None) | Err(Broken) => {
-                    self.buffer.advance(self.walked);
+                    buffer.advance(self.walked);
                     self.walked = 0;
                 }
             }
         }
     }
+}
 
+impl Jpegs {
     /// Drops what comes before the next start of a file, and says whether there is one.
-    fn find_start(&mut self) -> bool {
-        let start = self.buffer.windows(2).position(|pair| pair == [0xFF, 0xD8]);
+    fn find_start(&mut self, buffer: &mut BytesMut) -> bool {
+        let start = buffer.windows(2).position(|pair| pair == [0xFF, 0xD8]);
         let Some(start) = start else {
             // The last byte may be the FF of one.
-            let kept = usize::from(self.buffer.ends_with(&[0xFF]));
-            self.buffer.advance(self.buffer.len() - kept);
+            let kept = usize::from(buffer.ends_with(&[0xFF]));
+            buffer.advance(buffer.len() - kept);
             return false;
         };
-        self.buffer.advance(start);
+        buffer.advance(start);
         (self.walked, self.in_scan) = (2, false);
         true
     }
 
     /// Where the first file ends, if all of it has come. Walks its markers from where it was left:
     /// header segments are skipped by their length, so that nothing in them counts.
-    fn end(&mut self) -> Result<Option<usize>, Broken> {
+    fn end(&mut self, buffer: &[u8]) -> Result<Option<usize>, Broken> {
         loop {
             if self.in_scan {
                 // In a scan's data, FF is followed by 00 or a restart marker. Anything else is
                 // the next marker: the end, or in a progressive file what leads to another scan.
-                let rest = &self.buffer[self.walked..];
+                let rest = &buffer[self.walked..];
                 let marker = rest.windows(2).position(|pair| {
                     pair[0] == 0xFF && !matches!(pair[1], 0x00 | 0xD0..=0xD7 | 0xFF)
                 });
                 let Some(marker) = marker else {
                     // The last byte may be the FF of one.
-                    self.walked = self.buffer.len().max(self.walked + 1) - 1;
+                    self.walked = buffer.len().max(self.walked + 1) - 1;
                     return Ok(None);
                 };
                 self.walked += marker;
                 self.in_scan = false;
             }
-            let [first, marker, ref rest @ ..] = self.buffer[self.walked..] else {
+            let [first, marker, ref rest @ ..] = buffer[self.walked..] else {
                 return Ok(None);
             };
             match (first, marker) {
@@ -95,7 +97,7 @@ impl Jpegs {
                     if length < 2 {
                         return Err(Broken);
                     }
-                    if self.buffer.len() < self.walked + 2 + length {
+                    if buffer.len() < self.walked + 2 + length {
                         return Ok(None);
                     }
                     self.walked += 2 + length;
@@ -140,9 +142,10 @@ mod tests {
     fn split<'a>(pieces: impl IntoIterator<Item = &'a [u8]>) -> Vec<Bytes> {
         let mut jpegs = Jpegs::default();
         let mut files = vec![];
+        let mut buffer = BytesMut::new();
         for piece in pieces {
-            jpegs.push(piece);
-            while let Some(file) = jpegs.next() {
+            buffer.extend_from_slice(piece);
+            while let Some(file) = jpegs.decode(&mut buffer).unwrap() {
                 files.push(file);
             }
         }
@@ -189,31 +192,32 @@ mod tests {
     }
 
     /// Takes in `piece` this many times, and returns the most bytes that it held meanwhile.
-    fn held(jpegs: &mut Jpegs, piece: &[u8], times: usize) -> usize {
+    fn held(jpegs: &mut Jpegs, buffer: &mut BytesMut, piece: &[u8], times: usize) -> usize {
         let mut most = 0;
         for _ in 0..times {
-            jpegs.push(piece);
-            assert_eq!(jpegs.next(), None);
-            most = most.max(jpegs.buffer.len());
+            buffer.extend_from_slice(piece);
+            assert_eq!(jpegs.decode(buffer).unwrap(), None);
+            most = most.max(buffer.len());
         }
         most
     }
 
     #[test]
     fn holds_none_of_endless_garbage() {
-        let mut jpegs = Jpegs::default();
-        assert_eq!(held(&mut jpegs, &[0; 100_000], 400), 0);
-        assert!(held(&mut jpegs, &[0xFF; 100_000], 400) <= 1);
+        let (mut jpegs, mut buffer) = (Jpegs::default(), BytesMut::new());
+        assert_eq!(held(&mut jpegs, &mut buffer, &[0; 100_000], 400), 0);
+        assert!(held(&mut jpegs, &mut buffer, &[0xFF; 100_000], 400) <= 1);
     }
 
     #[test]
     fn lets_a_file_that_is_too_large_go_and_finds_the_next() {
         let mut jpegs = Jpegs::default();
-        jpegs.push(&[0xFF, 0xD8, 0xFF, 0xDA, 0, 2]);
-        let most = held(&mut jpegs, &[0; 1_000_000], 100);
+        let mut buffer = BytesMut::from(&[0xFF, 0xD8, 0xFF, 0xDA, 0, 2][..]);
+        let most = held(&mut jpegs, &mut buffer, &[0; 1_000_000], 100);
         assert!((31_000_000..=LARGEST).contains(&most), "{most}");
         let file = picture(false);
-        jpegs.push(&file);
-        assert_eq!(jpegs.next().as_deref(), Some(&file[..]));
+        buffer.extend_from_slice(&file);
+        let found = jpegs.decode(&mut buffer).unwrap();
+        assert_eq!(found.as_deref(), Some(&file[..]));
     }
 }
