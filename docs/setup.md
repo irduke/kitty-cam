@@ -236,6 +236,8 @@ Automated tests cannot cover these.
 - [ ] In the Home Screen app, the clock at the top of the iPhone is sharp, not faded
 - [ ] Opening the app after a long while shows the picture within a few seconds
 - [ ] A snapshot can be saved to Photos
+- [ ] The list of visits scrolls up and down as smoothly as ever, and a swipe down closes it only from its
+      top. Settings closes with one too, and its switches still listen to every tap
 - [ ] Data saver in Settings changes the picture on that phone only, and still does after a reload
 - [ ] With `catDetection` on, the box fits the cat with the phone upright, sideways and zoomed in
 - [ ] With `catDetection = "all-day"`, after hours unwatched the video starts within about a second, with the
