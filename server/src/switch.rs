@@ -120,6 +120,24 @@ impl Switch {
     /// any more. Turning on only happens if it can be saved. Must not be given up halfway.
     pub async fn turn(&self, on: bool) -> (bool, io::Result<()>) {
         let _one_at_a_time = self.changing.lock().await;
+        self.change(on).await
+    }
+
+    /// Like `turn`, unless `may` says no once it is this change's turn. It then changes nothing.
+    pub async fn turn_if(
+        &self,
+        on: bool,
+        may: impl FnOnce() -> bool,
+    ) -> Option<(bool, io::Result<()>)> {
+        let _one_at_a_time = self.changing.lock().await;
+        if !may() {
+            return None;
+        }
+        Some(self.change(on).await)
+    }
+
+    /// Only for whoever holds `changing`.
+    async fn change(&self, on: bool) -> (bool, io::Result<()>) {
         let changes = self.is_on() != on;
         // Off at once, without waiting for the disk.
         if !on {
@@ -162,10 +180,14 @@ impl Switch {
 
 #[cfg(test)]
 mod tests {
-    use std::{fs, time::Duration};
+    use std::{
+        fs,
+        sync::atomic::{AtomicBool, Ordering},
+        time::Duration,
+    };
 
     use tempfile::TempDir;
-    use tokio::time::timeout;
+    use tokio::time::{sleep, timeout};
 
     use super::*;
 
@@ -227,6 +249,36 @@ mod tests {
 
         drop(in_use);
         off.await.unwrap().1.unwrap();
+    }
+
+    #[tokio::test]
+    async fn one_who_may_no_longer_change_it_by_its_turn_changes_nothing() {
+        let data = TempDir::new().unwrap();
+        let switch = open(&data);
+        let in_use = switch.try_use().expect("it is on");
+        let off = tokio::spawn({
+            let switch = switch.clone();
+            async move { switch.turn(false).await }
+        });
+        switch.off().await;
+        let may = Arc::new(AtomicBool::new(true));
+        let on = tokio::spawn({
+            let (switch, may) = (switch.clone(), Arc::clone(&may));
+            async move {
+                switch
+                    .turn_if(true, move || may.load(Ordering::Relaxed))
+                    .await
+            }
+        });
+        // It waits for its turn.
+        sleep(Duration::from_millis(100)).await;
+
+        may.store(false, Ordering::Relaxed);
+        drop(in_use);
+
+        assert!(on.await.unwrap().is_none());
+        off.await.unwrap().1.unwrap();
+        assert!(!switch.is_on() && !open(&data).is_on());
     }
 
     #[tokio::test]

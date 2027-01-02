@@ -189,7 +189,8 @@ enum CatDetection {
 
 impl CameraOptions {
     /// Returns the camera and where it sees cats, which stays silent unless asked to look. Pictures
-    /// that are looked at are kept in `keep_in`, if given. Neither does anything while `switch` is off.
+    /// that are looked at are kept in `keep_in`, if given. Neither does anything while `switch` is
+    /// off.
     fn open(
         self,
         keep_in: Option<&Path>,

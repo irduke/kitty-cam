@@ -180,7 +180,12 @@ fn look(
         }
         let cats = lookout.look(&picture);
         if let Some(keeper) = &mut keeper {
-            keeper.looked_at(&picture, lookout.saw_something(), !cats.is_empty());
+            // Held while the keeper takes it, which never waits, so that the run cannot be given
+            // up meanwhile.
+            let latest = pictures.borrow();
+            if latest.given_up == given_up {
+                keeper.looked_at(&picture, lookout.saw_something(), !cats.is_empty());
+            }
         }
         found.send_if_modified(|shown| {
             let in_time = pictures.borrow().given_up == given_up;

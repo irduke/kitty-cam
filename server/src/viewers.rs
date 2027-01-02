@@ -57,7 +57,8 @@ impl From<UnusableOffer> for CannotWatch {
     }
 }
 
-/// Everyone watching, sharing one UDP port. Nobody watches while the camera's switch is off. Clones refer to the same viewers.
+/// Everyone watching, sharing one UDP port. Nobody watches while the camera's switch is off. Clones
+/// refer to the same viewers.
 #[derive(Clone)]
 pub struct Viewers {
     address: SocketAddr,

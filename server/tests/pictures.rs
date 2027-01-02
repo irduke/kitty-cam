@@ -24,7 +24,10 @@ use kittycam::{
     switch::Switch,
 };
 use tempfile::TempDir;
-use tokio::{sync::watch, time::sleep};
+use tokio::{
+    sync::{mpsc, watch},
+    time::sleep,
+};
 use video::{film, next, wait_for};
 use watcher::{PICTURE_SIZE, Watcher};
 
@@ -201,4 +204,34 @@ async fn a_disk_that_fails_stops_nothing_and_pictures_are_kept_once_it_works() {
 
     fs::remove_file(in_the_way).unwrap();
     wait_for(|| (!kept(home.path()).is_empty()).then_some(())).await;
+}
+
+#[tokio::test]
+async fn no_picture_is_kept_of_a_look_that_ends_after_the_camera_is_turned_off() {
+    let home = TempDir::new().unwrap();
+    let (looking, mut looks) = mpsc::unbounded_channel();
+    let (finish, finished) = std::sync::mpsc::channel();
+    // Takes as long over its first look as the test wants.
+    let detector = Watcher(move |_: &[u8]| {
+        let _ = looking.send(());
+        let _ = finished.recv();
+        Ok(vec![])
+    });
+    let keeper = Keeper::start(home.path(), PICTURE_SIZE, Arc::new(Moment::now));
+    let switch = Switch::default();
+    let _camera = command_camera::start_with_cats(
+        film_and_take_pictures(home.path()),
+        detector,
+        watch::channel(vec![]).0,
+        false,
+        Some(keeper),
+        switch.clone(),
+    );
+    looks.recv().await.unwrap();
+
+    switch.turn(false).await.1.unwrap();
+    finish.send(()).unwrap();
+
+    sleep(Duration::from_millis(500)).await;
+    assert_eq!(kept(home.path()), Vec::<PathBuf>::new());
 }

@@ -1,5 +1,7 @@
 //! The switch that turns the camera off and on, for everybody.
 
+use std::time::Instant;
+
 use axum::{Json, extract::State, http::StatusCode};
 use serde::Deserialize;
 use tokio::task::spawn_blocking;
@@ -20,7 +22,10 @@ pub async fn switch(
 ) -> Result<StatusCode, StatusCode> {
     // A task of its own, so that a phone that goes away does not leave the change half done.
     let turning = tokio::spawn(async move {
-        let (changed, saved) = viewers.switch().turn(on).await;
+        // The phone may have been locked out since it asked.
+        let may = || pass.is_valid(Instant::now());
+        let turned = viewers.switch().turn_if(on, may).await;
+        let (changed, saved) = turned.ok_or(StatusCode::UNAUTHORIZED)?;
         if changed {
             let what = if on {
                 "turned the camera on"
@@ -30,14 +35,13 @@ pub async fn switch(
             // May wait for whoever writes the paired phones.
             let _ = spawn_blocking(move || access.tell(&pass, what)).await;
         }
-        saved
+        saved.map_err(|error| {
+            eprintln!("The camera's switch could not be saved: {error}");
+            StatusCode::INTERNAL_SERVER_ERROR
+        })
     });
-    let saved = turning
+    turning
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    saved.map_err(|error| {
-        eprintln!("The camera's switch could not be saved: {error}");
-        StatusCode::INTERNAL_SERVER_ERROR
-    })?;
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)??;
     Ok(StatusCode::NO_CONTENT)
 }

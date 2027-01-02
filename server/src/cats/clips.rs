@@ -123,12 +123,17 @@ impl Recorder {
         let mut frames = self.camera.watch(Quality::High);
         let recording = self.viewers.record();
         let (frames, end) = collect(&mut frames, switch.off()).await;
+        let turned_off = !switch.is_on();
         drop((recording, in_use));
 
         let length = frames
             .first()
             .map(|first| end.saturating_sub(first.timestamp));
         if length.is_none_or(|length| length < SHORTEST) {
+            // Then the camera is not to blame.
+            if turned_off {
+                return;
+            }
             let problem = "no clip of the visit, as the camera gave less than a second of video";
             write_line(io::stderr(), problem);
             return;

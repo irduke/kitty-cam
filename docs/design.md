@@ -224,10 +224,10 @@ between phone and server, and no cloud software handles it.
 - A user in `helpers` can send any text, within the limit. The log says who sent what.
 - A user in `helpers` can keep others, root included, from sending notifications, but not from
   `pair` and `revoke`. The limit starts anew when the service restarts.
-
 - The camera's off switch is software. The camera keeps its power, and root on the server can still
   film with it. Any paired phone can turn it on again.
 - If the packet that hangs up on a phone is lost, the phone notices only as the video stops coming.
+- A rollback to a version from before the off switch does not know it, and films again.
 
 ## Checked by hand
 Real iPhone Safari, the physical camera, the router, and cellular viewing. The list is in

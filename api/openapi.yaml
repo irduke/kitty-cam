@@ -82,7 +82,7 @@ paths:
 
 
         Turning it off hangs up on everybody who watches, which closes their data channels. The
-        answer comes once the camera's command has ended and everybody has been hung up on.
+        answer comes once the camera's command has been killed and everybody has been hung up on.
         Setting what is already so is fine.
       requestBody:
         required: true

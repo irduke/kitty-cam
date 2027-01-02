@@ -2,9 +2,13 @@
 
 mod support;
 
-use std::fs;
+use std::{convert::Infallible, fs};
 
-use axum::http::{Method, StatusCode};
+use axum::{
+    body::Body,
+    http::{Method, Request, StatusCode},
+};
+use futures_util::stream;
 use serde_json::{Value, json};
 use support::{Phone, Server};
 
@@ -114,4 +118,26 @@ async fn a_switch_that_cannot_be_saved_errs_on_the_side_of_privacy() {
     let failed = turn(&server, &session, true).await;
     assert_eq!(failed, StatusCode::INTERNAL_SERVER_ERROR);
     assert_eq!(watch(&server, &session).await, StatusCode::CONFLICT);
+}
+
+#[tokio::test]
+async fn a_phone_that_is_revoked_while_it_asks_changes_nothing() {
+    let server = Server::start().await;
+    let (_, mine) = Phone::paired(&server, "Mine").await;
+    let (_, lost) = Phone::paired(&server, "Lost").await;
+    assert_eq!(turn(&server, &mine, false).await, StatusCode::NO_CONTENT);
+    // The rest of the request arrives only after the phone has been locked out.
+    let access = server.access.clone();
+    let body = Body::from_stream(stream::once(async move {
+        access.revoke("Lost").unwrap();
+        Ok::<_, Infallible>(r#"{"on":true}"#)
+    }));
+    let request = Request::put("/api/camera")
+        .header("cookie", lost)
+        .header("content-type", "application/json");
+
+    let answer = server.send(request.body(body).unwrap()).await;
+
+    assert_eq!(answer.code, StatusCode::UNAUTHORIZED);
+    assert_eq!(watch(&server, &mine).await, StatusCode::CONFLICT);
 }

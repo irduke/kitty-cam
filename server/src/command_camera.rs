@@ -47,10 +47,10 @@ const OLD_VIDEO: Duration = Duration::from_millis(50);
 /// How long killed processes may take to disappear. It is almost always a few milliseconds.
 const LONGEST_FAREWELL: Duration = Duration::from_secs(1);
 
-/// Runs `command`, a program and its arguments, while a feed is wanted and `switch` is on. It writes the high quality
-/// to its standard output, and the low one to its standard input, which is otherwise unused and
-/// can be any pipe. Both need regular IDR keyframes, where new viewers start, and no B-frames.
-/// Must be called within a Tokio runtime.
+/// Runs `command`, a program and its arguments, while a feed is wanted and `switch` is on. It
+/// writes the high quality to its standard output, and the low one to its standard input, which is
+/// otherwise unused and can be any pipe. Both need regular IDR keyframes, where new viewers start,
+/// and no B-frames. Must be called within a Tokio runtime.
 pub fn start(command: Vec<String>, switch: Switch) -> LiveCamera {
     LiveCamera::start(switch.clone(), |frames, watched| {
         keep_running(command, None, false, switch, frames, watched)
@@ -58,9 +58,9 @@ pub fn start(command: Vec<String>, switch: Switch) -> LiveCamera {
 }
 
 /// Like `start`, for a command that also writes pictures to file descriptor 3, for `detector` to
-/// look at. They are raw, and of the size that it asks for. `found` hears after every look which cats to
-/// show, and that there are none when the command ends. The video goes on whatever the detector
-/// does, and whether or not there are pictures.
+/// look at. They are raw, and of the size that it asks for. `found` hears after every look which
+/// cats to show, and that there are none when the command ends. The video goes on whatever the
+/// detector does, and whether or not there are pictures.
 ///
 /// With `all_day`, the command goes on while neither feed is wanted, and cats are looked for less
 /// often then. Its video is not read meanwhile, and pictures that end or stay away are a problem.
@@ -96,7 +96,7 @@ async fn keep_running(
     let stays_on = || all_day && watching.as_ref().is_some_and(|w| !w.has_stopped());
 
     loop {
-        // Turning off waits until the command has ended.
+        // Turning off waits until the command has been killed.
         let _in_use = switch.on().await;
         // Each time that it is on, earlier failures are forgotten.
         let mut patience = Patience::default();
@@ -166,7 +166,8 @@ async fn keep_running(
 
 /// Runs the command until there is a problem, which it returns with the time until which the
 /// command worked. Otherwise it returns once neither quality is wanted any more, unless the camera
-/// is to stay on then, or at once when `switch` is turned off. By then the command and everything it started have ended.
+/// is to stay on then, or at once when `switch` is turned off. By then the command and everything
+/// it started have been killed, and have ended unless they take too long over it.
 async fn run(
     words: &[String],
     looking: Option<(&Watching, bool)>,
