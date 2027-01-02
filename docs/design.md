@@ -194,8 +194,8 @@ between phone and server, and no cloud software handles it.
   restart while it is recorded loses it.
 - A clip's age is told by the time in its name, so a server's clock that jumps deletes clips early or
   late, as it does pictures.
-- A restart ends a visit without its length, and a cat still in view then counts as a second one. A
-  visit that goes on during a wrap-up is told of only then, with its length so far.
+- A restart ends a visit, with a length up to a minute short, and a cat still in view then counts as a
+  second one. A visit that goes on during a wrap-up is told of only then, with its length so far.
 - While a wrap-up is on its way, `pair`, `phones` and `revoke` wait for it, at most about 10 seconds.
 - A notification that Apple took may still not arrive, and the server does not learn of it. Apple
   keeps it for an hour for a phone that it cannot reach, and the server does not send it again.

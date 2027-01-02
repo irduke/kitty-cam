@@ -42,6 +42,8 @@ pub(crate) struct Untold {
 struct Kept {
     /// Also tells visits apart, as they are at least minutes from each other.
     start: u64,
+    /// When the cat was last on show, as far as noted. Unknown for some from before this was noted
+    /// while a visit goes on.
     end: Option<u64>,
     told: bool,
 }
@@ -91,7 +93,7 @@ impl History {
         let mut state = self.state();
         state.visits.push(Kept {
             start,
-            end: None,
+            end: Some(start),
             told: false,
         });
         state.ongoing = Some(start);
@@ -103,17 +105,21 @@ impl History {
         &self.data_dir
     }
 
+    /// Notes that the cat of the visit that goes on is on show, in case a restart cuts it short.
+    /// Save afterwards.
+    pub fn seen(&self) {
+        let now = self.now();
+        let mut state = self.state();
+        let ongoing = state.ongoing;
+        state.note_end(ongoing, now);
+    }
+
     /// Ends the visit that goes on. Its cat was last on show this long ago.
     pub fn ended(&self, last_seen_ago: Duration) {
         let end = self.now().saturating_sub(last_seen_ago.as_secs());
         let mut state = self.state();
         let ongoing = state.ongoing.take();
-        for visit in &mut state.visits {
-            if Some(visit.start) == ongoing {
-                // The clock may have been set back meanwhile.
-                visit.end = Some(end.max(visit.start));
-            }
-        }
+        state.note_end(ongoing, end);
     }
 
     /// Writes the visits to disk, which may take a while. A failure only goes to the log.
@@ -141,10 +147,13 @@ impl History {
         let visits = state.visits.iter();
         let mut recent: Vec<_> = visits
             .filter(|visit| visit.started_within(LISTED_FOR, now))
-            .map(|visit| Recent {
-                start: visit.start,
-                end: visit.end,
-                is_ongoing: state.ongoing == Some(visit.start),
+            .map(|visit| {
+                let is_ongoing = state.ongoing == Some(visit.start);
+                Recent {
+                    start: visit.start,
+                    end: visit.end.filter(|_| !is_ongoing),
+                    is_ongoing,
+                }
             })
             .collect();
         recent.sort_by_key(|visit| Reverse(visit.start));
@@ -159,7 +168,7 @@ impl History {
             .filter(|visit| !visit.told && visit.started_within(KEPT_FOR, now))
             .map(|visit| {
                 let is_ongoing = state.ongoing == Some(visit.start);
-                let end = visit.end.or(is_ongoing.then_some(now));
+                let end = if is_ongoing { Some(now) } else { visit.end };
                 Untold {
                     start: visit.start,
                     length: end.map(|end| Duration::from_secs(end.saturating_sub(visit.start))),
@@ -185,6 +194,18 @@ impl History {
     /// Every change to the state is made in one step, so it is sound even after a panic.
     fn state(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl State {
+    /// Notes when the cat of the visit that started at `start` was last on show.
+    fn note_end(&mut self, start: Option<u64>, end: u64) {
+        for visit in &mut self.visits {
+            if Some(visit.start) == start {
+                // The clock may have been set back meanwhile.
+                visit.end = Some(end.max(visit.start));
+            }
+        }
     }
 }
 
@@ -271,6 +292,9 @@ mod tests {
         history.ended(10 * MINUTE);
         home.wait(MINUTE);
         history.started();
+        home.wait(3 * MINUTE);
+        history.seen();
+        home.wait(MINUTE);
         let ongoing = Recent {
             start: NOON + 16 * 60,
             end: None,
@@ -279,11 +303,7 @@ mod tests {
         assert_eq!(history.recent(), [ongoing, over(NOON, NOON + 5 * 60)]);
         history.save();
 
-        let cut_short = Recent {
-            start: NOON + 16 * 60,
-            end: None,
-            is_ongoing: false,
-        };
+        let cut_short = over(NOON + 16 * 60, NOON + 19 * 60);
         assert_eq!(
             home.history().recent(),
             [cut_short, over(NOON, NOON + 5 * 60)]
