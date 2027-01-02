@@ -114,3 +114,24 @@ test('a sheet that was swiped away does not show again as it closes', async ({ p
   await openSettings(page);
   await expect(page.getByRole('switch', { name: 'Data saver' })).toBeVisible();
 });
+
+test('a sheet is where the finger is at every move', async ({ phone: { page } }) => {
+  const sheet = settingsSheet(page);
+  await openSettings(page);
+  const from = await middleOf(page.getByRole('switch', { name: 'Data saver' }));
+  const gaps = await sheet.evaluateHandle((sheet) => {
+    const gaps: number[] = [];
+    const inPlace = sheet.getBoundingClientRect().y;
+    let start: number | undefined;
+    addEventListener('pointermove', ({ clientY }) => {
+      if (!('pulled' in sheet.dataset)) return;
+      start ??= clientY;
+      gaps.push(Math.abs(sheet.getBoundingClientRect().y - inPlace - (clientY - start)));
+    });
+    return gaps;
+  });
+  await swipes(page, { from, y: 150 });
+  const pixels = await gaps.evaluate((gaps) => gaps);
+  expect(pixels.length).toBeGreaterThan(5);
+  expect(Math.max(...pixels), 'pixels behind the finger').toBeLessThan(1);
+});
