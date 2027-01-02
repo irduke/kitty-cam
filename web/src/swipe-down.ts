@@ -18,14 +18,15 @@ export function closeOnSwipeDown(dialog: HTMLDialogElement, close: () => void) {
   /** Where the finger would be with the dialog in its place. */
   let start: { x: number; y: number } | undefined;
   let isPulled = false;
+  /** Whether the last finger moved too far for a tap. */
+  let hasSwiped = false;
   let moves: { y: number; at: number }[] = [];
   let slide: Animation | undefined;
 
+  /** Puts the dialog back. A finger may already be down again, to pull it once more. */
   function reset() {
     slide?.cancel();
     slide = undefined;
-    start = undefined;
-    isPulled = false;
     delete dialog.dataset.pulled;
     delete dialog.dataset.closing;
     dialog.style.transform = '';
@@ -57,6 +58,7 @@ export function closeOnSwipeDown(dialog: HTMLDialogElement, close: () => void) {
   }
 
   dialog.addEventListener('pointerdown', ({ pointerType, isPrimary, clientX, clientY, timeStamp }) => {
+    if (isPrimary) hasSwiped = false;
     if (pointerType !== 'touch' || !isPrimary || 'closing' in dialog.dataset) return;
     start = { x: clientX, y: clientY };
     // From here on, as a quick flick has few moves.
@@ -65,14 +67,15 @@ export function closeOnSwipeDown(dialog: HTMLDialogElement, close: () => void) {
   dialog.addEventListener('pointermove', (event) => {
     if (!start || !event.isPrimary) return;
     moves.push({ y: event.clientY, at: event.timeStamp });
-    const [x, y] = [event.clientX - start.x, event.clientY - start.y];
     if (!isPulled) {
+      const [x, y] = [event.clientX - start.x, event.clientY - start.y];
       if (Math.hypot(x, y) < SWIPE) return;
+      hasSwiped = true;
       // The way it sets off decides, so that a swipe sideways stays one.
-      if (y > Math.abs(x)) pull(event);
-      else start = undefined;
-      return;
+      if (y <= Math.abs(x)) return void (start = undefined);
+      pull(event);
     }
+    const [x, y] = [event.clientX - start.x, event.clientY - start.y];
     const down = Math.max(y, 0);
     const scale = 1 - (1 - SMALLEST) * Math.min(down / SMALLEST_AFTER, 1);
     dialog.style.transform = `translate(${x}px, ${down}px) scale(${scale})`;
@@ -94,5 +97,13 @@ export function closeOnSwipeDown(dialog: HTMLDialogElement, close: () => void) {
     else start = undefined;
   });
   // However it closed, also under the finger, as after the last clip.
-  dialog.addEventListener('close', reset);
+  dialog.addEventListener('close', () => {
+    start = undefined;
+    isPulled = false;
+    reset();
+  });
+  // Safari may take a short swipe for a tap. A click with the keyboard has no `detail`.
+  dialog.addEventListener('click', (event) => {
+    if (hasSwiped && event.detail) event.stopPropagation();
+  }, true);
 }

@@ -242,6 +242,47 @@ test('a swipe down closes the clips, and any other leaves them', async ({ newPho
   await expect(heading(page)).toHaveText(/10:00\sAM/);
 });
 
+test('a clip that slides back can be pulled again', async ({ newPhone, server, recorded }) => {
+  const { page } = newPhone;
+  await pretendsVisits(page, recorded);
+  await newPhone.pair(server, 'My iPhone');
+  await button(page).click();
+  await watchClips(page).click();
+  await seesMovingPicture(page, 5000, CLIP);
+  const top = async () => (await player(page).boundingBox())!.y;
+  const x = page.viewportSize()!.width / 2;
+  const finger = await page.context().newCDPSession(page);
+  const touch = (type: 'touchStart' | 'touchMove' | 'touchEnd', y?: number) =>
+    finger.send('Input.dispatchTouchEvent', { type, touchPoints: y ? [{ x, y }] : [] });
+  /** Stops the clip halfway on its way back. */
+  const halfway = () => player(page).evaluate((dialog) => {
+    for (const slide of dialog.getAnimations()) {
+      slide.pause();
+      slide.currentTime = 60;
+    }
+  });
+
+  await swipes(page, { y: 70, rests: true });
+  await halfway();
+  const before = await top();
+  expect(before).toBeGreaterThan(0);
+  await touch('touchStart', 300);
+  await touch('touchMove', 312);
+  expect(Math.abs((await top()) - before), 'pixels that it jumps').toBeLessThan(15);
+  await touch('touchEnd');
+  await expect.poll(top).toBe(0);
+
+  // The finger is down before the clip is back, and moves only after.
+  await swipes(page, { y: 70, rests: true });
+  await halfway();
+  await touch('touchStart', 300);
+  await player(page).evaluate((dialog) => { for (const slide of dialog.getAnimations()) slide.finish(); });
+  await expect.poll(top).toBe(0);
+  for (const y of [350, 400, 450, 500]) await touch('touchMove', y);
+  await touch('touchEnd');
+  await expect(player(page)).toBeHidden();
+});
+
 test('a clip that is gone is said to be, and the next one plays', async ({ newPhone, server, recorded }) => {
   const { page } = newPhone;
   await pretendsVisits(page, recorded);
