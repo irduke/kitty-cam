@@ -34,7 +34,7 @@ enum Visit {
 
 /// Sends a notification for each visit in what `cats` hears, keeps the visit in `history`, has
 /// `recorder` keep a clip of its start, if there is one, and logs when each starts and ends. A visit
-/// that a restart cut short goes on. Returns once the sender of `cats` is gone.
+/// that a restart cut short goes on. Returns once the sender of `cats` is gone and no visit goes on.
 pub async fn announce(
     cats: watch::Receiver<Vec<Cat>>,
     notifier: Notifier,
