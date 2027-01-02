@@ -56,6 +56,21 @@ async function skipsToTheEnd(page: Page) {
   });
 }
 
+/** A finger goes down in the middle of the screen, moves by this much, and is lifted if `lifts`. */
+async function swipes(page: Page, { x = 0, y = 0, lifts = true }) {
+  const { width, height } = page.viewportSize()!;
+  const finger = await page.context().newCDPSession(page);
+  const touch = (type: 'touchStart' | 'touchMove' | 'touchEnd', share = 0) =>
+    finger.send('Input.dispatchTouchEvent', {
+      type,
+      touchPoints: type === 'touchEnd' ? [] : [{ x: width / 2 + x * share, y: height / 2 + y * share }],
+    });
+  await touch('touchStart');
+  for (let step = 1; step <= 10; step++) await touch('touchMove', step / 10);
+  if (lifts) await touch('touchEnd');
+  return () => touch('touchEnd');
+}
+
 /** Three visits on one day, with clips, and one without. The phone's clock is at 1 PM. */
 const NOON = new Date(2027, 0, 1, 12).getTime() / 1000;
 const VISITS = [
@@ -185,6 +200,35 @@ test('a tap on the right goes on, one on the left goes back, and each clip gives
   await expect(heading(page)).toHaveText(/10:00\sAM/);
   expect(await bars(page)).toHaveLength(2);
   expect(violations).toEqual([]);
+});
+
+test('a swipe down closes the clips, and any other leaves them', async ({ newPhone, server, recorded }) => {
+  const { page } = newPhone;
+  await pretendsVisits(page, recorded);
+  await newPhone.pair(server, 'My iPhone');
+  await button(page).click();
+  await watchClips(page).click();
+  await seesMovingPicture(page, 5000, CLIP);
+  const top = async () => (await player(page).boundingBox())!.y;
+
+  for (const [way, by] of Object.entries({ 'a little down': { y: 50 }, up: { y: -200 }, sideways: { x: 150, y: 110 } })) {
+    await swipes(page, by);
+    await expect.poll(top, way).toBe(0);
+    await expect(player(page), way).toBeVisible();
+    await expect(heading(page), `${way} is no tap`).toHaveText(/9:00\sAM/);
+  }
+
+  const lift = await swipes(page, { y: 200, lifts: false });
+  expect(await top(), 'the clip follows the finger').toBeGreaterThan(150);
+  await lift();
+  await expect(player(page)).toBeHidden();
+  await expect(sheet(page)).toBeVisible();
+
+  // The next time it is back in its place, and still listens to taps.
+  await watchClips(page).click();
+  await expect.poll(top).toBe(0);
+  await page.touchscreen.tap(page.viewportSize()!.width * 0.7, page.viewportSize()!.height / 2);
+  await expect(heading(page)).toHaveText(/10:00\sAM/);
 });
 
 test('a clip that is gone is said to be, and the next one plays', async ({ newPhone, server, recorded }) => {
