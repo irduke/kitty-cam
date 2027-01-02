@@ -42,6 +42,8 @@ pub(crate) struct Untold {
 struct Kept {
     /// Also tells visits apart, as they are at least minutes from each other.
     start: u64,
+    /// When the cat was last on show, as far as noted. Unknown for some from before this was noted
+    /// while a visit goes on.
     end: Option<u64>,
     told: bool,
 }
@@ -91,11 +93,26 @@ impl History {
         let mut state = self.state();
         state.visits.push(Kept {
             start,
-            end: None,
+            end: Some(start),
             told: false,
         });
         state.ongoing = Some(start);
         start
+    }
+
+    /// Goes on with the latest visit if its cat was on show less than `gone_after` ago: only a
+    /// restart can have cut that one short. Returns how long ago that was.
+    pub(super) fn resume(&self, gone_after: Duration) -> Option<Duration> {
+        let now = self.now();
+        let mut state = self.state();
+        let latest = state.visits.iter().max_by_key(|visit| visit.start)?;
+        // None if the clock was set back, as nobody knows then how long ago it was.
+        let ago = Duration::from_secs(now.checked_sub(latest.end?)?);
+        if ago >= gone_after {
+            return None;
+        }
+        state.ongoing = Some(latest.start);
+        Some(ago)
     }
 
     /// Where the visits are kept, and what else belongs to them.
@@ -103,17 +120,21 @@ impl History {
         &self.data_dir
     }
 
+    /// Notes that the cat of the visit that goes on is on show, in case a restart cuts it short.
+    /// Save afterwards.
+    pub fn seen(&self) {
+        let now = self.now();
+        let mut state = self.state();
+        let ongoing = state.ongoing;
+        state.note_end(ongoing, now);
+    }
+
     /// Ends the visit that goes on. Its cat was last on show this long ago.
     pub fn ended(&self, last_seen_ago: Duration) {
         let end = self.now().saturating_sub(last_seen_ago.as_secs());
         let mut state = self.state();
         let ongoing = state.ongoing.take();
-        for visit in &mut state.visits {
-            if Some(visit.start) == ongoing {
-                // The clock may have been set back meanwhile.
-                visit.end = Some(end.max(visit.start));
-            }
-        }
+        state.note_end(ongoing, end);
     }
 
     /// Writes the visits to disk, which may take a while. A failure only goes to the log.
@@ -141,10 +162,13 @@ impl History {
         let visits = state.visits.iter();
         let mut recent: Vec<_> = visits
             .filter(|visit| visit.started_within(LISTED_FOR, now))
-            .map(|visit| Recent {
-                start: visit.start,
-                end: visit.end,
-                is_ongoing: state.ongoing == Some(visit.start),
+            .map(|visit| {
+                let is_ongoing = state.ongoing == Some(visit.start);
+                Recent {
+                    start: visit.start,
+                    end: visit.end.filter(|_| !is_ongoing),
+                    is_ongoing,
+                }
             })
             .collect();
         recent.sort_by_key(|visit| Reverse(visit.start));
@@ -159,7 +183,7 @@ impl History {
             .filter(|visit| !visit.told && visit.started_within(KEPT_FOR, now))
             .map(|visit| {
                 let is_ongoing = state.ongoing == Some(visit.start);
-                let end = visit.end.or(is_ongoing.then_some(now));
+                let end = if is_ongoing { Some(now) } else { visit.end };
                 Untold {
                     start: visit.start,
                     length: end.map(|end| Duration::from_secs(end.saturating_sub(visit.start))),
@@ -185,6 +209,18 @@ impl History {
     /// Every change to the state is made in one step, so it is sound even after a panic.
     fn state(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl State {
+    /// Notes when the cat of the visit that started at `start` was last on show.
+    fn note_end(&mut self, start: Option<u64>, end: u64) {
+        for visit in &mut self.visits {
+            if Some(visit.start) == start {
+                // The clock may have been set back meanwhile.
+                visit.end = Some(end.max(visit.start));
+            }
+        }
     }
 }
 
@@ -271,6 +307,9 @@ mod tests {
         history.ended(10 * MINUTE);
         home.wait(MINUTE);
         history.started();
+        home.wait(3 * MINUTE);
+        history.seen();
+        home.wait(MINUTE);
         let ongoing = Recent {
             start: NOON + 16 * 60,
             end: None,
@@ -279,15 +318,33 @@ mod tests {
         assert_eq!(history.recent(), [ongoing, over(NOON, NOON + 5 * 60)]);
         history.save();
 
-        let cut_short = Recent {
-            start: NOON + 16 * 60,
-            end: None,
-            is_ongoing: false,
-        };
+        let cut_short = over(NOON + 16 * 60, NOON + 19 * 60);
         assert_eq!(
             home.history().recent(),
             [cut_short, over(NOON, NOON + 5 * 60)]
         );
+    }
+
+    #[test]
+    fn only_a_visit_whose_cat_was_just_on_show_goes_on_after_a_restart() {
+        let home = Home::new();
+        assert_eq!(home.history().resume(10 * MINUTE), None, "no visit yet");
+        let history = home.history();
+        history.started();
+        home.wait(5 * MINUTE);
+        history.seen();
+        history.save();
+
+        home.set_clock(NOON + 60);
+        assert_eq!(home.history().resume(10 * MINUTE), None, "a clock set back");
+        home.set_clock(NOON + 14 * 60);
+        let history = home.history();
+        assert_eq!(history.resume(10 * MINUTE), Some(9 * MINUTE));
+        assert!(history.recent()[0].is_ongoing);
+        home.set_clock(NOON + 15 * 60);
+        let history = home.history();
+        assert_eq!(history.resume(10 * MINUTE), None, "gone for too long");
+        assert_eq!(history.recent(), [over(NOON, NOON + 5 * 60)]);
     }
 
     #[test]

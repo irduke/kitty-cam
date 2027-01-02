@@ -267,7 +267,7 @@ paths:
         '200':
           description: >
             Newest first. Times are seconds since 1970. A visit has no `end` while it goes on, or if
-            the server restarted during it, so that its end is not known. See examples/visits.json,
+            its end is not known, as for older ones that a restart of the server cut short. See examples/visits.json,
             which both test suites use.
           content:
             application/json:
