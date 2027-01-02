@@ -1,18 +1,17 @@
 /** How the live picture gets into the cat's eye and out of it again. */
 export interface Flight {
-  /** Shrinks the picture into the eye, and then calls `landed`, which takes it away. */
-  intoEye(landed: () => void): void;
+  /** Takes a still of the picture on show, unless there is one, and shows it in its place. */
+  freeze(): void;
+  /** Shrinks the still into the eye, and then drops it. */
+  intoEye(): void;
   /** Resolves once the new video has a picture to show, or when it takes too long to wait for one. */
   pictureShown(): Promise<void>;
-  /** Grows the picture out of the eye, to its full size. */
+  /** Grows the new video's picture out of the eye, to its full size. */
   outOfEye(): void;
-  /**
-   * Calls `gone` once the cat has faded in over the picture, which takes it away. A picture that
-   * already stands still goes at once.
-   */
-  fadeAway(gone: () => void): void;
-  /** Ends whatever is under way, without calling `landed` or `gone`. */
-  stop(): void;
+  /** Keeps the still while the cat fades in over it, and then drops it. */
+  fadeAway(): void;
+  /** Ends whatever is under way, and empties the still. */
+  drop(): void;
 }
 
 const DURATION_MS = 450;
@@ -22,8 +21,11 @@ const FADE_MS = 400;
 /** The iris of the cat, as a share of the lens around it. */
 const IRIS = 62 / 84;
 
-/** Moves `video` between the whole screen and the eye that `lens` is around. */
-export function createFlight(video: HTMLVideoElement, lens: Element, isFrozen: () => boolean): Flight {
+/**
+ * Moves the picture between the whole screen and the eye that `lens` is around. On the way out it is
+ * `still`, which lies as `video` does, and on the way back `video` itself.
+ */
+export function createFlight(video: HTMLVideoElement, still: HTMLCanvasElement, lens: Element): Flight {
   let animation: Animation | undefined;
   // A timer and not the animation's own end, which may never come, as in a hidden page.
   let timer: ReturnType<typeof setTimeout>;
@@ -32,42 +34,51 @@ export function createFlight(video: HTMLVideoElement, lens: Element, isFrozen: (
     clearTimeout(timer);
     animation?.cancel();
     animation = undefined;
-    video.classList.remove('flying');
+    for (const picture of [video, still]) picture.classList.remove('flying');
   }
 
-  /** Whether there is a picture that may move. */
-  const canMove = () => video.videoWidth > 0 && !matchMedia('(prefers-reduced-motion: reduce)').matches;
-
-  /** Returns whether it flies. It does not for people who want less motion, or without a picture. */
-  function fly(into: boolean, landed: () => void) {
+  function drop() {
     stop();
-    if (!canMove()) return false;
-    const { videoWidth, videoHeight } = video;
-    video.classList.add('flying'); // Above the cat, so that it is seen all the way.
-    const frames = framesIntoEye(video.getBoundingClientRect(), videoWidth / videoHeight, lens.getBoundingClientRect());
-    animation = video.animate(into ? frames : reversed(frames), {
+    still.hidden = true;
+    still.width = still.height = 0;
+  }
+
+  const wantsNoMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  /** Flies `picture`, which is `width` by `height`, and calls `landed` at the end. */
+  function fly(picture: HTMLElement, { width, height }: { width: number; height: number }, into: boolean, landed: () => void) {
+    picture.classList.add('flying'); // Above the cat, so that it is seen all the way.
+    const frames = framesIntoEye(picture.getBoundingClientRect(), width / height, lens.getBoundingClientRect());
+    animation = picture.animate(into ? frames : reversed(frames), {
       duration: DURATION_MS,
       easing: into ? 'cubic-bezier(0.5, 0, 0.3, 1)' : 'cubic-bezier(0.5, 0, 0.2, 1)',
       fill: 'forwards',
     });
-    timer = setTimeout(() => {
-      landed(); // Before the picture gets its full size back.
-      stop();
-    }, DURATION_MS);
-    return true;
+    timer = setTimeout(landed, DURATION_MS);
   }
 
   return {
-    intoEye(landed) {
-      if (!fly(true, landed)) landed();
+    freeze() {
+      if (!still.hidden || !video.videoWidth) return;
+      still.width = video.videoWidth;
+      still.height = video.videoHeight;
+      still.getContext('2d')!.drawImage(video, 0, 0);
+      still.hidden = false;
+    },
+    intoEye() {
+      stop();
+      if (still.hidden || wantsNoMotion()) drop();
+      else fly(still, still, true, drop);
     },
     outOfEye() {
-      fly(false, () => {});
+      drop();
+      const size = { width: video.videoWidth, height: video.videoHeight };
+      if (size.width && !wantsNoMotion()) fly(video, size, false, stop);
     },
-    fadeAway(gone) {
+    fadeAway() {
       stop();
-      if (canMove() && !isFrozen()) timer = setTimeout(gone, FADE_MS);
-      else gone();
+      if (still.hidden || wantsNoMotion()) drop();
+      else timer = setTimeout(drop, FADE_MS);
     },
     pictureShown() {
       return new Promise((resolve) => {
@@ -78,7 +89,7 @@ export function createFlight(video: HTMLVideoElement, lens: Element, isFrozen: (
         });
       });
     },
-    stop,
+    drop,
   };
 }
 

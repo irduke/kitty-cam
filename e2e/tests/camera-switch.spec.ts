@@ -1,4 +1,4 @@
-import type { Browser, Page } from '@playwright/test';
+import type { Browser, Locator, Page } from '@playwright/test';
 import { seesMovingPicture } from './moving-picture';
 import { expect, Phone, type Server, test } from './server';
 import { openSettings, settingsSheet } from './settings';
@@ -41,6 +41,7 @@ async function isOn(page: Page, timeout = 10_000) {
   await expect(turnOn(page)).toBeHidden();
   await expect(snapshot(page)).toBeVisible();
   await expect.poll(() => video(page).evaluate((video) => video.getAnimations().length)).toBe(0);
+  await expect(page.locator('#still')).toBeHidden();
   await expect(video(page)).toHaveCSS('transform', 'none');
   await expect(video(page)).toHaveCSS('clip-path', 'none');
 }
@@ -50,10 +51,10 @@ async function notesWords(page: Page) {
   const words = await page.evaluateHandle(() => {
     const read = new Set<string>();
     const look = () => {
-      for (const element of document.querySelectorAll<HTMLElement>('[role=alert], #hint')) {
+      for (const element of document.querySelectorAll<HTMLElement>('[role=alert], #hint, [role=status]')) {
         const isSeen = element.checkVisibility({ visibilityProperty: true })
           && Number(getComputedStyle(element).opacity) > 0.05
-          && Number(getComputedStyle(element.closest('main')!).opacity) > 0.05;
+          && Number(getComputedStyle(element.closest('main') ?? element).opacity) > 0.05;
         if (isSeen && element.textContent) read.add(element.textContent);
       }
       requestAnimationFrame(look);
@@ -64,31 +65,80 @@ async function notesWords(page: Page) {
   return () => words.evaluate((read) => [...read]);
 }
 
-test('the picture that goes into the eye is the last one, not a black one', async ({ phone: { page } }) => {
-  await seesMovingPicture(page, 5000);
+/**
+ * From now on, the hang-up reaches the page this long after the answer to the request, as it may over
+ * a real network, where they come by different ways. Before the app is loaded.
+ */
+const hangUpAfterAnswer = (page: Page, late: number) =>
+  page.addInitScript((late) => {
+    const state = { isAnswered: false };
+    const send = window.fetch.bind(window);
+    window.fetch = async (input, init) => {
+      const response = await send(input, init);
+      if (init?.method === 'PUT') state.isAnswered = true;
+      return response;
+    };
+    const Peer = window.RTCPeerConnection;
+    window.RTCPeerConnection = class extends Peer {
+      override createDataChannel(label: string, options?: RTCDataChannelInit) {
+        const channel = super.createDataChannel(label, options);
+        const listen = channel.addEventListener.bind(channel);
+        channel.addEventListener = (type: string, heard: EventListener) => {
+          listen(type, (event: Event) => {
+            if (type !== 'close') return heard(event);
+            const wait = () => (state.isAnswered ? setTimeout(heard, late, event) : setTimeout(wait, 2));
+            wait();
+          });
+        };
+        return channel;
+      }
+    };
+  }, late);
+
+/** Notes, at every frame, what flies into the eye, and every state of the screen once it says off. */
+async function watchesTheFlight(page: Page) {
   const seen = await page.evaluateHandle(() => {
-    const video = document.querySelector('video')!;
     const context = Object.assign(document.createElement('canvas'), { width: 16, height: 9 })
       .getContext('2d', { willReadFrequently: true })!;
-    const brightest: number[] = [];
+    const seen = { brightest: [] as number[], statesFromOff: new Set<string>() };
     const look = () => {
-      if (video.classList.contains('flying')) {
+      const picture = document.querySelector<HTMLVideoElement | HTMLCanvasElement>('.flying');
+      if (picture) {
         context.clearRect(0, 0, 16, 9);
-        context.drawImage(video, 0, 0, 16, 9);
+        context.drawImage(picture, 0, 0, 16, 9);
         const pixels = context.getImageData(0, 0, 16, 9).data;
-        brightest.push(Math.max(...pixels.filter((_, index) => index % 4 !== 3)));
+        seen.brightest.push(Math.max(...pixels.filter((_, index) => index % 4 !== 3)));
       }
+      const { state } = document.querySelector('main')!.dataset;
+      if (state === 'off' || seen.statesFromOff.size) seen.statesFromOff.add(state!);
       requestAnimationFrame(look);
     };
     look();
-    return brightest;
+    return seen;
   });
-  await turnOffInSettings(page);
-  await isOff(page);
-  const brightest = await seen.evaluate((brightest) => brightest);
-  expect(brightest.length, 'frames of the flight').toBeGreaterThan(2);
-  expect(Math.min(...brightest)).toBeGreaterThan(100);
-});
+  return () => seen.evaluate(({ brightest, statesFromOff }) => ({ brightest, states: [...statesFromOff] }));
+}
+
+// Without a delay, the hang-up comes first.
+for (const late of [undefined, 15, 100, 250]) {
+  const when = late === undefined ? 'before' : `${late} ms after`;
+  test(`the last picture flies into the eye when the hang-up comes ${when} the answer`, async ({ server, newPhone }) => {
+    const { page } = newPhone;
+    if (late !== undefined) await hangUpAfterAnswer(page, late);
+    await newPhone.pair(server, 'My iPhone');
+    await seesMovingPicture(page, 5000);
+    const flight = await watchesTheFlight(page);
+    await turnOffInSettings(page);
+    await isOff(page);
+    await page.waitForTimeout(700); // The later of the two has come by now.
+    const { brightest, states } = await flight();
+    expect(brightest.length, 'frames of the flight').toBeGreaterThan(10);
+    expect(Math.min(...brightest), 'the picture is not black').toBeGreaterThan(100);
+    expect(states).toEqual(['off']);
+    await expect(page.locator('#still'), 'nothing of the picture is left').toBeHidden();
+    await expect(page.locator('#still')).toHaveJSProperty('width', 0);
+  });
+}
 
 test('one phone turns the camera off for all, and on again', async ({ server, phone: { page }, browser }) => {
   const other = await secondPhone(server, browser);
@@ -107,6 +157,7 @@ test('one phone turns the camera off for all, and on again', async ({ server, ph
   await expect(settingsSheet(page)).toBeHidden();
   await isOff(other);
   expect(await wordsOnOther()).not.toContain('Reconnecting…');
+  expect(await wordsOnOther()).not.toContain('Online'); // Nor does that pill flash up.
 
   await openSettings(other);
   await expect(cameraSwitch(other)).not.toBeChecked();
@@ -238,10 +289,8 @@ test('a login that has ended is asked for, and then the camera is turned off', a
   await isOff(page);
 });
 
-test('the screen of the camera that is off fits small screens and large text', async ({ phone: { page } }) => {
-  await seesMovingPicture(page, 5000);
-  await turnOffInSettings(page);
-  await isOff(page);
+/** Checks that all of the screen can be scrolled to, clear of the buttons that it ends above. */
+async function fitsEveryScreen(page: Page, last: Locator) {
   for (const [width, height] of [[320, 568], [568, 320], [844, 390]] as const) {
     await page.setViewportSize({ width, height });
     // The largest text that iOS offers, after the usual one.
@@ -249,15 +298,60 @@ test('the screen of the camera that is off fits small screens and large text', a
       await page.evaluate((fontSize) => { document.documentElement.style.fontSize = fontSize; }, fontSize);
       const main = page.getByRole('main');
       await main.evaluate((main) => { main.scrollTop = main.scrollHeight; });
-      await expect(turnOn(page)).toBeInViewport();
-      const button = (await turnOn(page).boundingBox())!;
+      await expect(last).toBeInViewport();
+      const end = (await last.boundingBox())!;
       const dock = (await page.locator('#controls').boundingBox())!;
-      expect(button.y + button.height, 'ends above the dock').toBeLessThanOrEqual(dock.y);
+      expect(end.y + end.height, 'ends above the buttons').toBeLessThanOrEqual(dock.y);
       expect(await main.evaluate((main) => main.scrollWidth - main.clientWidth), 'pixels cut off').toBe(0);
       await main.evaluate((main) => { main.scrollTop = 0; });
       await expect(page.locator('#cat'), 'can be scrolled back to').toBeInViewport();
     }
   }
+  await page.evaluate(() => { document.documentElement.style.fontSize = ''; });
+}
+
+test('the screen of the camera that is off fits small screens and large text', async ({ phone: { page } }) => {
+  await seesMovingPicture(page, 5000);
+  await turnOffInSettings(page);
+  await isOff(page);
+  await fitsEveryScreen(page, turnOn(page));
+});
+
+test('a phone that gets no video can still turn the camera off', async ({ server, phone: { page } }) => {
+  await seesMovingPicture(page, 5000);
+  // No video comes through, but the server's other answers do.
+  await page.route('**/api/stream*', async (route) => {
+    const response = await route.fetch();
+    if (response.status() === 201) await route.abort();
+    else await route.fulfill({ response });
+  });
+  await page.reload();
+  await expect(alert(page)).toHaveText('Can’t reach the camera');
+  await expect(page.getByRole('button', { name: 'Settings' })).toBeVisible();
+  await expect(snapshot(page)).toBeHidden();
+  await expect(page.locator('#viewers')).toBeHidden();
+  await fitsEveryScreen(page, page.getByText('Still trying. No need to refresh.'));
+  await turnOffInSettings(page);
+  await isOff(page);
+});
+
+test('the buttons stay put while the video is lost and comes back', async ({ server, phone: { page } }) => {
+  await seesMovingPicture(page, 5000);
+  const wasHidden = await page.evaluateHandle(() => {
+    const dock = document.querySelector<HTMLElement>('#controls')!;
+    const times: string[] = [];
+    const look = () => {
+      if (dock.hidden) times.push(document.querySelector('main')!.dataset.state!);
+      requestAnimationFrame(look);
+    };
+    look();
+    return times;
+  });
+  await server.switchOff();
+  await expect(alert(page)).toHaveText('Reconnecting…', { timeout: 8000 });
+  await server.switchOn();
+  await isOn(page);
+  expect(await wasHidden.evaluate((times) => times)).toEqual([]);
 });
 
 test('with reduced motion nothing moves', async ({ phone: { page } }) => {

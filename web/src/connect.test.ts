@@ -79,13 +79,12 @@ test('the video has ended as soon as the server hangs up', async () => {
   expect(ended).toHaveBeenCalledOnce();
 });
 
-test('a call that the server hung up on keeps its picture for a while', async () => {
-  const peer = new FakePeer(0);
-  const { connected } = connectTo(peer);
+test('gives up at once when the server hangs up before any video arrives', async () => {
+  const peer = new FakePeer(Infinity);
+  const { failed } = connectTo(peer);
   await vi.advanceTimersByTimeAsync(200);
   peer.channels.viewers!.dispatchEvent(new Event('close'));
-  connected.mock.calls[0]![0].close();
-  expect(peer.close).not.toHaveBeenCalled();
-  await vi.advanceTimersByTimeAsync(6000);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(failed).toHaveBeenCalledOnce();
   expect(peer.close).toHaveBeenCalledOnce();
 });

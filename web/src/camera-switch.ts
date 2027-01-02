@@ -2,8 +2,6 @@ import type { Fetcher } from './fetcher';
 import { sendJson } from './send-json';
 
 export interface CameraSwitch {
-  /** Asks the server to turn the camera off or on, unless it is still being asked. */
-  turn(on: boolean): Promise<void>;
   /** Makes the switch say what the server has shown. */
   knows(isOn: boolean): void;
 }
@@ -18,14 +16,8 @@ export interface CameraSwitchParts {
   /** The button on the screen of the camera that is off. */
   button: HTMLElement;
   screen: {
-    connecting(): void;
-    turningOff(): void;
-    turningOn(): void;
-    turnedOff(): void;
-    turnedOn(): void;
-    turnOffFailed(): void;
-    turnOnFailed(why: string): void;
-    letGo(): void;
+    asking(on: boolean): void;
+    answered(on: boolean, failure?: string): void;
   };
   closeSettings(): void;
   fetcher: Fetcher;
@@ -53,26 +45,20 @@ export function createCameraSwitch(parts: CameraSwitchParts): CameraSwitch {
 
   async function attempt(on: boolean): Promise<void> {
     show(on);
-    if (on) screen.turningOn();
-    else screen.turningOff();
+    screen.asking(on);
     const status = await ask(on);
     if (status === 401) {
-      screen.letGo();
       await logIn();
-      screen.connecting();
       return attempt(on);
     }
     if (status === 204) {
-      // The sheet goes first, so that the cat below it is free.
-      closeSettings();
-      if (on) screen.turnedOn();
-      else screen.turnedOff();
+      closeSettings(); // First, so that the cat below the sheet is free.
+      screen.answered(on);
     } else {
-      if (on) screen.turnOnFailed(FAILED);
-      else screen.turnOffFailed();
-      // Back to how it was, unless the screen has learned better meanwhile.
+      // Back to what the server last showed, until it shows more.
       show(known ?? !on);
       notice.textContent = FAILED;
+      screen.answered(on, FAILED);
     }
   }
 
@@ -94,7 +80,6 @@ export function createCameraSwitch(parts: CameraSwitchParts): CameraSwitch {
   button.addEventListener('click', () => void turn(true));
 
   return {
-    turn,
     knows(isOn) {
       known = isOn;
       if (isPending || toggle.ariaChecked === String(isOn)) return;

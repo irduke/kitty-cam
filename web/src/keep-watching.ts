@@ -7,8 +7,12 @@ export interface Stream {
   close(): void;
 }
 
+/** Hears of each change while the stream that it is about is still open, and its picture there. */
 export interface Screen {
   live(video: MediaStream): void;
+  /** The video on show has stopped. */
+  ended(): void;
+  /** There is no video to be had. */
   lost(): void;
   /** The server says that the camera is turned off. */
   off(): void;
@@ -30,48 +34,51 @@ export async function keepWatching(
 ): Promise<never> {
   const nextChange = follow(changed);
   let pauseMs = FIRST_PAUSE_MS;
+  /** The stream on screen. */
+  let shown: Stream | undefined;
+
+  const close = () => {
+    shown?.close();
+    shown = undefined;
+  };
 
   /** Shows one video after another, as `changed` asks, until one is lost. */
   async function watch() {
-    let shown: Stream | undefined;
-    try {
-      for (;;) {
-        const change = nextChange();
-        const connecting = connect();
-        if (shown && (await endsBefore(shown.ended, connecting))) {
-          screen.lost(); // Say so at once. The new video is still on its way.
-          shown.close();
-          shown = undefined;
-        }
-        const stream = await connecting.catch((error): undefined => {
-          if (change === nextChange()) throw error; // Else nobody wants it anymore.
-        });
-        if (!stream || change !== nextChange()) {
-          stream?.close(); // It is no longer what is wanted.
-          continue;
-        }
-        screen.live(stream.video);
-        shown?.close();
-        shown = stream;
-        pauseMs = FIRST_PAUSE_MS;
-        await Promise.race([stream.ended, change]);
-        if (change === nextChange()) return;
+    for (;;) {
+      const change = nextChange();
+      const connecting = connect();
+      if (shown && (await endsBefore(shown.ended, connecting))) {
+        screen.ended(); // Say so at once. The new video is still on its way.
+        close();
       }
-    } finally {
-      shown?.close();
+      const stream = await connecting.catch((error): undefined => {
+        if (change === nextChange()) throw error; // Else nobody wants it anymore.
+      });
+      if (!stream || change !== nextChange()) {
+        stream?.close(); // It is no longer what is wanted.
+        continue;
+      }
+      screen.live(stream.video);
+      close();
+      shown = stream;
+      pauseMs = FIRST_PAUSE_MS;
+      await Promise.race([stream.ended, change]);
+      if (change === nextChange()) return;
     }
   }
 
   for (;;) {
-    let isOff = false;
     try {
       await watch();
+      screen.ended();
     } catch (error) {
-      isOff = error instanceof CameraOff;
-      if (!isOff) console.error(error);
+      if (error instanceof CameraOff) screen.off();
+      else {
+        console.error(error);
+        screen.lost();
+      }
     }
-    if (isOff) screen.off();
-    else screen.lost();
+    close(); // Only now, as the screen may have wanted its last picture.
 
     const change = nextChange();
     await Promise.race([pause(pauseMs), change]);

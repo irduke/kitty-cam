@@ -10,6 +10,7 @@ import { createControls } from './controls';
 import { createDataSaver } from './data-saver';
 import { createFetcher } from './fetcher';
 import { createFlight } from './flight';
+import { holdWhileAsking } from './hold';
 import { keepWatching } from './keep-watching';
 import { createLiveClock } from './live-clock';
 import { outcomes } from './outcomes';
@@ -65,16 +66,16 @@ const visits = createVisits(
   createFetcher(fetch, 120_000),
 );
 const wakeButton = find('#wake');
-const screen = createScreen(find('main'), player, notice, refreshPill, find('#hint'), {
+const screen = holdWhileAsking(createScreen(find('main'), player, notice, refreshPill, find('#hint'), {
   button: wakeButton,
   dock,
-  flight: createFlight(video, find('#cat .lens'), () => clock.dataset.state === 'frozen'),
+  flight: createFlight(video, find<HTMLCanvasElement>('#still'), find('#cat .lens')),
   knows(isOn) {
     cameraSwitch.knows(isOn);
     // Without a video to do it: the login is good, and a notification may have asked for the visits.
     if (!isOn) refreshWhatNeedsALogin();
   },
-});
+}));
 
 /** Makes the next connection at once, also in a pause between two attempts. */
 let reconnect = () => {};
@@ -124,7 +125,10 @@ async function askToLogIn(earlierProblem: string) {
     settings.close(); // A sheet would keep the form out of reach.
     screen.loggingIn();
     loggingIn = ask(find('#login'), () => logIn(browserPasskeys, fetcher), earlierProblem)
-      .finally(() => { loggingIn = undefined; });
+      .finally(() => {
+        loggingIn = undefined;
+        screen.loggedIn();
+      });
   }
   await loggingIn;
 }

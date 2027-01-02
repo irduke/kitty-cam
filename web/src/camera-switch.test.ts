@@ -21,14 +21,8 @@ function setUp(...answers: (number | 'unreachable' | Promise<number>)[]) {
   };
   const says = (what: string) => () => { log.push(what); };
   const onScreen = {
-    connecting: says('connecting'),
-    turningOff: says('turning off'),
-    turningOn: says('turning on'),
-    turnedOff: says('turned off'),
-    turnedOn: says('turned on'),
-    turnOffFailed: says('turn off failed'),
-    turnOnFailed: (why: string) => { log.push(`turn on failed: ${why}`); },
-    letGo: says('let go'),
+    asking: (on: boolean) => { log.push(`asking ${on ? 'on' : 'off'}`); },
+    answered: (on: boolean, failure?: string) => { log.push(failure ? `failed: ${failure}` : `answered`); },
   };
   const camera = createCameraSwitch({
     toggle: toggle as unknown as HTMLElement,
@@ -53,11 +47,11 @@ test('moves the knob at once, and takes one tap at a time', async () => {
   expect(toggle.ariaDisabled).toBe('true');
   press();
   press(button);
-  expect(log).toEqual(['turning off']);
+  expect(log).toEqual(['asking off']);
   answer(204);
   await settled();
   expect(sent).toEqual([example]);
-  expect(log).toEqual(['turning off', 'close', 'turned off', 'reconnect']);
+  expect(log).toEqual(['asking off', 'close', 'answered', 'reconnect']);
 });
 
 test('turns it on with the button of the screen', async () => {
@@ -67,7 +61,7 @@ test('turns it on with the button of the screen', async () => {
   press(button);
   await settled();
   expect(sent).toEqual([{ on: true }]);
-  expect(log).toEqual(['turning on', 'close', 'turned on', 'reconnect']);
+  expect(log).toEqual(['asking on', 'close', 'answered', 'reconnect']);
 });
 
 test.each(['unreachable', 500] as const)('puts the knob back and says so when it did not work (%s)', async (trouble) => {
@@ -76,14 +70,14 @@ test.each(['unreachable', 500] as const)('puts the knob back and says so when it
   await settled();
   expect(toggle.ariaChecked).toBe('true');
   expect(notice.textContent).toBe(FAILED);
-  expect(log).toEqual(['turning off', 'turn off failed', 'reconnect']);
+  expect(log).toEqual(['asking off', `failed: ${FAILED}`, 'reconnect']);
 
   camera.knows(false); // As the server's answer to the next connection may show.
   expect(toggle.ariaChecked).toBe('false');
   expect(notice.textContent).toBe('');
   press();
   await settled();
-  expect(log.slice(3)).toEqual(['turning on', `turn on failed: ${FAILED}`, 'reconnect']);
+  expect(log.slice(3)).toEqual(['asking on', `failed: ${FAILED}`, 'reconnect']);
 });
 
 test('asks to log in when the login has ended, and then does what was asked', async () => {
@@ -91,16 +85,15 @@ test('asks to log in when the login has ended, and then does what was asked', as
   press();
   await settled();
   expect(sent).toEqual([example, example]);
-  expect(log).toEqual([
-    'turning off', 'let go', 'log in', 'connecting', 'turning off', 'close', 'turned off', 'reconnect',
-  ]);
+  expect(log).toEqual(['asking off', 'log in', 'asking off', 'close', 'answered', 'reconnect']);
 });
 
-// A server that could not save the switch has still turned the camera off.
-test('keeps saying off when it was seen to be off although the answer was a failure', async () => {
-  const { toggle, camera, press, settled, onScreen } = setUp(500);
-  onScreen.turnOffFailed = () => camera.knows(false);
+// A server that could not save the switch has still turned the camera off, as the next look shows.
+test('the knob follows what the server shows after a failure', async () => {
+  const { toggle, camera, press, settled } = setUp(500);
+  camera.knows(true);
   press();
   await settled();
+  camera.knows(false);
   expect(toggle.ariaChecked).toBe('false');
 });

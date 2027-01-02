@@ -22,6 +22,7 @@ body { font: 400 1rem/1.4 system-ui, sans-serif; }
 
 /* The boxes around cats lie on the video, scaled as it is. */
 video,
+#still,
 #cats {
   position: fixed;
   inset: 0;
@@ -66,8 +67,8 @@ main {
   text-wrap: balance;
 }
 
-/* The controls are there while the video plays, and while the camera is off. */
-body:has(#controls:not([hidden])) main:not([data-state='off'], [data-state='waking']) {
+/* The controls are there exactly while the video plays, and stay where there is none to be had. */
+body:has(#controls:not([hidden])) main[data-state='live'] {
   opacity: 0;
   pointer-events: none;
 }
@@ -196,8 +197,7 @@ form:not([hidden]) ~ #hint { display: none; }
 }
 
 /* Room for the buttons at the bottom, which stay. */
-main[data-state='off'],
-main[data-state='waking'] { padding-bottom: calc(env(safe-area-inset-bottom) + 84px); }
+main:is([data-state='lost'], [data-state='off'], [data-state='waking']) { padding-bottom: calc(env(safe-area-inset-bottom) + 84px); }
 
 @media (orientation: landscape) and (max-height: 480px) {
   main {
@@ -245,19 +245,17 @@ main[data-state='waking'] { padding-bottom: calc(env(safe-area-inset-bottom) + 8
 
 #controls [hidden] { display: none; }
 
-/* Without a video there is nothing to take a picture of, to count or to tell the time of. */
-main:is([data-state='off'], [data-state='waking']) ~ #controls #snapshot,
-main:is([data-state='off'], [data-state='waking']) ~ :is([role='status'], #live, #viewers) { display: none; }
-
-/* The time goes with the video, also while its last picture fades. */
-main[data-state='lost'] ~ #live { display: none; }
+/* Without a video there is nothing to take a picture of or to count. */
+main:not([data-state='live']) ~ #controls #snapshot,
+main:not([data-state='live']) ~ #viewers,
+main:is([data-state='off'], [data-state='waking']) ~ :is([role='status'], #live) { display: none; }
 
 /* No boxes around cats without their picture, or while it is on its way. */
 body:has(main:is([data-state='off'], [data-state='waking'])) #cats,
-video.flying ~ #cats { visibility: hidden; }
+.flying ~ #cats { visibility: hidden; }
 
 /* On its way into the cat's eye or out of it, the picture is over the cat, and under the rest. */
-video.flying { z-index: 1; }
+.flying { z-index: 1; }
 #controls:not([hidden]),
 #live,
 #viewers,
@@ -771,10 +769,10 @@ body:has(.sheet[open]) #cat { visibility: hidden; }
 
 /* Never quite invisible, so that no tap lands on a control by surprise. */
 #controls[data-idle]:not([hidden], :has(:focus-visible)),
-#controls[data-idle]:not([hidden]) ~ #live[hidden] ~ [data-state='online'] { opacity: 0.25; }
+main[data-state='live'] ~ #controls[data-idle]:not([hidden]) ~ #live[hidden] ~ [data-state='online'] { opacity: 0.25; }
 
 /* Without a video, there is nothing that the buttons would be in the way of. */
-main:is([data-state='off'], [data-state='waking']) ~ #controls:not([hidden]) { opacity: 1; }
+main:not([data-state='live']) ~ #controls:not([hidden]) { opacity: 1; }
 
 /* The time and the count stay readable. */
 #controls[data-idle]:not([hidden]) ~ #live,
@@ -815,7 +813,8 @@ main:is([data-state='off'], [data-state='waking']) ~ #controls:not([hidden]) { o
   #visits .ongoing span:not(.visit) { animation: glow 2s ease-in-out infinite; }
 
   /* A quick answer may well come first, as when another phone turns the camera off. */
-  [data-state='lost'] :is([role='alert'], #hint) { animation: appear 0.4s 1s backwards; }
+  [data-state='lost'] :is([role='alert'], #hint),
+  main[data-state='lost'] ~ [role='status'] { animation: appear 0.4s 1s backwards; }
 
   /* Falling asleep and waking up. */
   :is(.eye, .lens) { transition: transform 0.22s ease-in; }

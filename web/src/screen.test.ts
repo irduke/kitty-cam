@@ -11,15 +11,15 @@ function start() {
   const stage = { dataset: {} as DOMStringMap };
   const button = { hidden: true, focus: vi.fn() };
   const dock = { show: vi.fn(), hide: vi.fn() };
-  /** Lets the picture be shown, and the flights land, when the test says so. */
+  /** Lets the picture be shown when the test says so. */
   let showPicture = () => {};
-  let land = () => {};
   const flight = {
-    intoEye: vi.fn((landed: () => void) => { land = landed; }),
+    freeze: vi.fn(),
+    intoEye: vi.fn(),
     pictureShown: () => new Promise<void>((resolve) => { showPicture = resolve; }),
     outOfEye: vi.fn(),
-    fadeAway: vi.fn((gone: () => void) => gone()),
-    stop: vi.fn(() => { land = () => {}; }),
+    fadeAway: vi.fn(),
+    drop: vi.fn(),
   };
   const knows = vi.fn();
   const screen = createScreen(
@@ -33,7 +33,6 @@ function start() {
   return {
     stage, player, notice, hint, refreshPill, button, dock, flight, knows, screen,
     showPicture: () => showPicture(),
-    land: () => land(),
   };
 }
 
@@ -108,67 +107,58 @@ test('marks what it is doing, for the look of the page', () => {
 
 const FAILED = 'That did not work. Try again.';
 const later = (ms = 0) => new Promise((resolve) => setTimeout(resolve, ms));
+const order = (mock: { mock: { invocationCallOrder: number[] } }) => mock.mock.invocationCallOrder.at(-1)!;
 
-test('keeps the picture until it is in the eye, when the camera is turned off', () => {
-  const { stage, player, notice, button, flight, knows, screen, land } = start();
+test('takes the picture before it clears it, and flies it into the eye when the camera is off', () => {
+  const { stage, player, notice, button, flight, knows, screen } = start();
   screen.live(live);
-  player.clear.mockClear();
   screen.off();
   expect(notice.textContent).toBe('Camera is off');
-  expect(stage.dataset.state).toBe('off');
+  expect(stage.dataset).toEqual({ state: 'off', doze: 'flight' });
   expect(button.hidden).toBe(false);
   expect(knows).toHaveBeenLastCalledWith(false);
+  expect(order(flight.freeze)).toBeLessThan(order(player.clear));
   expect(flight.intoEye).toHaveBeenCalledOnce();
-  expect(player.clear).not.toHaveBeenCalled();
-  land();
-  expect(player.clear).toHaveBeenCalledOnce();
 });
 
 test('goes straight to the sleeping cat when the app opens while the camera is off', () => {
-  const { stage, player, flight, knows, screen } = start();
+  const { stage, flight, knows, screen } = start();
   screen.connecting();
   screen.off();
   screen.off(); // It goes on asking.
   expect(stage.dataset.doze).toBe('at-once');
   expect(flight.intoEye).not.toHaveBeenCalled();
-  expect(player.clear).toHaveBeenCalledOnce();
   expect(knows).toHaveBeenCalledExactlyOnceWith(false);
 });
 
-test('says nothing about the video while this phone turns the camera off', () => {
-  const { notice, flight, screen } = start();
-  screen.live(live);
-  screen.turningOff();
-  screen.lost();
+test('the end of an old video does not disturb the camera that is off, unlike a lost server', () => {
+  const { notice, screen } = start();
   screen.off();
-  expect(notice.textContent).toBe('');
-  expect(flight.intoEye).not.toHaveBeenCalled();
-  screen.turnedOff();
+  screen.ended();
   expect(notice.textContent).toBe('Camera is off');
-  expect(flight.intoEye).toHaveBeenCalledOnce(); // The picture was still there to fly.
+  screen.lost();
+  expect(notice.textContent).toBe('Reconnecting…');
 });
 
 test.each([
-  ['lost', 'Reconnecting…'],
-  ['off', 'Camera is off'],
-] as const)('says what was held back once turning off has failed (%s)', (news, words) => {
-  const { notice, screen } = start();
+  ['its video has ended', 'ended', 'Reconnecting…'],
+  ['no video could be had', 'lost', 'Reconnecting…'],
+] as const)('fades from the picture to the cat, with the buttons, once %s', (_name, news, words) => {
+  const { player, notice, dock, flight, screen } = start();
   screen.live(live);
-  screen.turningOff();
   screen[news]();
-  screen.turnOffFailed();
   expect(notice.textContent).toBe(words);
+  expect(order(flight.freeze)).toBeLessThan(order(player.clear));
+  expect(flight.fadeAway).toHaveBeenCalledOnce();
+  expect(order(dock.show)).toBeGreaterThan(order(player.clear)); // Clearing the player hid them.
 });
 
 test('wakes up at once, and lets the picture out once there is one', async () => {
   const { stage, notice, button, flight, screen, showPicture } = start();
   screen.off();
-  screen.turningOn();
+  screen.wake();
   expect(notice.textContent).toBe('Waking up…');
   expect(button.hidden).toBe(true);
-  screen.off(); // An old answer.
-  expect(notice.textContent).toBe('Waking up…');
-  screen.turnedOn();
   screen.live(live);
   await later(300); // Longer than the eye takes to open.
   expect(stage.dataset.state).toBe('waking');
@@ -194,58 +184,54 @@ test('opens the eye first, also when the picture is there at once', async () => 
 test('drops a picture that comes after the camera has been turned off again', async () => {
   const { stage, flight, screen, showPicture } = start();
   screen.off();
-  screen.turningOn();
-  screen.turnedOn();
   screen.live(live);
-  screen.turningOff();
-  screen.turnedOff();
+  screen.off();
   showPicture();
-  await later();
+  await later(300);
   expect(stage.dataset.state).toBe('off');
   expect(flight.outOfEye).not.toHaveBeenCalled();
 });
 
-test('a video that comes while the picture flies into the eye ends the flight', () => {
-  const { player, screen, land } = start();
-  screen.live(live);
+test('falls asleep again, and says why, when the server says that it did not wake', () => {
+  const { stage, notice, hint, button, screen } = start();
   screen.off();
-  screen.live(live);
-  player.clear.mockClear();
-  land();
-  expect(player.clear).not.toHaveBeenCalled();
-});
-
-test('falls asleep again, and says why, when it cannot be woken', () => {
-  const { stage, notice, button, screen } = start();
+  screen.wake();
+  screen.failed(FAILED);
+  expect(notice.textContent).toBe('Waking up…'); // Nothing is known yet.
   screen.off();
-  screen.turningOn();
-  screen.turnOnFailed(FAILED);
   expect(stage.dataset.state).toBe('off');
   expect(notice.textContent).toBe(FAILED);
-  expect(button.hidden).toBe(false);
-  screen.off(); // The server's answer to the next try.
+  expect(hint.textContent).toBe('The camera is off.');
+  expect(button.focus).toHaveBeenCalledOnce();
+  screen.off(); // It goes on asking.
   expect(notice.textContent).toBe(FAILED);
 });
 
-test('leaves the login form alone', () => {
-  const { stage, button, screen } = start();
+test.each(['live', 'lost'] as const)('forgets why once something else is shown (%s)', (first) => {
+  const { notice, screen } = start();
+  screen.wake();
+  screen.failed(FAILED);
+  if (first === 'live') screen.live(live);
+  else screen.lost();
+  screen.off();
+  expect(notice.textContent).toBe('Camera is off');
+});
+
+test('writes nothing on the login screen until the login is done', () => {
+  const { stage, player, notice, button, screen } = start();
   screen.off();
   screen.loggingIn();
   expect(button.hidden).toBe(true);
+  notice.textContent = '';
+  player.show.mockClear();
+  screen.connecting();
   screen.off();
   screen.lost();
-  expect(stage.dataset.state).toBe('login');
-});
-
-test('takes the picture away only once the cat has faded in over it', () => {
-  const { player, dock, flight, screen } = start();
-  let gone = () => {};
-  flight.fadeAway.mockImplementation((done) => { gone = done; });
+  screen.ended();
   screen.live(live);
-  player.clear.mockClear();
-  screen.lost();
-  expect(dock.hide).toHaveBeenCalledOnce(); // Which lets the cat appear.
-  expect(player.clear).not.toHaveBeenCalled();
-  gone();
-  expect(player.clear).toHaveBeenCalledOnce();
+  expect(stage.dataset.state).toBe('login');
+  expect(notice.textContent).toBe('');
+  expect(player.show).not.toHaveBeenCalled();
+  screen.loggedIn();
+  expect(notice.textContent).toBe('Connecting…');
 });

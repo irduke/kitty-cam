@@ -150,14 +150,17 @@ between phone and server, and no cloud software handles it.
   file, `camera-off`, before the camera is first opened, so it stays off through restarts and power
   cuts. In doubt it is off: a file that cannot be read keeps it off, turning off works also when it
   cannot be saved, and turning on does not. The log says who changed it.
-  - *In the app.* The server is the only truth: "Camera is off" shows after its 204 or 409, and after
-    every request the app connects again and shows what that gives, as one that failed may still
-    have turned it off. While the camera is off, the app asks as often as after a failure, so other
-    phones come back by themselves.
+  - *In the app.* The server is the only truth: "Camera is off" shows after its 204 or 409. After
+    a request that did not give 204, which may still have turned the camera off, the app only
+    remembers to say that it did not work, and the next connection decides what is shown. While the
+    camera is off, the app asks as often as after a failure, so other phones come back by
+    themselves. The buttons at the bottom also stay while there is no video, so that the camera can
+    be turned off then.
   - *The look.* The last picture shrinks into the cat's eye, which then closes, and grows out of it
     again. A phone that only hears of it fades to the cat. Reduced motion only changes states. The
-    closing of the data channel ends the video at once, and the app then keeps the connection open
-    for a few seconds, as closing it would turn the picture black.
+    closing of the data channel ends the video at once. The picture on its way out is a still of the
+    last one, as the video turns black with its connection, and the answer to the request may come
+    before or after the hang-up.
 
 ## Slices
 | # | Slice | First failing test | State |
@@ -227,6 +230,8 @@ between phone and server, and no cloud software handles it.
 - The camera's off switch is software. The camera keeps its power, and root on the server can still
   film with it. Any paired phone can turn it on again.
 - If the packet that hangs up on a phone is lost, the phone notices only as the video stops coming.
+- More than 4 tabs or devices with one passkey hang up on each other in turn, each one that was hung
+  up on asking again after half a second.
 - A rollback to a version from before the off switch does not know it, and films again.
 
 ## Checked by hand

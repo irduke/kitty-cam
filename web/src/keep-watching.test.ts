@@ -20,6 +20,7 @@ function watch(...attempts: (() => Promise<Stream>)[]) {
   const connect = vi.fn(() => attempts.shift()!());
   const screen = {
     live: (video: MediaStream) => { log.push(`live ${video.id}`); },
+    ended: () => { log.push('lost'); },
     lost: () => { log.push('lost'); },
     off: () => { log.push('off'); },
   };
@@ -65,7 +66,7 @@ test('closes a stream whose end is reported as an error', async () => {
     ended: Promise.reject(new Error('no statistics')),
     close: vi.fn(),
   };
-  const screen = { live: vi.fn(), lost: vi.fn(), off: vi.fn() };
+  const screen = { live: vi.fn(), ended: vi.fn(), lost: vi.fn(), off: vi.fn() };
   void keepWatching(async () => stream, screen, never, never);
   await vi.waitFor(() => expect(screen.lost).toHaveBeenCalledOnce());
   expect(stream.close).toHaveBeenCalledOnce();
@@ -85,6 +86,7 @@ function choosing(first: string) {
   });
   const screen = {
     live: (video: MediaStream) => { log.push(`live ${video.id}`); },
+    ended: () => { log.push('lost'); },
     lost: () => { log.push('lost'); },
     off: () => { log.push('off'); },
   };
@@ -118,7 +120,7 @@ test('shows the old video until the new one arrives, and then closes it', async 
   second.arrives();
   await vi.waitFor(() => expect(phone.log).toEqual(['live high', 'live low', 'close high']));
   second.ends();
-  await vi.waitFor(() => expect(phone.log.slice(3)).toEqual(['close low', 'lost', 'pause 500']));
+  await vi.waitFor(() => expect(phone.log.slice(3)).toEqual(['lost', 'close low', 'pause 500']));
 });
 
 test('ends with the last choice when they follow each other quickly', async () => {
@@ -153,7 +155,7 @@ test('tries again with the new choice when its video does not arrive', async () 
 
   const third = await phone.call(2);
   expect(third.wants).toBe('low');
-  expect(phone.log).toEqual(['live high', 'close high', 'lost', 'pause 500']);
+  expect(phone.log).toEqual(['live high', 'lost', 'close high', 'pause 500']);
   third.arrives();
   await vi.waitFor(() => expect(phone.log.at(-1)).toBe('live low'));
 });
@@ -205,7 +207,7 @@ test('connects at once when asked to during a pause, and then waits briefly agai
   const { stream } = fakeStream('one');
   const attempts = [off, async () => stream];
   const connect = vi.fn(() => attempts.shift()!());
-  const screen = { live: vi.fn(), lost: vi.fn(), off: vi.fn() };
+  const screen = { live: vi.fn(), ended: vi.fn(), lost: vi.fn(), off: vi.fn() };
   const forever = () => new Promise<void>(() => {});
   void keepWatching(connect, screen, forever, () => new Promise((resolve) => { ask = resolve; }));
   await vi.waitFor(() => expect(screen.off).toHaveBeenCalledOnce());
