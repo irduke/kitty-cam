@@ -1,3 +1,5 @@
+import { CameraOff } from './stream';
+
 export interface Stream {
   video: MediaStream;
   /** Resolves when the video stops arriving. */
@@ -8,6 +10,8 @@ export interface Stream {
 export interface Screen {
   live(video: MediaStream): void;
   lost(): void;
+  /** The server says that the camera is turned off. */
+  off(): void;
 }
 
 const FIRST_PAUSE_MS = 500;
@@ -15,7 +19,8 @@ const LONGEST_PAUSE_MS = 5000;
 
 /**
  * Keeps the live video on screen, reconnecting whenever it is lost. Never resolves. When `changed`
- * does, `connect` gives another video, which takes the place of the old one once it arrives.
+ * does, `connect` gives another video, which takes the place of the old one once it arrives, or it
+ * is tried at once if there is none. While the camera is off, it keeps asking.
  */
 export async function keepWatching(
   connect: () => Promise<Stream>,
@@ -58,14 +63,19 @@ export async function keepWatching(
   }
 
   for (;;) {
+    let isOff = false;
     try {
       await watch();
     } catch (error) {
-      console.error(error);
+      isOff = error instanceof CameraOff;
+      if (!isOff) console.error(error);
     }
-    screen.lost();
-    await pause(pauseMs);
-    pauseMs = Math.min(pauseMs * 2, LONGEST_PAUSE_MS);
+    if (isOff) screen.off();
+    else screen.lost();
+
+    const change = nextChange();
+    await Promise.race([pause(pauseMs), change]);
+    pauseMs = change === nextChange() ? Math.min(pauseMs * 2, LONGEST_PAUSE_MS) : FIRST_PAUSE_MS;
   }
 }
 

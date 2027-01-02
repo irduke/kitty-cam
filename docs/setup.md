@@ -257,6 +257,9 @@ Automated tests cannot cover these.
 - [ ] After revoking a phone, its video stops at once
 - [ ] Turning Camera off on one phone stops the video on another at once, and the camera's own light,
       if it has one, goes out. Turning it on brings the video back
+- [ ] On the phone that turns it off, the picture, not a black box, shrinks into the cat's eye while
+      Settings fades away, and it grows out of the eye again. The other phone says "Camera is off"
+      without "Reconnecting…" first
 - [ ] With Camera off, after pulling the server's power, it is still off and the light stays out
 - [ ] With no phone paired and no live code, the router lists no open kitty-cam port
 - [ ] Settings in the Home Screen app has Notifications, and turning it on there makes iOS ask to allow

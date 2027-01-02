@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { expect, test, vi } from 'vitest';
 import type { Fetcher } from './fetcher';
 import type { Quality } from './quality';
-import { LoginNeeded, openStream } from './stream';
+import { CameraOff, LoginNeeded, openStream } from './stream';
 
 const offer = readFileSync('../api/examples/offer.sdp', 'utf8');
 const cats = readFileSync('../api/examples/cats.json', 'utf8');
@@ -98,6 +98,13 @@ test('says when the phone must log in first', async () => {
   const peer = new FakePeer();
   const refuses = async () => new Response(null, { status: 401 });
   await expect(open(peer, refuses)).rejects.toThrow(LoginNeeded);
+  expect(peer.close).toHaveBeenCalledOnce();
+});
+
+test('says when the camera is off', async () => {
+  const peer = new FakePeer();
+  const refuses = async () => new Response(null, { status: 409 });
+  await expect(open(peer, refuses)).rejects.toThrow(CameraOff);
   expect(peer.close).toHaveBeenCalledOnce();
 });
 

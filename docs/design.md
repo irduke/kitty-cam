@@ -150,6 +150,14 @@ between phone and server, and no cloud software handles it.
   file, `camera-off`, before the camera is first opened, so it stays off through restarts and power
   cuts. In doubt it is off: a file that cannot be read keeps it off, turning off works also when it
   cannot be saved, and turning on does not. The log says who changed it.
+  - *In the app.* The server is the only truth: "Camera is off" shows after its 204 or 409, and after
+    every request the app connects again and shows what that gives, as one that failed may still
+    have turned it off. While the camera is off, the app asks as often as after a failure, so other
+    phones come back by themselves.
+  - *The look.* The last picture shrinks into the cat's eye, which then closes, and grows out of it
+    again. A phone that only hears of it fades to the cat. Reduced motion only changes states. The
+    closing of the data channel ends the video at once, and the app then keeps the connection open
+    for a few seconds, as closing it would turn the picture black.
 
 ## Slices
 | # | Slice | First failing test | State |
@@ -173,7 +181,7 @@ between phone and server, and no cloud software handles it.
 | 16 | Other models | A file that cannot be used makes way for the built-in model | Done |
 | 17 | Wrap-up clips | A visit that starts gets a clip that the phone can play | Done |
 | 18 | Viewer count | A second phone makes both say that two are watching | Done |
-| 19 | Turning it off | Turning it off on one phone ends the video on another | Server done |
+| 19 | Turning it off | Turning it off on one phone ends the video on another | Done |
 
 ## Known limits
 - A paired phone, or someone on the network path who repeats a packet they saw, can make the server

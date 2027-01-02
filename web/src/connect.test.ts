@@ -65,3 +65,27 @@ test('passes on where the cats are, for as long as the video lasts', async () =>
   for (const data of ['[]', 'more']) peer.channels.cats!.dispatchEvent(new MessageEvent('message', { data }));
   expect(showCats.mock.calls).toEqual([['[]'], ['more']]);
 });
+
+test('the video has ended as soon as the server hangs up', async () => {
+  const peer = new FakePeer(0);
+  const { connected } = connectTo(peer);
+  await vi.advanceTimersByTimeAsync(200);
+  const ended = vi.fn();
+  void connected.mock.calls[0]![0].ended.then(ended);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(ended).not.toHaveBeenCalled();
+  peer.channels.viewers!.dispatchEvent(new Event('close'));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(ended).toHaveBeenCalledOnce();
+});
+
+test('a call that the server hung up on keeps its picture for a while', async () => {
+  const peer = new FakePeer(0);
+  const { connected } = connectTo(peer);
+  await vi.advanceTimersByTimeAsync(200);
+  peer.channels.viewers!.dispatchEvent(new Event('close'));
+  connected.mock.calls[0]![0].close();
+  expect(peer.close).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(6000);
+  expect(peer.close).toHaveBeenCalledOnce();
+});

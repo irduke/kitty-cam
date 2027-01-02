@@ -66,8 +66,8 @@ main {
   text-wrap: balance;
 }
 
-/* The controls are there exactly while the video plays. */
-body:has(#controls:not([hidden])) main {
+/* The controls are there while the video plays, and while the camera is off. */
+body:has(#controls:not([hidden])) main:not([data-state='off'], [data-state='waking']) {
   opacity: 0;
   pointer-events: none;
 }
@@ -87,10 +87,23 @@ body:has(#controls:not([hidden])) main {
   stroke-linecap: round;
 }
 
-.eye {
+.eye,
+.lens {
   transform-box: fill-box;
   transform-origin: center;
 }
+
+/* While the camera is off, the eye is folded flat and its lid is shut. */
+.lid {
+  fill: none;
+  stroke: var(--ground);
+  stroke-width: 13;
+  stroke-linecap: round;
+  opacity: 0;
+}
+
+[data-state='off'] .lid { opacity: 1; }
+[data-state='off'] :is(.eye, .lens) { transform: scaleY(0); }
 
 form:not([hidden]),
 #play:not([hidden]) { display: grid; }
@@ -162,6 +175,8 @@ button[aria-disabled='true'] { opacity: 0.4; }
   font-weight: 500;
 }
 
+[role='alert']:focus { outline: none; } /* It only has the focus as its button went. */
+
 form:not([hidden]) ~ [role='alert']:not(:empty) {
   margin-top: 1rem;
   color: #fca5a5;
@@ -170,8 +185,18 @@ form:not([hidden]) ~ [role='alert']:not(:empty) {
 }
 
 #hint { margin-top: 0.25rem; }
-main:not([data-state='lost']) #hint,
+main:not([data-state='lost'], [data-state='off']) #hint,
 form:not([hidden]) ~ #hint { display: none; }
+[data-state='off'] #hint[data-problem='true'] { color: #fca5a5; }
+
+#wake:not([hidden]) {
+  width: 100%;
+  margin-top: 1.5rem;
+}
+
+/* Room for the buttons at the bottom, which stay. */
+main[data-state='off'],
+main[data-state='waking'] { padding-bottom: calc(env(safe-area-inset-bottom) + 84px); }
 
 @media (orientation: landscape) and (max-height: 480px) {
   main {
@@ -181,6 +206,11 @@ form:not([hidden]) ~ #hint { display: none; }
     gap: 40px;
     padding-top: calc(env(safe-area-inset-top) + 16px);
     text-align: start;
+  }
+
+  /* Also before the camera is off, or the cat would jump as it falls asleep. */
+  main:not([data-state='login'], :has(form:not([hidden]))) {
+    padding-bottom: calc(env(safe-area-inset-bottom) + 84px);
   }
 
   label { margin-inline: 0; }
@@ -214,6 +244,24 @@ form:not([hidden]) ~ #hint { display: none; }
 
 #controls [hidden] { display: none; }
 
+/* Without a video there is nothing to take a picture of, to count or to tell the time of. */
+main:is([data-state='off'], [data-state='waking']) ~ #controls #snapshot,
+main:is([data-state='off'], [data-state='waking']) ~ :is([role='status'], #live, #viewers) { display: none; }
+
+/* The time goes with the video, also while its last picture fades. */
+main[data-state='lost'] ~ #live { display: none; }
+
+/* No boxes around cats without their picture, or while it is on its way. */
+body:has(main:is([data-state='off'], [data-state='waking'])) #cats,
+video.flying ~ #cats { visibility: hidden; }
+
+/* On its way into the cat's eye or out of it, the picture is over the cat, and under the rest. */
+video.flying { z-index: 1; }
+#controls:not([hidden]),
+#live,
+#viewers,
+[role='status'] { z-index: 2; }
+
 #controls button:active { background: rgb(244 244 245 / 0.2); }
 
 #controls svg,
@@ -228,7 +276,16 @@ form:not([hidden]) ~ #hint { display: none; }
 }
 
 /* The cats' visits and the settings, each in a sheet at the bottom, over the video, which goes on. */
+/*
+ * Placed here and not only by the browser, as iOS lets a closing sheet go from the top layer at once,
+ * and it still has to be in its place, over everything, while it fades.
+ */
 .sheet {
+  position: fixed;
+  inset: 0;
+  z-index: 3;
+  flex-direction: column;
+  height: fit-content;
   box-sizing: border-box;
   width: min(24rem, 100% - env(safe-area-inset-left) - env(safe-area-inset-right) - 24px);
   max-width: none;
@@ -263,12 +320,13 @@ form:not([hidden]) ~ #hint { display: none; }
 /* One cat is enough. */
 body:has(.sheet[open]) #cat { visibility: hidden; }
 
-.sheet[open] {
-  display: flex;
-  flex-direction: column;
-}
+.sheet[open] { display: flex; }
 
 .sheet::backdrop { background: rgb(0 0 0 / 0.4); }
+
+/* On its way out. No tap is meant for it any more. */
+.sheet:not([open]),
+.sheet:not([open]) * { pointer-events: none; }
 
 .sheet header {
   display: flex;
@@ -372,7 +430,11 @@ body:has(.sheet[open]) #cat { visibility: hidden; }
   background: var(--ground);
 }
 
-/* Why the bell did not do as asked. Empty it takes no room, but is still there for screen readers. */
+/* A change takes a moment, in which the knob has already moved. */
+#camera[aria-disabled='true'] { opacity: 1; }
+
+/* Why a switch did not do as asked. Empty it takes no room, but is still there for screen readers. */
+#camera-notice:not(:empty),
 #notifications-notice:not(:empty) {
   padding-block: 0.25rem 0.5rem;
   color: #fca5a5;
@@ -710,6 +772,9 @@ body:has(.sheet[open]) #cat { visibility: hidden; }
 #controls[data-idle]:not([hidden], :has(:focus-visible)),
 #controls[data-idle]:not([hidden]) ~ #live[hidden] ~ [data-state='online'] { opacity: 0.25; }
 
+/* Without a video, there is nothing that the buttons would be in the way of. */
+main:is([data-state='off'], [data-state='waking']) ~ #controls:not([hidden]) { opacity: 1; }
+
 /* The time and the count stay readable. */
 #controls[data-idle]:not([hidden]) ~ #live,
 #controls[data-idle]:not([hidden]) ~ #viewers { opacity: 0.7; }
@@ -723,9 +788,24 @@ body:has(.sheet[open]) #cat { visibility: hidden; }
   [data-state='connecting'] [role='alert']:not(:empty) { animation: appear 0.4s 0.4s backwards; }
   form:not([hidden]) ~ [role='alert']:not(:empty) { animation: appear 0.2s; }
 
+  /* It blinks with `scale`, which leaves `transform` for closing the eye. */
   .eye { animation: blink 5s infinite; }
 
-  .sheet { animation: rise 0.35s cubic-bezier(0.2, 0.9, 0.3, 1); }
+  .sheet {
+    animation: rise 0.35s cubic-bezier(0.2, 0.9, 0.3, 1);
+    transition: opacity 0.25s, transform 0.25s ease-in, display 0.25s allow-discrete, overlay 0.25s allow-discrete;
+  }
+
+  .sheet:not([open]) {
+    opacity: 0;
+    transform: translateY(40px);
+  }
+
+  .sheet::backdrop {
+    transition: background-color 0.25s, display 0.25s allow-discrete, overlay 0.25s allow-discrete;
+  }
+
+  .sheet:not([open])::backdrop { background: transparent; }
   .peek { animation: peek 0.45s 0.25s cubic-bezier(0.3, 1.4, 0.5, 1) backwards; }
   .toggle::after { transition: translate 0.2s; }
   #clips .bars span span { transition: scale 0.25s linear; }
@@ -733,7 +813,27 @@ body:has(.sheet[open]) #cat { visibility: hidden; }
   #visits rect.ongoing,
   #visits .ongoing span:not(.visit) { animation: glow 2s ease-in-out infinite; }
 
-  main:not([data-state='live'], :has(form:not([hidden]))) .gaze,
+  /* A quick answer may well come first, as when another phone turns the camera off. */
+  [data-state='lost'] :is([role='alert'], #hint) { animation: appear 0.4s 1s backwards; }
+
+  /* Falling asleep and waking up. */
+  :is(.eye, .lens) { transition: transform 0.22s ease-in; }
+  .lid { transition: opacity 0.15s; }
+  /* Once the picture is in its eye, or the cat is there to be seen. */
+  [data-state='off'][data-doze='flight'] :is(.eye, .lens) { transition-delay: 0.38s; }
+  [data-state='off'][data-doze='flight'] .lid { transition-delay: 0.54s; }
+  [data-state='off'][data-doze='fade'] :is(.eye, .lens) { transition-delay: 0.3s; }
+  [data-state='off'][data-doze='fade'] .lid { transition-delay: 0.46s; }
+  [data-state='off'][data-doze='at-once'] :is(.eye, .lens, .lid) { transition: none; }
+  [data-state='off']:is([data-doze='flight'], [data-doze='fade']) #panel { animation: appear 0.4s 0.45s backwards; }
+
+  [data-state='off'] .head {
+    transform-box: fill-box;
+    transform-origin: 50% 100%;
+    animation: breathe 4.5s ease-in-out 1s infinite;
+  }
+
+  main:not([data-state='live'], [data-state='off'], :has(form:not([hidden]))) .gaze,
   main:has([aria-disabled='true']) .gaze { animation: search 3s ease-in-out infinite; }
 }
 
@@ -749,13 +849,17 @@ body:has(.sheet[open]) #cat { visibility: hidden; }
   from { transform: translateY(100%); }
 }
 
+@keyframes breathe {
+  50% { transform: scaleY(1.035); }
+}
+
 @keyframes glow {
   50% { opacity: 0.6; }
 }
 
 @keyframes blink {
-  0%, 94%, 100% { transform: none; }
-  97% { transform: scaleY(0.05); }
+  0%, 94%, 100% { scale: 1; }
+  97% { scale: 1 0.05; }
 }
 
 @keyframes search {
