@@ -321,7 +321,11 @@ body:has(.sheet[open]) #cat { visibility: hidden; }
 
 .sheet[open] { display: flex; }
 
-.sheet::backdrop { background: rgb(0 0 0 / 0.4); }
+/* It gets lighter as a finger pulls the sheet away. */
+.sheet::backdrop {
+  background: #000;
+  opacity: calc(0.4 * (1 - var(--pulled, 0)));
+}
 /* Only what is behind it still fades. */
 .sheet[data-swiped]:not([open]) { visibility: hidden; }
 .sheet[data-swiped]:not([open])::backdrop { visibility: visible; }
@@ -802,21 +806,21 @@ main:not([data-state='live']) ~ #controls:not([hidden]) { opacity: 1; }
   /* It blinks with `scale`, which leaves `transform` for closing the eye. */
   .eye { animation: blink 5s infinite; }
 
-  .sheet {
-    animation: rise 0.35s cubic-bezier(0.2, 0.9, 0.3, 1);
-    transition: opacity 0.25s, transform 0.25s ease-in, display 0.25s allow-discrete, overlay 0.25s allow-discrete;
-  }
+  .sheet { animation: rise 0.35s cubic-bezier(0.2, 0.9, 0.3, 1); }
 
+  /* Only on its way out. While it is open, a finger may move it, which a transition would hold back. */
   .sheet:not([open]) {
+    transition: opacity 0.25s, transform 0.25s ease-in, display 0.25s allow-discrete, overlay 0.25s allow-discrete;
     opacity: 0;
     transform: translateY(40px);
   }
 
   .sheet::backdrop {
-    transition: background-color 0.25s, display 0.25s allow-discrete, overlay 0.25s allow-discrete;
+    transition: opacity 0.25s, display 0.25s allow-discrete, overlay 0.25s allow-discrete;
   }
 
-  .sheet:not([open])::backdrop { background: transparent; }
+  .sheet[data-held]::backdrop { transition: none; }
+  .sheet:not([open])::backdrop { opacity: 0; }
   .peek { animation: peek 0.45s 0.25s cubic-bezier(0.3, 1.4, 0.5, 1) backwards; }
   .toggle::after { transition: translate 0.2s; }
   #clips { transition: border-radius 0.2s; }
