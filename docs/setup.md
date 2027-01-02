@@ -47,7 +47,7 @@ camera.source = "rtspsrc location=rtsp://CAMERA/stream protocols=tcp latency=200
 ```
 
 To have boxes drawn around cats, add `services.kitty-cam.catDetection = "while-watched";`. It takes
-processor time while the camera films.
+processor time while somebody watches.
 
 To have cats looked for also while nobody watches, use `"all-day"` instead. The camera is then on all
 day, about two pictures a second are looked at, without making video, and they stay in memory,
@@ -79,10 +79,10 @@ services.kitty-cam.keepClips = true;
 
 **People may be in the clips.** Tell whoever lives there or visits.
 
-Each clip is 10 seconds of the start of a visit, and misses about its first 4 seconds. In the app,
-tap a visit in the list, or "Watch clips" next to a day. Tap on the right for the next clip and on the
-left for the one before, and swipe down to close. A tap on a wrap-up notification plays the clips of
-the visits that it tells of, and of any since.
+Each clip is 10 seconds of the start of a visit, and misses at least about its first 4 seconds. In
+the app, tap a visit in the list, or "Watch clips" next to a day. Tap on the right for the next clip
+and on the left for the one before, and swipe down to close. A tap on a wrap-up notification plays
+the clips of the visits that it tells of, and of any since.
 
 The clips are in `/var/lib/kittycam/clips`, which only kitty-cam and root can read, and the server
 sends them only to paired phones. They are deleted after 7 days, and the oldest earlier once all take
@@ -210,12 +210,15 @@ directory.
 What to do with them is in [Models that find cats](models.md).
 
 ## Change the camera or the model
-Each is one setting, and neither needs to know of the other. Rebuild after a change.
+Each is one setting, and none needs to know of the others. Rebuild after a change.
 
 - **Camera:** set `camera.source`, as [above](#2-switch-it-on). Any size and shape will do. The video
   is 16:9, so another shape gets black borders.
 - **Model:** set `model`. [Try it](models.md#try-it-first) on your kept pictures first, which
-  changes nothing.
+  changes nothing. With `catDetection = "all-day"` it only sends "Cat spotted", and the model that
+  comes with kitty-cam still draws the boxes. So a cat that only yours sees gets no box.
+- **Boxes:** `liveBoxes = false` draws none on the live video, which saves processor time while
+  somebody watches. Without NixOS, that is `--live-boxes false` or `KITTYCAM_LIVE_BOXES=false`.
 
 ## Turn the camera off
 In the app, tap Settings and turn Camera off. It is off for every phone, and stays off after a restart

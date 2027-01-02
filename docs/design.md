@@ -61,7 +61,8 @@ between phone and server, and no cloud software handles it.
   (usual), `while-watched` or `all-day`. Unless it is off, the server sends every phone the full list
   of cats in the picture after each look, over a WebRTC data channel, and the phone draws the boxes.
   The video itself is not touched. A list that is lost is not sent again, and a phone that falls
-  behind gets none until it has caught up. The test pattern has a pretend cat.
+  behind gets none until it has caught up. `--live-boxes false` sends none, and then nothing looks
+  for cats just because somebody watches. The test pattern has a pretend cat.
 - **Real cats (10).** GStreamer adds a third output, only when cats are looked for: JPEG files of
   quality 90, at most 5 times a second, in the size that the camera's source gives and with the full
   range of values. kitty-cam fits the one that it looks at to the model's size: placed as in the
@@ -71,11 +72,14 @@ between phone and server, and no cloud software handles it.
   ([Apache 2.0](../server/assets/yolox-nano-416x234.txt)), built into the program and run by
   `tract`, looks at the newest one on its own low-priority thread, so a slow or broken detector
   never holds up the video. The camera knows nothing of cats: it gives its videos and, if asked at
-  its start, its newest JPEG file and when its run is over. What looks for cats starts from those,
-  and `main.rs` joins the two. Another camera needs to send video and JPEG files, and one that is
-  not a command also to say when a run is over and to give pictures less often while it rests.
-  Another detector needs only to be a `Detector`. Bytes that are no JPEG file are skipped. The model
-  knows cats that are the right way up: until it finds one, it looks at every second picture upside
+  its start, its newest JPEG file and when its run is over. Whether somebody watches is a fact about
+  the video, which the camera's feeds hold, as those who watch or ask to film tell them. The stills
+  are a stream of their own, which does not carry it. What looks for cats starts from these, and
+  only `main.rs` joins them. Another camera needs to send video and JPEG files, and one that is not
+  a command also to say when a run is over, whether it is watched, and to give pictures less often
+  while it rests. Another detector needs only to be a `Detector`. Bytes that are no JPEG file are
+  skipped. The model knows cats that are the right way up: until it finds one, it looks at every
+  second picture upside
   down, and then stays with the way that found it. A box appears at a score of 0.3 (0.5 upside
   down), stays from 0.1 while it overlaps the box shown, and survives 4 looks without the cat,
   however far apart they are. The box of a cat that runs moves along with it. If the detector
@@ -95,17 +99,18 @@ between phone and server, and no cloud software handles it.
   from root, they share a limit of 20 at once and then one a minute.
 - **Cats all day (12).** With `--cat-detection all-day`, the camera's command never stops, so
   nothing is closed and opened when somebody comes or goes. The camera is then on all day. While
-  nobody watches, the video is not read, so its encoders wait, and the detector looks at about two
-  pictures a second. They stay in memory, and none are kept unless asked for (slice 15). The camera
-  then costs processor time all the time, for the pictures and the looking. Without video, only the
-  pictures show that it works: once they end or stay away for 10 seconds, the command is run again,
-  after pauses that grow to 5 minutes while nobody watches. Somebody who comes does not wait. Once
-  the detector has crashed, the camera rests as with `while-watched`.
-- **Cat spotted (13).** With `all-day`, the server turns what the detector sees into visits.
-  One starts when a cat has been on show for 8 looks in a row, more than a single glimpse stays for,
-  and sends every phone with notifications on a "Cat spotted". It ends once no cat has been on show
-  for 10 minutes. When the cat was last on show is saved every minute, so that the visit lasts through
-  a restart. The server's own messages do not count against the limit of `helpers`. The
+  nobody watches, the video is not read, so its encoders wait, and the detector of visits looks at
+  about two pictures a second. They stay in memory, and none are kept unless asked for (slice 15).
+  The camera then costs processor time all the time, for the pictures and the looking. Without
+  video, only the pictures show that it works: once they end or stay away for 10 seconds, the
+  command is run again, after pauses that grow to 5 minutes while nobody watches. Somebody who comes
+  does not wait. Once every detector has crashed, the camera rests as with `while-watched`.
+- **Cat spotted (13).** With `all-day`, the server turns what the detector sees into visits. One
+  starts when a cat has been on show without a break for at least 3 seconds and at least 6 looks,
+  and sends every phone with notifications on a "Cat spotted". A single glimpse stays on show for 5
+  looks, so a visit needs a second sighting, however slow the model. It ends once no cat has been on
+  show for 10 minutes. When the cat was last on show is saved every minute, so that the visit lasts
+  through a restart. The server's own messages do not count against the limit of `helpers`. The
   start and end of each visit are logged.
 - **Wrap-up (14).** The start and end of each visit are kept in a file for 14 days, without pictures,
   and the app lists the last 7. `kittycam wrap-up` sends one notification about the visits that none has
@@ -135,6 +140,16 @@ between phone and server, and no cloud software handles it.
   none. `kittycam try` runs a model over kept pictures with the same code for looks and visits, and
   never falls back, as its answer would be about the wrong model. Training and choosing models are not
   part of kitty-cam.
+  - *Two detectors.* What matters most is "Cat spotted", and a model that finds cats well may take a
+    second for a look, too slow to draw boxes with. So with `all-day` and a model from `--model`,
+    that one finds the visits and gives the kept pictures, and the built-in one draws the boxes.
+    Else one detector does all. Each runs as if it were alone: they share no boxes, and neither
+    knows of the other.
+  - *When each looks.* The one for both looks whenever it is free. One that only draws boxes looks
+    only while somebody watches, and its boxes go when watching ends. One that only finds visits
+    looks all day, but while somebody watches it rests after each look for as long as that took, so
+    it uses at most about half a processor core then. Watching means what the camera's feeds are
+    told: a phone, `kittycam film` or a clip, without the 30 seconds after.
 - **Wrap-up clips (17).** With `--keep-clips`, which is off unless given and needs `all-day`, each
   visit that starts gets a clip: 10 seconds of the large video from its first keyframe, as the camera
   encoded it, put into an MP4 file without transcoding. While nobody watches, the recording wakes the
@@ -214,19 +229,25 @@ between phone and server, and no cloud software handles it.
   the range as it is. One with pixels that are not square gets its boxes slightly wrong.
 - While it sees a cat, or something it takes for one, the right way up, it does not look for one that
   lies upside down.
+- With two detectors, a cat that only the large model sees gives a notification but no box, and one
+  that only the built-in model sees gets a box but no notification.
+- Two models take more memory, and while somebody watches, more processor time. Both give way to the
+  video.
+- A large model finds a visit later: it needs 6 looks, and while somebody watches, they are twice as
+  far apart.
 - Something that it takes for a cat for long sends one "Cat spotted", and while it stays in view,
   real visits go unannounced. A sleeping cat that it loses for 10 minutes sends a second one, and so
   does a restart with a cat in view. A message that could not be sent is lost. A cat in view for
-  under about 2 seconds is missed.
+  under about 2 seconds may be missed, and with a slow model one that does not stay for two looks.
 - A kept picture's age is told by the time in its name, and a server's clock may jump. Once it is
   ahead by more than the days that pictures are kept, all of them are deleted. Pictures from a time
   when it was ahead stay that much longer. One taken while it was behind, as it may be right after a
   power cut, can be deleted early once it is right. The limits are checked once an hour.
 - A clip needs a connection of about half a megabit per second. The server ends each connection after
   about a minute, and a download that this cuts off is tried once more, from the start.
-- A clip misses about the first 4 seconds of a visit: the looks that start one, and the wait for a
-  keyframe. There is one clip for each visit, however long it lasts, and it may show people. A
-  restart while it is recorded loses it.
+- A clip misses at least about the first 4 seconds of a visit: the looks that start one, and the
+  wait for a keyframe. A slow model makes it miss more. There is one clip for each visit, however
+  long it lasts, and it may show people. A restart while it is recorded loses it.
 - A clip's age is told by the time in its name, so a server's clock that jumps deletes clips early or
   late, as it does pictures.
 - A visit goes on after a restart if its cat was on show less than 10 minutes before. Else it ends with
