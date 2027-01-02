@@ -16,7 +16,7 @@ use kittycam::{
     admin::{self, Command},
     camera::Camera,
     cats::{
-        Cat, Detector,
+        Cat,
         clips::{self, Recorder},
         history::History,
         kept::{self, Keeper},
@@ -213,7 +213,7 @@ impl CameraOptions {
                         let directory = data_dir.join(kept::DIRECTORY);
                         let directory = directory.display();
                         eprintln!("keeping pictures of what it looks at in {directory}");
-                        Keeper::start(data_dir, detector.picture_size(), Arc::new(Moment::now))
+                        Keeper::start(data_dir, Arc::new(Moment::now))
                     });
                     let camera = gstreamer_camera::start_with_cats(
                         source,

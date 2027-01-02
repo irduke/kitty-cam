@@ -14,6 +14,7 @@ pub mod gstreamer_camera;
 mod h264;
 mod headers;
 pub mod https;
+mod jpeg;
 pub mod notifications;
 pub mod notify_command;
 mod outgoing;

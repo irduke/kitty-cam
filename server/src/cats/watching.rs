@@ -15,8 +15,8 @@ use tokio::{
     time::{Instant, sleep_until},
 };
 
-use super::{Cat, Detector, kept::Keeper, lookout::Lookout};
-use crate::{camera::LONGEST_SILENCE, wanted::until_told};
+use super::{Cat, Detector, fit::fit, kept::Keeper, lookout::Lookout};
+use crate::{camera::LONGEST_SILENCE, jpeg::Jpegs, problem_log::ProblemLog, wanted::until_told};
 
 /// How much the detector gives way to the rest of the machine.
 const NICENESS: i32 = 10;
@@ -24,6 +24,8 @@ const NICENESS: i32 = 10;
 /// While no video is wanted, one look in this time is enough, which saves processor time. Of five
 /// pictures a second it takes about two.
 const RESTING_GAP: Duration = Duration::from_millis(400);
+
+const READ_SIZE: usize = 64 * 1024;
 
 /// What the detector is to look at next.
 #[derive(Clone, Default)]
@@ -37,8 +39,6 @@ struct Latest {
 pub struct Watching {
     latest: watch::Sender<Latest>,
     found: watch::Sender<Vec<Cat>>,
-    /// How long each picture is.
-    bytes: usize,
 }
 
 impl Watching {
@@ -50,14 +50,9 @@ impl Watching {
         keeper: Option<Keeper>,
     ) -> Self {
         let latest = watch::Sender::default();
-        let bytes = detector.picture_size().bytes();
         let (pictures, theirs, runtime) = (latest.subscribe(), found.clone(), Handle::current());
         thread::spawn(move || look(detector, pictures, &theirs, keeper, &runtime));
-        Self {
-            latest,
-            found,
-            bytes,
-        }
+        Self { latest, found }
     }
 
     /// Reads pictures from `output` for the detector, which takes the newest whenever it is free,
@@ -94,17 +89,18 @@ impl Watching {
         resting: &watch::Receiver<bool>,
     ) -> Error {
         let mut next_look = Instant::now();
+        let mut jpegs = Jpegs::default();
         loop {
             // All are read, also when not all are looked at, so that the one looked at is new.
-            let mut picture = vec![0; self.bytes];
-            if let Err(problem) = output.read_exact(&mut picture).await {
-                return problem;
-            }
+            let picture = match next_picture(&mut output, &mut jpegs).await {
+                Ok(picture) => picture,
+                Err(problem) => return problem,
+            };
             let now = Instant::now();
             came.send_replace(now);
             if !*resting.borrow() || now >= next_look {
                 next_look = now + RESTING_GAP;
-                let picture = Some(picture.into());
+                let picture = Some(picture);
                 self.latest.send_modify(|latest| latest.picture = picture);
             }
         }
@@ -118,6 +114,22 @@ impl Watching {
     /// Waits until it has.
     pub async fn stopped(&self) {
         self.latest.closed().await;
+    }
+}
+
+async fn next_picture(
+    output: &mut (impl AsyncRead + Unpin),
+    jpegs: &mut Jpegs,
+) -> Result<Bytes, Error> {
+    let mut buffer = vec![0; READ_SIZE];
+    loop {
+        if let Some(picture) = jpegs.next()? {
+            return Ok(picture);
+        }
+        match output.read(&mut buffer).await? {
+            0 => return Err(ErrorKind::UnexpectedEof.into()),
+            length => jpegs.push(&buffer[..length]),
+        }
     }
 }
 
@@ -169,6 +181,8 @@ fn look(
     // On Linux this is for this thread only. Giving way is always allowed.
     let _ = nice(NICENESS);
     let _at_the_end = EmptyAtTheEnd(found);
+    let size = detector.picture_size();
+    let mut unreadable = ProblemLog::default();
     let mut lookout = Lookout::new(detector);
     let mut run = 0;
     while runtime.block_on(pictures.changed()).is_ok() {
@@ -178,8 +192,17 @@ fn look(
             run = given_up;
             lookout.forget_boxes();
         }
-        let cats = lookout.look(&picture);
-        if let Some(keeper) = &mut keeper {
+        let (cats, decoded) = match fit(&picture, size) {
+            Ok(pixels) => {
+                unreadable.solved();
+                (lookout.look(&pixels), true)
+            }
+            Err(problem) => {
+                unreadable.log(format!("cannot read the camera's picture: {problem}"));
+                (lookout.saw_nothing(), false)
+            }
+        };
+        if let Some(keeper) = keeper.as_mut().filter(|_| decoded) {
             // Held while the keeper takes it, which never waits, so that the run cannot be given
             // up meanwhile.
             let latest = pictures.borrow();

@@ -32,3 +32,17 @@ where
         self.0(picture)
     }
 }
+
+/// A JPEG file whose pixel at each place has the red, green and blue that `colour` says.
+#[allow(dead_code, reason = "not every test makes pictures")]
+pub fn jpeg(width: u16, height: u16, colour: impl Fn(u16, u16) -> [u8; 3]) -> Vec<u8> {
+    let pixels: Vec<u8> = (0..height)
+        .flat_map(|y| (0..width).map(move |x| (x, y)))
+        .flat_map(|(x, y)| colour(x, y))
+        .collect();
+    let mut jpeg = vec![];
+    jpeg_encoder::Encoder::new(&mut jpeg, 100)
+        .encode(&pixels, width, height, jpeg_encoder::ColorType::Rgb)
+        .unwrap();
+    jpeg
+}

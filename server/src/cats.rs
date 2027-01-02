@@ -2,6 +2,7 @@
 
 pub mod clips;
 mod files;
+mod fit;
 pub mod history;
 pub mod kept;
 mod lookout;

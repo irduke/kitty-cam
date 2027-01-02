@@ -116,12 +116,11 @@ fn picture_size(model: &InferenceModel) -> Result<PictureSize, Box<dyn Error>> {
         }
     };
     let sides = 1..=LONGEST_SIDE;
-    // GStreamer fills up the rows of any other width.
-    if !sides.contains(&size.width) || !sides.contains(&size.height) || size.width % 4 != 0 {
+    if !sides.contains(&size.width) || !sides.contains(&size.height) {
         let PictureSize { width, height } = size;
         return Err(format!(
-            "the model takes pictures of {width}x{height}, but the width must be a multiple of 4, \
-             and neither side more than {LONGEST_SIDE}"
+            "the model takes pictures of {width}x{height}, but neither side may be more than \
+             {LONGEST_SIDE}"
         )
         .into());
     }
@@ -295,9 +294,9 @@ mod tests {
     fn a_model_for_pictures_that_the_camera_cannot_give_is_refused() {
         let text = complaint(|proto| set_side(proto, 3, 1));
         assert!(text.contains("[1, height, width, 3]"), "{text}");
-        for (side, length) in [(1, 5000), (2, 5000), (2, 414)] {
+        for (side, length) in [(1, 5000), (2, 5000)] {
             let text = complaint(|proto| set_side(proto, side, length));
-            assert!(text.contains("multiple of 4"), "{side} {length}: {text}");
+            assert!(text.contains("more than 4096"), "{side} {length}: {text}");
         }
     }
 

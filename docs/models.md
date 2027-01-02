@@ -36,7 +36,7 @@ Time for a look: 45.2 ms, at most 61.0 ms
   been on show for 10 minutes. The names are those of the first and the last picture with the cat.
 - The time of a picture is in its name. After more than 5 seconds without one, it starts afresh, as
   nobody knows what was to be seen meanwhile. So the pictures kept every 5 minutes never make a visit.
-- Pictures of another size than the model's are scaled. Other files are skipped.
+- The pictures are scaled to the model's size just as the camera's are. Other files are skipped.
 - The pictures are mostly those in which the model of that time saw something. What it missed
   altogether is hardly among them.
 
@@ -53,10 +53,9 @@ as another order of the colours, scaling, filling up, and turning its numbers in
 | **Out** | The first output, `float32 [1, N, 5]`: for each of N boxes its left, top, right and bottom edge, as shares of the picture from 0 to 1, and how likely it is a cat, from 0 to 1. |
 | **Metadata** | `appears_at`, `appears_at_when_turned` and `stays_at`, each above 0 and at most 1. |
 
-- The height and width are fixed in the file, and the camera's pictures come in that size. The width is a
-  multiple of 4, and neither is more than 4096. The camera's picture is 16:9, and is stretched to any
-  other shape.
-- The pictures that are kept have this size too.
+- The height and width are fixed in the file, and neither is more than 4096. kitty-cam scales the
+  camera's pictures to that size, whatever theirs is. The video is 16:9, and is stretched to any other
+  shape. A camera of another shape has black borders, as in the video.
 - Boxes may be in any order, and the same cat may be there several times: of boxes that overlap by more
   than 45%, kitty-cam keeps the likeliest.
 - A box appears at a score of `appears_at`, and stays while the cat scores `stays_at`, which is not

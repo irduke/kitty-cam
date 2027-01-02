@@ -111,8 +111,8 @@ in
       type = lib.types.bool;
       default = false;
       description = ''
-        Whether to keep some of the pictures that cats are looked for in, to test and improve the
-        detector with pictures of your own cats. Kept are those in which it saw something that may
+        Whether to keep some of the pictures that cats are looked for in, in the size that the
+        camera's source gives, to test and improve the detector with pictures of your own cats. Kept are those in which it saw something that may
         be a cat, and while it shows a box around one, and for 10 seconds after, all that it looks
         at, within a limit, and besides one every 5 minutes whatever is in it. None are kept while
         the disk has less than 500 MB free. People may be in the pictures. They are kept for `pictureDays`
@@ -206,8 +206,8 @@ in
         default = "videotestsrc is-live=true ! video/x-raw,width=1280,height=720";
         example = "v4l2src device=/dev/video0 ! image/jpeg,width=1280,height=720 ! jpegdec";
         description = ''
-          Start of a GStreamer pipeline that gives raw video. It is split at spaces, so no value
-          in it can contain one. The build fails if GStreamer cannot read it. It ends up in the Nix
+          Start of a GStreamer pipeline that gives raw video. Pictures that are kept have the size
+          that it gives. It is split at spaces, so no value in it can contain one. The build fails if GStreamer cannot read it. It ends up in the Nix
           store, which every user of the machine can read, so put no password in it. The default is
           a test picture.
         '';

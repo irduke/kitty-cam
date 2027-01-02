@@ -5,9 +5,9 @@ mod watcher;
 
 use std::{
     error::Error,
-    path::Path,
+    path::{Path, PathBuf},
     sync::{
-        Arc,
+        Arc, LazyLock,
         atomic::{AtomicUsize, Ordering},
         mpsc,
     },
@@ -16,8 +16,9 @@ use std::{
 };
 
 use kittycam::{
+    access::Moment,
     camera::{Camera, LiveCamera},
-    cats::{Cat, Sighting},
+    cats::{Cat, Detector, PictureSize, Sighting, Thresholds, kept::Keeper},
     command_camera,
     quality::Quality,
     switch::Switch,
@@ -28,9 +29,20 @@ use tokio::{
     time::{sleep, timeout},
 };
 use video::{film, next, next_within, rest, skip, wait_for};
-use watcher::{PICTURE_SIZE, Watcher};
+use watcher::{PICTURE_SIZE, Watcher, jpeg};
 
 const PICTURE_BYTES: usize = PICTURE_SIZE.bytes();
+
+/// A JPEG file for each character that a test uses, of nothing but grey of that value.
+static GREYS: LazyLock<PathBuf> = LazyLock::new(|| {
+    let directory = Path::new(env!("CARGO_TARGET_TMPDIR")).join("greys");
+    std::fs::create_dir_all(&directory).unwrap();
+    for character in *b"abcdef12" {
+        let file = jpeg(416, 234, |_, _| [character; 3]);
+        std::fs::write(directory.join((character as char).to_string()), file).unwrap();
+    }
+    directory
+});
 
 const CAT: Cat = Cat {
     x: 0.25,
@@ -54,7 +66,7 @@ fn sh(script: &str) -> Vec<String> {
 
 /// Shell that writes a picture of nothing but this character.
 fn picture(character: &str) -> String {
-    format!("head -c {PICTURE_BYTES} /dev/zero | tr '\\0' {character} >&3")
+    format!("cat {}/{character} >&3", GREYS.display())
 }
 
 /// Films in the high quality, and takes about ten pictures a second.
@@ -236,9 +248,10 @@ async fn the_detector_gets_only_whole_pictures_also_after_a_restart() {
     let script = format!(
         "echo run >>{runs}
          run=$(wc -l <{runs})
-         ({picture}; head -c 1000 /dev/zero >&3) &
+         ({picture}; head -c 100 {greys}/1 >&3) &
          exec {film}",
         picture = picture("$run"),
+        greys = GREYS.display(),
         runs = runs.display(),
     );
     let (send, mut looks) = tokio::sync::mpsc::unbounded_channel();
@@ -657,4 +670,142 @@ async fn a_camera_whose_detector_has_crashed_rests() {
     camera.set_watched(Quality::High, true);
     next(&mut camera.watch(Quality::High)).await;
     assert_eq!(lines(&runs), 2, "it had stopped");
+}
+
+/// Sees one cat, around all that is bright in a picture of its size.
+struct Bright(PictureSize);
+
+impl Detector for Bright {
+    fn picture_size(&self) -> PictureSize {
+        self.0
+    }
+
+    fn thresholds(&self) -> Thresholds {
+        Watcher(|_: &[u8]| a_cat()).thresholds()
+    }
+
+    fn sightings(&mut self, picture: &[u8]) -> Result<Vec<Sighting>, Box<dyn Error>> {
+        let PictureSize { width, height } = self.0;
+        assert_eq!(picture.len(), self.0.bytes());
+        let (pixels, _) = picture.as_chunks::<3>();
+        let bright = pixels
+            .iter()
+            .enumerate()
+            .filter(|(_, pixel)| pixel[0] > 127);
+        let places = bright.map(|(index, _)| (index % width, index / width));
+        let (xs, ys): (Vec<_>, Vec<_>) = places.unzip();
+        let (Some(&left), Some(&right)) = (xs.iter().min(), xs.iter().max()) else {
+            return Ok(vec![]);
+        };
+        // Row by row, so the first is at the top.
+        let (top, bottom) = (ys[0], ys[ys.len() - 1]);
+        let share = |place: usize, of: usize| place as f32 / of as f32;
+        let cat = Cat {
+            x: share(left, width),
+            y: share(top, height),
+            width: share(right + 1 - left, width),
+            height: share(bottom + 1 - top, height),
+        };
+        Ok(vec![Sighting { cat, score: 0.9 }])
+    }
+}
+
+/// Any camera goes with any detector: the box is where the thing is in the video.
+#[tokio::test]
+async fn cameras_and_detectors_of_any_size_and_shape_give_a_box_in_the_same_place() {
+    // Where the thing is, in shares of the video, which is 16:9.
+    let cat = Cat {
+        x: 0.25,
+        y: 0.25,
+        width: 0.25,
+        height: 0.5,
+    };
+    // A 16:9 camera fills the video, and a 4:3 one the middle three quarters of its width.
+    for (width, height, left, filled) in [(1280, 720, 0.0, 1.0), (960, 720, 0.125, 0.75)] {
+        let inside = |place: u16, of: u16, from: f32, length: f32| {
+            let share = (f32::from(place) + 0.5) / f32::from(of);
+            share >= from && share < from + length
+        };
+        let picture = jpeg(width, height, |x, y| {
+            let thing = inside(x, width, (cat.x - left) / filled, cat.width / filled)
+                && inside(y, height, cat.y, cat.height);
+            [if thing { 255 } else { 0 }; 3]
+        });
+        for (detector_width, detector_height) in [(416, 234), (100, 160)] {
+            let size = PictureSize {
+                width: detector_width,
+                height: detector_height,
+            };
+            let dir = TempDir::new().unwrap();
+            let file = dir.path().join("picture");
+            std::fs::write(&file, &picture).unwrap();
+            let script = format!(
+                "while cat {} >&3; do sleep 0.1; done & exec {}",
+                file.display(),
+                film()
+            );
+            let (send, mut found) = watch::channel(vec![]);
+            let _camera = command_camera::start_with_cats(
+                sh(&script),
+                Bright(size),
+                send,
+                false,
+                None,
+                Switch::default(),
+            );
+            let shown = timeout(Duration::from_secs(8), found.wait_for(|c| !c.is_empty())).await;
+            let shown = shown.unwrap_or_else(|_| panic!("no box from {width} to {size:?}"));
+            let shown = shown.unwrap()[0];
+            let close = |a: f32, b: f32| (a - b).abs() < 0.02;
+            assert!(
+                close(shown.x, cat.x)
+                    && close(shown.y, cat.y)
+                    && close(shown.width, cat.width)
+                    && close(shown.height, cat.height),
+                "{shown:?} from {width}x{height} to {size:?}"
+            );
+        }
+    }
+}
+
+/// It counts as seeing nothing.
+#[tokio::test]
+async fn a_picture_that_cannot_be_decoded_is_neither_looked_at_nor_kept() {
+    let dir = TempDir::new().unwrap();
+    let good = dir.path().join("good");
+    std::fs::write(&good, jpeg(64, 36, |_, _| [9; 3])).unwrap();
+    // The start and the end of a JPEG file, with nothing in between.
+    let script = format!(
+        "(printf '\\377\\330\\377\\331' >&3; sleep 0.5; cat {good} >&3; sleep 60) &
+         exec {film}",
+        good = good.display(),
+        film = film()
+    );
+    let (send, mut looks) = tokio::sync::mpsc::unbounded_channel();
+    let detector = Watcher(move |picture: &[u8]| {
+        let _ = send.send(picture[0]);
+        a_cat()
+    });
+    let keeper = Keeper::start(dir.path(), Arc::new(Moment::now));
+    let _camera = command_camera::start_with_cats(
+        sh(&script),
+        detector,
+        watch::channel(vec![]).0,
+        false,
+        Some(keeper),
+        Switch::default(),
+    );
+    let first = timeout(Duration::from_secs(8), looks.recv()).await;
+    assert_eq!(first.expect("a look in time"), Some(9));
+    let pictures = dir.path().join("pictures");
+    let kept = || {
+        let files = std::fs::read_dir(&pictures).ok()?;
+        let files: Vec<_> = files.map(|file| file.unwrap().path()).collect();
+        (!files.is_empty()).then_some(files)
+    };
+    wait_for(kept).await;
+    sleep(Duration::from_millis(100)).await;
+    for file in kept().unwrap() {
+        assert!(std::fs::read(file).unwrap() == std::fs::read(&good).unwrap());
+    }
 }

@@ -20,7 +20,7 @@ use tokio::{
     time::{sleep, timeout},
 };
 use video::{film, next, skip, wait_for};
-use watcher::Watcher;
+use watcher::{Watcher, jpeg};
 
 const HOUR: u64 = 60 * 60;
 
@@ -48,8 +48,11 @@ impl Noted {
 
     fn filming(&self) -> Vec<String> {
         let film = film();
+        let picture = self.notes.path().join("picture");
+        fs::write(&picture, jpeg(416, 234, |_, _| [0; 3])).unwrap();
+        let picture = picture.display();
         self.command(&format!(
-            "while head -c 292032 /dev/zero >&3; do sleep 0.1; done & exec {film}"
+            "while cat {picture} >&3; do sleep 0.1; done & exec {film}"
         ))
     }
 

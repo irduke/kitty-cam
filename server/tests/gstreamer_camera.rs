@@ -231,6 +231,61 @@ async fn a_detector_gets_the_whole_picture_in_the_size_that_it_asks_for() {
     );
 }
 
+/// Films `source`, and returns the first picture that the detector gets of it.
+async fn first_picture(source: &str) -> Vec<u8> {
+    small_pictures(source, Rotation::None, 30).await.remove(0).1
+}
+
+/// Boxes are shares of the video, so a camera of another shape has its borders there too.
+#[tokio::test]
+async fn a_detector_sees_a_camera_of_another_shape_with_the_borders_of_the_video() {
+    let white = "videotestsrc is-live=true pattern=white ! video/x-raw,width";
+    let (narrow, wide) = (
+        format!("{white}=640,height=480"),
+        format!("{white}=1920,height=720"),
+    );
+    let (narrow, wide) = join!(first_picture(&narrow), first_picture(&wide));
+    let at = |picture: &[u8], x: usize, y: usize| picture[(y * 416 + x) * 3];
+    // 4:3 fills three quarters of the width: from 52 to 364.
+    for (x, white) in [
+        (0, false),
+        (48, false),
+        (56, true),
+        (360, true),
+        (415, false),
+    ] {
+        let value = at(&narrow, x, 117);
+        assert_eq!(value > 200, white, "narrow at {x}: {value}");
+        assert!(white || value < 20, "black at {x}: {value}");
+    }
+    // 8:3 fills two thirds of the height: from 39 to 195.
+    for (y, white) in [
+        (0, false),
+        (35, false),
+        (43, true),
+        (191, true),
+        (233, false),
+    ] {
+        let value = at(&wide, 208, y);
+        assert_eq!(value > 200, white, "wide at {y}: {value}");
+        assert!(white || value < 20, "black at {y}: {value}");
+    }
+}
+
+/// A camera's video has a narrower range than a JPEG file.
+#[tokio::test]
+async fn black_and_white_reach_the_detector_as_black_and_white() {
+    let camera = "videotestsrc is-live=true pattern";
+    let shape = "video/x-raw,format=NV12,width=1280,height=720";
+    let (black, white) = (
+        format!("{camera}=black ! {shape}"),
+        format!("{camera}=white ! {shape}"),
+    );
+    let (black, white) = join!(first_picture(&black), first_picture(&white));
+    assert!(black.iter().all(|&value| value < 5), "{}", black[0]);
+    assert!(white.iter().all(|&value| value > 250), "{}", white[0]);
+}
+
 #[tokio::test]
 async fn cats_are_looked_for_about_five_times_a_second() {
     // A camera that films only twice a second gives all it has.

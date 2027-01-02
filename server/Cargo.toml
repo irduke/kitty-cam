@@ -15,6 +15,7 @@ base64ct = { version = "1.8.3", features = ["alloc"] }
 bytes = "1.12.2"
 clap = { version = "4.6.10", features = ["derive", "env"] }
 command-fds = { version = "0.3.4", features = ["tokio"] }
+fast_image_resize = "6.2.0"
 futures-util = { version = "0.3.34", default-features = false, features = ["alloc"] }
 getrandom = "0.4.4"
 http-body-util = "0.1.5"
@@ -24,7 +25,6 @@ hyper-util = { version = "0.1.22", default-features = false, features = ["client
 if-addrs = "0.16.0"
 igd-next = { version = "0.18.0", default-features = false, features = ["aio_tokio"] }
 image = { version = "0.25.10", default-features = false, features = ["jpeg"] }
-jpeg-encoder = "0.7.1"
 mp4-atom = "0.18"
 qrcode = { version = "0.15.0", default-features = false }
 rust-embed = { version = "8.14.0", features = ["mime-guess"] }
@@ -48,6 +48,7 @@ webpki-roots = "1.0.12"
 [dev-dependencies]
 hyper = { version = "1", default-features = false, features = ["client", "http2"] }
 hyper-rustls = { version = "0.27.11", default-features = false, features = ["http2"] }
+jpeg-encoder = "0.7.1"
 passkey = "0.6.0"
 # Browsers send bytes as base64.
 passkey-types = { version = "0.6.1", features = ["serialize_bytes_as_base64_string"] }
