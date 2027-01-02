@@ -1,10 +1,12 @@
+import { closeOnSwipeDown, straightDown } from './swipe-down';
+
 export interface Sheet {
   /** Shows the sheet, in the place of any other. */
   open(): void;
   close(): void;
 }
 
-/** Makes `dialog` a sheet at the bottom, with the cat peeking over its edge. */
+/** Makes `dialog` a sheet at the bottom, with the cat peeking over its edge. A swipe down closes it. */
 export function createSheet(dialog: HTMLDialogElement): Sheet {
   const close = () => dialog.close();
   dialog.prepend(document.querySelector<HTMLTemplateElement>('#peek')!.content.cloneNode(true));
@@ -13,6 +15,7 @@ export function createSheet(dialog: HTMLDialogElement): Sheet {
   dialog.addEventListener('click', ({ target }) => {
     if (target === dialog) close();
   });
+  closeOnSwipeDown(dialog, close, straightDown);
 
   return {
     open() {
