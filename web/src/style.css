@@ -322,6 +322,8 @@ body:has(.sheet[open]) #cat { visibility: hidden; }
 .sheet[open] { display: flex; }
 
 .sheet::backdrop { background: rgb(0 0 0 / 0.4); }
+.sheet[data-pulled] { will-change: transform; }
+.sheet[data-closing] * { pointer-events: none; } /* Else a tap would play a clip or turn a switch. */
 
 /* On its way out. No tap is meant for it any more. */
 .sheet:not([open]),
@@ -576,6 +578,13 @@ body:has(.sheet[open]) #cat { visibility: hidden; }
 
 #clips::backdrop { background: #000; }
 
+/* A finger can pull the clips down, which shows the visits behind. */
+#clips,
+#clips * { touch-action: none; }
+#clips[data-pulled] { border-radius: 24px; will-change: transform; }
+#clips[data-pulled]::backdrop { background: none; }
+#clips[data-closing] * { pointer-events: none; } /* Else a tap would start another clip. */
+
 /* The halves that a tap goes back or on with. */
 #clips .back,
 #clips .onward {
@@ -807,6 +816,7 @@ main:not([data-state='live']) ~ #controls:not([hidden]) { opacity: 1; }
   .sheet:not([open])::backdrop { background: transparent; }
   .peek { animation: peek 0.45s 0.25s cubic-bezier(0.3, 1.4, 0.5, 1) backwards; }
   .toggle::after { transition: translate 0.2s; }
+  #clips { transition: border-radius 0.2s; }
   #clips .bars span span { transition: scale 0.25s linear; }
   #clips .notice:not(:empty) { animation: appear 0.2s 0.2s backwards; }
   #visits rect.ongoing,
