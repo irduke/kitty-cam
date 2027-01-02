@@ -74,6 +74,7 @@ body:has(#controls:not([hidden])) main:not([data-state='off'], [data-state='waki
 
 #cat {
   justify-self: center;
+  overflow: visible; /* Its ears rise a little as it breathes. */
   width: 96px;
 }
 
