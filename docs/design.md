@@ -95,7 +95,8 @@ between phone and server, and no cloud software handles it.
 - **Cat spotted (13).** With `all-day`, the server turns what the detector sees into visits.
   One starts when a cat has been on show for 8 looks in a row, more than a single glimpse stays for,
   and sends every phone with notifications on a "Cat spotted". It ends once no cat has been on show
-  for 10 minutes. The server's own messages do not count against the limit of `helpers`. The
+  for 10 minutes. When the cat was last on show is saved every minute, so that the visit lasts through
+  a restart. The server's own messages do not count against the limit of `helpers`. The
   start and end of each visit are logged.
 - **Wrap-up (14).** The start and end of each visit are kept in a file for 14 days, without pictures,
   and the app lists the last 7. `kittycam wrap-up` sends one notification about the visits that none has
@@ -194,8 +195,9 @@ between phone and server, and no cloud software handles it.
   restart while it is recorded loses it.
 - A clip's age is told by the time in its name, so a server's clock that jumps deletes clips early or
   late, as it does pictures.
-- A restart ends a visit, with a length up to a minute short, and a cat still in view then counts as a
-  second one. A visit that goes on during a wrap-up is told of only then, with its length so far.
+- A visit goes on after a restart if its cat was on show less than 10 minutes before. Else it ends with
+  a length up to a minute short, and a cat still in view then counts as a second one. A visit that goes
+  on during a wrap-up is told of only then, with its length so far.
 - While a wrap-up is on its way, `pair`, `phones` and `revoke` wait for it, at most about 10 seconds.
 - A notification that Apple took may still not arrive, and the server does not learn of it. Apple
   keeps it for an hour for a phone that it cannot reach, and the server does not send it again.

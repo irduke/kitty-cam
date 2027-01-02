@@ -33,15 +33,16 @@ enum Visit {
 }
 
 /// Sends a notification for each visit in what `cats` hears, keeps the visit in `history`, has
-/// `recorder` keep a clip of its start, if there is one, and logs when each starts and ends. Goes on
-/// until the sender of `cats` is gone.
+/// `recorder` keep a clip of its start, if there is one, and logs when each starts and ends. A visit
+/// that a restart cut short goes on. Returns once the sender of `cats` is gone.
 pub async fn announce(
     cats: watch::Receiver<Vec<Cat>>,
     notifier: Notifier,
     history: History,
     recorder: Option<Recorder>,
 ) {
-    follow(cats, |visit, since_the_cat| {
+    let cut_short = history.resume(GONE_AFTER);
+    follow(cats, cut_short, |visit, since_the_cat| {
         match visit {
             Visit::Started => {
                 let start = history.started();
@@ -119,10 +120,19 @@ impl Visits {
 }
 
 /// Reports the visits in what `cats` hears after every look, until its sender is gone. With each
-/// comes how long ago the cat was last on show.
-async fn follow(mut cats: watch::Receiver<Vec<Cat>>, mut report: impl FnMut(Visit, Duration)) {
-    let began = Instant::now();
-    let mut visits = Visits::default();
+/// comes how long ago the cat was last on show. Starts with a visit that goes on if `cut_short` says
+/// how long ago its cat was on show.
+async fn follow(
+    mut cats: watch::Receiver<Vec<Cat>>,
+    cut_short: Option<Duration>,
+    mut report: impl FnMut(Visit, Duration),
+) {
+    let began = Instant::now() - cut_short.unwrap_or_default();
+    let mut visits = Visits {
+        is_ongoing: cut_short.is_some(),
+        gone_since: cut_short.map(|_| Duration::ZERO),
+        ..Visits::default()
+    };
     let mut noted = Duration::ZERO;
     loop {
         let look = match visits.over_at() {
@@ -179,7 +189,7 @@ mod tests {
         fn new() -> Self {
             let (looks, cats) = watch::channel(vec![]);
             let (report, visits) = mpsc::unbounded_channel();
-            tokio::spawn(follow(cats, move |visit, _| {
+            tokio::spawn(follow(cats, None, move |visit, _| {
                 if visit != Visit::GoesOn {
                     let _ = report.send(visit);
                 }
@@ -345,6 +355,52 @@ mod tests {
         let cut_short = &History::open(data.path(), clock).recent()[0];
         let length = cut_short.end.expect("a known end") - cut_short.start;
         assert!((4 * 60..=5 * 60).contains(&length), "{length} s");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_visit_goes_on_after_a_restart_and_ends_when_the_cat_has_gone() {
+        for cat_is_still_there in [true, false] {
+            let data = TempDir::new().unwrap();
+            let began = Moment::now();
+            let paused = Instant::now();
+            let clock: Clock = Arc::new(move || {
+                let mut now = began;
+                now += paused.elapsed();
+                now
+            });
+            let origin = "http://localhost:8080".parse().unwrap();
+            let access = Access::open(data.path(), &origin, clock.clone()).unwrap();
+            let notifier = Notifier::open(data.path(), access);
+            let before = History::open(data.path(), clock.clone());
+            let start = before.started();
+            sleep(5 * MINUTE).await;
+            before.seen();
+            let mut end = start + 5 * 60;
+            before.save();
+            sleep(2 * MINUTE).await;
+
+            let history = History::open(data.path(), clock);
+            let (looks, cats) = watch::channel(vec![]);
+            tokio::spawn(announce(cats, notifier, history.clone(), None));
+            looks.send(vec![]).unwrap();
+            sleep(MINUTE).await;
+            if cat_is_still_there {
+                for _ in 0..20 {
+                    looks.send(vec![CAT]).unwrap();
+                    sleep(Duration::from_millis(200)).await;
+                }
+                looks.send(vec![]).unwrap();
+                end = start + 8 * 60 + 4;
+            }
+            sleep(6 * MINUTE).await;
+            assert!(history.recent()[0].is_ongoing, "not gone for 10 minutes");
+            sleep(5 * MINUTE).await;
+            let visits = history.recent();
+            assert_eq!(visits.len(), 1, "it is the same visit");
+            assert_eq!(visits[0].start, start);
+            let ended = visits[0].end.expect("it is over");
+            assert!(ended.abs_diff(end) <= 1, "{ended} instead of {end}");
+        }
     }
 
     #[tokio::test(start_paused = true)]

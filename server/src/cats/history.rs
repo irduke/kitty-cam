@@ -100,6 +100,21 @@ impl History {
         start
     }
 
+    /// Goes on with the latest visit if its cat was on show less than `gone_after` ago: only a
+    /// restart can have cut that one short. Returns how long ago that was.
+    pub(super) fn resume(&self, gone_after: Duration) -> Option<Duration> {
+        let now = self.now();
+        let mut state = self.state();
+        let latest = state.visits.iter().max_by_key(|visit| visit.start)?;
+        // None if the clock was set back, as nobody knows then how long ago it was.
+        let ago = Duration::from_secs(now.checked_sub(latest.end?)?);
+        if ago >= gone_after {
+            return None;
+        }
+        state.ongoing = Some(latest.start);
+        Some(ago)
+    }
+
     /// Where the visits are kept, and what else belongs to them.
     pub(crate) fn data_dir(&self) -> &Path {
         &self.data_dir
@@ -308,6 +323,28 @@ mod tests {
             home.history().recent(),
             [cut_short, over(NOON, NOON + 5 * 60)]
         );
+    }
+
+    #[test]
+    fn only_a_visit_whose_cat_was_just_on_show_goes_on_after_a_restart() {
+        let home = Home::new();
+        assert_eq!(home.history().resume(10 * MINUTE), None, "no visit yet");
+        let history = home.history();
+        history.started();
+        home.wait(5 * MINUTE);
+        history.seen();
+        history.save();
+
+        home.set_clock(NOON + 60);
+        assert_eq!(home.history().resume(10 * MINUTE), None, "a clock set back");
+        home.set_clock(NOON + 14 * 60);
+        let history = home.history();
+        assert_eq!(history.resume(10 * MINUTE), Some(9 * MINUTE));
+        assert!(history.recent()[0].is_ongoing);
+        home.set_clock(NOON + 15 * 60);
+        let history = home.history();
+        assert_eq!(history.resume(10 * MINUTE), None, "gone for too long");
+        assert_eq!(history.recent(), [over(NOON, NOON + 5 * 60)]);
     }
 
     #[test]
