@@ -1,5 +1,6 @@
 //! The HTTP API described in `api/openapi.yaml`.
 
+mod camera;
 mod notifications;
 mod passkeys;
 mod session_cookie;
@@ -50,6 +51,7 @@ pub fn routes(
     Router::new()
         .route("/api/status", get(status))
         .route("/api/stream", post(stream))
+        .route("/api/camera", put(camera::switch))
         .route("/api/pairing/start", post(passkeys::start_pairing))
         .route("/api/pairing/finish", post(passkeys::finish_pairing))
         .route("/api/login/start", post(passkeys::start_login))
@@ -130,6 +132,7 @@ impl From<CannotWatch> for StatusCode {
         match reason {
             CannotWatch::UnusableOffer => Self::BAD_REQUEST,
             CannotWatch::NotAllowed => Self::UNAUTHORIZED,
+            CannotWatch::Off => Self::CONFLICT,
             CannotWatch::NoRoom | CannotWatch::CameraStopped => Self::SERVICE_UNAVAILABLE,
         }
     }

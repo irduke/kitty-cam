@@ -6,7 +6,7 @@ use std::{
     fs::{self, File},
     io::{BufRead, BufReader, Read, Write},
     net::Shutdown,
-    os::unix::net::UnixStream,
+    os::unix::{fs::PermissionsExt, net::UnixStream},
     path::Path,
     process::{Child, Command, Output, Stdio},
     thread::sleep,
@@ -450,4 +450,40 @@ fn a_model_can_be_tried_on_kept_pictures_without_the_service() {
     let output = kittycam(dir.path(), &["try", "--model", &no_model, pictures]);
     assert!(!output.status.success());
     assert!(output.stdout.is_empty(), "{output:?}");
+}
+
+#[test]
+fn a_camera_that_was_left_off_is_not_opened_at_the_start() {
+    let dir = TempDir::new().unwrap();
+    let (data, notes) = (dir.path().join("data"), dir.path().join("runs"));
+    // Stands in for GStreamer, and notes that it ran.
+    let gstreamer = dir.path().join("gst-launch-1.0");
+    let script = format!("#!/bin/sh\necho run >>{}\nexec sleep 60\n", notes.display());
+    fs::write(&gstreamer, script).unwrap();
+    fs::set_permissions(&gstreamer, fs::Permissions::from_mode(0o755)).unwrap();
+    let path = std::env::var("PATH").unwrap();
+    let start = || {
+        let mut command = program();
+        command
+            .env("PATH", format!("{}:{path}", dir.path().display()))
+            .env("KITTYCAM_CAMERA", "videotestsrc");
+        Service::start_command(command, &data, Stdio::null(), Stdio::inherit())
+    };
+    fs::create_dir(&data).unwrap();
+    fs::write(data.join("camera-off"), "").unwrap();
+
+    let service = start();
+    sleep(Duration::from_millis(500));
+    assert!(!notes.exists(), "it was opened");
+    drop(service);
+
+    fs::remove_file(data.join("camera-off")).unwrap();
+    let _service = start();
+    for _ in 0..100 {
+        if notes.exists() {
+            return;
+        }
+        sleep(Duration::from_millis(50));
+    }
+    panic!("a camera that is on is opened at the start");
 }

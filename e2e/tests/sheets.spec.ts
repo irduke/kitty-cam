@@ -91,3 +91,26 @@ test('a swipe down scrolls the visits back to the top, and only from there close
   await swipes(page, { from: header, y: 200, rests: true });
   await expect(sheet).toBeHidden();
 });
+
+test('a sheet that was swiped away does not show again as it closes', async ({ phone: { page } }) => {
+  await openSettings(page);
+  const from = await middleOf(page.getByRole('switch', { name: 'Data saver' }));
+  const seen = await settingsSheet(page).evaluateHandle((sheet: HTMLDialogElement) => {
+    const seen: number[] = [];
+    const look = () => {
+      if (!sheet.open && sheet.checkVisibility({ visibilityProperty: true, opacityProperty: true })) {
+        seen.push(sheet.getBoundingClientRect().y);
+      }
+      requestAnimationFrame(look);
+    };
+    look();
+    return seen;
+  });
+  await swipes(page, { from, y: 150, rests: true });
+  await expect(settingsSheet(page)).toBeHidden();
+  await page.waitForTimeout(400); // Longer than a sheet takes to fade.
+  expect(await seen.evaluate((seen) => seen)).toEqual([]);
+
+  await openSettings(page);
+  await expect(page.getByRole('switch', { name: 'Data saver' })).toBeVisible();
+});

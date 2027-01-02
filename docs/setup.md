@@ -205,6 +205,15 @@ directory.
 
 What to do with them is in [Models that find cats](models.md).
 
+## Turn the camera off
+In the app, tap Settings and turn Camera off. It is off for every phone, and stays off after a restart
+or a power cut, until somebody taps Turn on, or turns Camera on again in Settings. Meanwhile the
+camera is not opened, nothing looks for cats, no cat is reported or recorded, and `kittycam film`
+says that the camera is off.
+
+This is a switch in the software, not in the camera: whoever is root on the server can still film with
+it. To be sure that nothing can, unplug or cover the camera.
+
 ## Every day
 | To | Run on the server |
 |---|---|
@@ -248,6 +257,12 @@ Automated tests cannot cover these.
 - [ ] After an update of the server, leaving the app and coming back loads the new version
 - [ ] After pulling the server's power, it all comes back within a few minutes
 - [ ] After revoking a phone, its video stops at once
+- [ ] Turning Camera off on one phone stops the video on another at once, and the camera's own light,
+      if it has one, goes out. Turning it on brings the video back
+- [ ] On the phone that turns it off, the picture, not a black box, shrinks into the cat's eye while
+      Settings fades away, and it grows out of the eye again. The other phone says "Camera is off"
+      without "Reconnecting…" first
+- [ ] With Camera off, after pulling the server's power, it is still off and the light stays out
 - [ ] With no phone paired and no live code, the router lists no open kitty-cam port
 - [ ] Settings in the Home Screen app has Notifications, and turning it on there makes iOS ask to allow
       them

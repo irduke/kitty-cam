@@ -173,6 +173,7 @@ mod tests {
     use crate::{
         access::{Access, Clock, Moment},
         cats::{clips, history::Recent},
+        switch::Switch,
         test_pattern::{self, CAT},
         viewers::Viewers,
     };
@@ -411,7 +412,7 @@ mod tests {
         let access = Access::open(data.path(), &origin, clock.clone()).unwrap();
         let notifier = Notifier::open(data.path(), access);
         let history = History::open(data.path(), clock);
-        let camera = Arc::new(test_pattern::start());
+        let camera = Arc::new(test_pattern::start(Switch::default()));
         let (looks, cats) = watch::channel(vec![]);
         let address = "127.0.0.1:0".parse().unwrap();
         let viewers = Viewers::bind(address, camera.clone(), cats.clone());

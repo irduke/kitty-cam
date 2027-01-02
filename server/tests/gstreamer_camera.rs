@@ -13,6 +13,7 @@ use kittycam::{
     cats::{Cat, Detector, PictureSize, Sighting, Thresholds},
     gstreamer_camera::{self, Rotation, Source},
     quality::Quality,
+    switch::Switch,
 };
 use tokio::{
     join,
@@ -48,7 +49,12 @@ async fn film(
     rotation: Rotation,
     frame_rate: u32,
 ) -> [(&'static str, Vec<Frame>); 2] {
-    let camera = gstreamer_camera::start(source.parse().unwrap(), rotation, frame_rate);
+    let camera = gstreamer_camera::start(
+        source.parse().unwrap(),
+        rotation,
+        frame_rate,
+        Switch::default(),
+    );
     let (high, low) = join!(
         two_groups(&camera, Quality::High),
         two_groups(&camera, Quality::Low)
@@ -131,7 +137,14 @@ async fn small_pictures(
     let source = source.parse().unwrap();
     let found = watch::Sender::new(vec![]);
     let _camera = gstreamer_camera::start_with_cats(
-        source, rotation, frame_rate, detector, found, false, None,
+        source,
+        rotation,
+        frame_rate,
+        detector,
+        found,
+        false,
+        None,
+        Switch::default(),
     );
     let mut first = vec![];
     while first.len() < 6 {
@@ -207,6 +220,7 @@ async fn a_detector_gets_the_whole_picture_in_the_size_that_it_asks_for() {
         watch::Sender::new(vec![]),
         false,
         None,
+        Switch::default(),
     );
     let picture = timeout(Duration::from_secs(30), pictures.recv()).await;
     let picture = picture.expect("a picture in time").unwrap();
@@ -256,6 +270,7 @@ async fn the_detector_gets_the_same_pictures_about_twice_a_second_while_nobody_w
         watch::Sender::new(vec![]),
         true,
         None,
+        Switch::default(),
     );
     let mut take = async || {
         let picture = timeout(Duration::from_secs(30), pictures.recv()).await;
@@ -327,6 +342,7 @@ async fn no_old_picture_is_shown_after_a_long_wait() {
         watch::Sender::new(vec![]),
         true,
         None,
+        Switch::default(),
     );
     camera.set_watched(Quality::Low, true);
     for quality in [Quality::High, Quality::Low] {

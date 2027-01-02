@@ -10,7 +10,7 @@ use crate::{
     command_socket::{self, Reply},
     problem_log::write_line,
     shared_socket::{self, ROOT, user_name},
-    viewers::Viewers,
+    viewers::{CannotWatch, Viewers},
 };
 
 const SOCKET: &str = "film.sock";
@@ -64,7 +64,10 @@ impl Desk {
         }
         let time = Duration::from_secs(u64::from(minutes) * 60);
         let filming = self.viewers.film(time).await;
-        filming.map_err(|_| "The camera has stopped.".to_owned())?;
+        filming.map_err(|reason| match reason {
+            CannotWatch::Off => "The camera is turned off. Turn it on in the app.".to_owned(),
+            _ => "The camera has stopped.".to_owned(),
+        })?;
         let sender = user_name(uid);
         write_line(
             io::stdout(),

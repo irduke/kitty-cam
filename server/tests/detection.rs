@@ -20,6 +20,7 @@ use kittycam::{
     cats::{Cat, Sighting},
     command_camera,
     quality::Quality,
+    switch::Switch,
 };
 use tempfile::TempDir;
 use tokio::{
@@ -85,8 +86,14 @@ async fn cats_are_looked_for_until_the_camera_rests() {
         })
     };
     let (send, mut found) = watch::channel(vec![]);
-    let camera =
-        command_camera::start_with_cats(film_and_take_pictures(), detector, send, false, None);
+    let camera = command_camera::start_with_cats(
+        film_and_take_pictures(),
+        detector,
+        send,
+        false,
+        None,
+        Switch::default(),
+    );
     shows(&mut found, &[CAT]).await;
 
     rest(&camera).await;
@@ -109,8 +116,14 @@ async fn a_cat_found_after_the_camera_went_to_rest_is_not_shown() {
         a_cat()
     });
     let (send, found) = watch::channel(vec![]);
-    let camera =
-        command_camera::start_with_cats(film_and_take_pictures(), detector, send, false, None);
+    let camera = command_camera::start_with_cats(
+        film_and_take_pictures(),
+        detector,
+        send,
+        false,
+        None,
+        Switch::default(),
+    );
     let look = timeout(Duration::from_secs(8), started.recv()).await;
     look.expect("it looks").unwrap();
     rest(&camera).await;
@@ -154,7 +167,14 @@ async fn trouble_does_not_disturb_the_video(trouble: fn() -> Seen, returns: bool
         if looks == 1 { a_cat() } else { trouble() }
     });
     let (send, mut found) = watch::channel(vec![]);
-    let camera = command_camera::start_with_cats(sh(&script), detector, send, false, None);
+    let camera = command_camera::start_with_cats(
+        sh(&script),
+        detector,
+        send,
+        false,
+        None,
+        Switch::default(),
+    );
     camera.set_watched(Quality::Low, true);
     shows(&mut found, &[CAT]).await;
     if returns {
@@ -189,7 +209,14 @@ async fn a_slow_detector_looks_at_the_newest_picture_next() {
         a_cat()
     });
     let found = watch::Sender::new(vec![]);
-    let _camera = command_camera::start_with_cats(sh(&script), detector, found, false, None);
+    let _camera = command_camera::start_with_cats(
+        sh(&script),
+        detector,
+        found,
+        false,
+        None,
+        Switch::default(),
+    );
     wait_for(|| (lines(&taken) == 6).then_some(())).await;
     sleep(Duration::from_millis(500)).await; // The end of the last one may still be in the pipe.
     drop(go_on);
@@ -220,7 +247,14 @@ async fn the_detector_gets_only_whole_pictures_also_after_a_restart() {
         a_cat()
     });
     let found = watch::Sender::new(vec![]);
-    let _camera = command_camera::start_with_cats(sh(&script), detector, found, false, None);
+    let _camera = command_camera::start_with_cats(
+        sh(&script),
+        detector,
+        found,
+        false,
+        None,
+        Switch::default(),
+    );
     for run in *b"12" {
         let picture = timeout(Duration::from_secs(8), looks.recv()).await;
         let picture = picture.expect("a picture in time").unwrap();
@@ -241,7 +275,14 @@ async fn a_command_without_pictures_films_on() {
         );
         let detector = Watcher(|_: &[u8]| panic!("there are no pictures"));
         let found = watch::Sender::new(vec![]);
-        let camera = command_camera::start_with_cats(sh(&script), detector, found, false, None);
+        let camera = command_camera::start_with_cats(
+            sh(&script),
+            detector,
+            found,
+            false,
+            None,
+            Switch::default(),
+        );
         (runs, camera)
     };
     let (silent, closed) = (start("silent", ""), start("closed", "3>&-"));
@@ -270,8 +311,15 @@ async fn a_command_has_a_place_for_pictures_only_when_cats_are_looked_for() {
     let detector = Watcher(|_: &[u8]| a_cat());
     let found = watch::Sender::new(vec![]);
     let _cameras = (
-        command_camera::start(script(&plain)),
-        command_camera::start_with_cats(script(&with_cats), detector, found, false, None),
+        command_camera::start(script(&plain), Switch::default()),
+        command_camera::start_with_cats(
+            script(&with_cats),
+            detector,
+            found,
+            false,
+            None,
+            Switch::default(),
+        ),
     );
     for (notes, expected) in [(plain, "no\n"), (with_cats, "yes\n")] {
         let answer = || {
@@ -291,8 +339,14 @@ async fn the_detector_gives_way_to_everything_else() {
         a_cat()
     });
     let found = watch::Sender::new(vec![]);
-    let _camera =
-        command_camera::start_with_cats(film_and_take_pictures(), detector, found, false, None);
+    let _camera = command_camera::start_with_cats(
+        film_and_take_pictures(),
+        detector,
+        found,
+        false,
+        None,
+        Switch::default(),
+    );
     let stat = timeout(Duration::from_secs(8), priorities.recv()).await;
     let stat = stat.expect("a look in time").unwrap();
     // After the name in brackets, which can be anything, it is the 17th.
@@ -326,7 +380,14 @@ async fn a_box_survives_a_missed_look_at_any_pace() {
         if count == 1 { a_cat() } else { Ok(vec![]) }
     });
     let (send, mut found) = watch::channel(vec![]);
-    let _camera = command_camera::start_with_cats(sh(&script), detector, send, false, None);
+    let _camera = command_camera::start_with_cats(
+        sh(&script),
+        detector,
+        send,
+        false,
+        None,
+        Switch::default(),
+    );
     shows(&mut found, &[CAT]).await;
     for _ in 0..2 {
         timeout(Duration::from_secs(8), looks.recv()).await.unwrap();
@@ -358,7 +419,14 @@ async fn a_box_from_an_earlier_run_does_not_come_back() {
         })
     };
     let (send, mut found) = watch::channel(vec![]);
-    let camera = command_camera::start_with_cats(sh(&script), detector, send, false, None);
+    let camera = command_camera::start_with_cats(
+        sh(&script),
+        detector,
+        send,
+        false,
+        None,
+        Switch::default(),
+    );
     shows(&mut found, &[CAT]).await;
 
     rest(&camera).await;
@@ -376,7 +444,8 @@ async fn a_box_from_an_earlier_run_does_not_come_back() {
 fn look_all_day(script: &str) -> (LiveCamera, Receiver<Vec<Cat>>) {
     let (send, found) = watch::channel(vec![]);
     let detector = Watcher(|_: &[u8]| a_cat());
-    let camera = command_camera::start_with_cats(sh(script), detector, send, true, None);
+    let camera =
+        command_camera::start_with_cats(sh(script), detector, send, true, None, Switch::default());
     (camera, found)
 }
 
@@ -428,7 +497,8 @@ async fn about_two_looks_a_second_are_taken_while_nobody_watches() {
     };
     let command = film_and_take_pictures();
     let found = watch::Sender::new(vec![]);
-    let camera = command_camera::start_with_cats(command, detector, found, true, None);
+    let camera =
+        command_camera::start_with_cats(command, detector, found, true, None, Switch::default());
     next(&mut camera.watch(Quality::High)).await;
     let watched = looks_in_three_seconds().await;
     assert!(watched > 15, "{watched} while somebody watches");
@@ -573,7 +643,14 @@ async fn a_camera_whose_detector_has_crashed_rests() {
     );
     let detector = Watcher(|_: &[u8]| panic!("on purpose"));
     let found = watch::Sender::new(vec![]);
-    let camera = command_camera::start_with_cats(sh(&script), detector, found, true, None);
+    let camera = command_camera::start_with_cats(
+        sh(&script),
+        detector,
+        found,
+        true,
+        None,
+        Switch::default(),
+    );
     next(&mut camera.watch(Quality::High)).await;
     rest(&camera).await;
     sleep(Duration::from_millis(300)).await;
