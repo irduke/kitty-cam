@@ -8,9 +8,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use kittycam::camera::Stills;
 use kittycam::{
-    camera::{Camera, Frame},
+    camera::{Camera, Frame, Stills},
     cats::{Cat, Detector, PictureSize, Sighting, Thresholds},
     gstreamer_camera::{self, Rotation, Source},
     quality::Quality,
@@ -438,4 +437,29 @@ async fn no_old_picture_is_shown_after_a_long_wait() {
         }
     };
     join!(see(Quality::High), see(Quality::Low));
+}
+
+/// As cameras that send JPEG files over HTTP do. Without a rate, GStreamer limits nothing.
+#[tokio::test]
+async fn a_camera_that_does_not_say_its_rate_gives_no_more_stills_than_another() {
+    let source = "videotestsrc is-live=true ! video/x-raw,width=1280,height=720,framerate=30/1 \
+                  ! jpegenc ! multipartmux ! multipartdemux ! jpegdec";
+    let (_camera, mut stills) = gstreamer_camera::start(
+        source.parse().unwrap(),
+        Rotation::None,
+        30,
+        Stills::WhileFilming,
+        Switch::default(),
+    );
+    let first = timeout(Duration::from_secs(30), stills.changed()).await;
+    first.expect("a still in time").unwrap();
+    let mut count = 0;
+    let _ = timeout(Duration::from_secs(3), async {
+        while stills.changed().await.is_ok() {
+            count += 1;
+        }
+    })
+    .await;
+    // Five a second. A busy machine may catch up a little.
+    assert!((5..25).contains(&count), "{count} in 3 seconds");
 }

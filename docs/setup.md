@@ -181,7 +181,7 @@ that the camera's source gives, in `/var/lib/kittycam/pictures`, named by the ti
 since 1970 and `-cat` or `-random`, and only kitty-cam and root can read them. People are easier to
 recognise in them than in the small pictures that the model sees.
 
-A picture takes about 150 to 200 KB at 1280x720, and 350 to 550 KB at 2304x1296. It depends on what
+A picture takes about 100 to 250 KB at 1280x720, and 250 to 700 KB at 2304x1296. It depends on what
 is in it.
 
 They are deleted after 3 days, and the oldest earlier once all take more than 2 GB. To change that:

@@ -7,9 +7,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use kittycam::camera::Stills;
 use kittycam::{
-    camera::{Camera, Frame},
+    camera::{Camera, Frame, Stills},
     gstreamer_camera::{self, Rotation},
     quality::Quality,
     switch::Switch,

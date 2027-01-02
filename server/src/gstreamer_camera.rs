@@ -78,8 +78,8 @@ fn flip(rotation: Rotation) -> &'static str {
 }
 
 /// One more branch, for still pictures: JPEG files in the size that the source gives, five a second
-/// at most. They hold the full range of values, which video mostly does not. Their planes are in the
-/// order that GStreamer does not give, as it would otherwise leave the range as it is.
+/// at most. They hold the full range of values, which video mostly does not. Their planes are in an
+/// order that cameras hardly ever give, as GStreamer would otherwise leave the range as it is.
 fn still_pictures(rotation: Rotation) -> String {
     format!(
         "{branch} ! videorate drop-only=true max-rate=5 ! videoconvert \
@@ -110,7 +110,7 @@ fn both_qualities(rotation: Rotation, frame_rate: u32) -> String {
         )
     };
     format!(
-        "! tee name=camera ! videorate ! videoscale ! videoconvert ! {flip} \
+        "! videorate ! tee name=camera ! videoscale ! videoconvert ! {flip} \
          ! {large} ! tee name=both \
          {branch} ! {high} \
          {branch} ! videoscale ! {small} ! {low}",

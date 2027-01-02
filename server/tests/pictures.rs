@@ -15,10 +15,9 @@ use std::{
     time::Duration,
 };
 
-use kittycam::camera::Stills;
 use kittycam::{
     access::Moment,
-    camera::Camera,
+    camera::{Camera, Stills},
     cats::{PictureSize, Sighting, kept::Keeper, trial},
     command_camera,
     gstreamer_camera::{self, Rotation},
