@@ -56,6 +56,25 @@ async function skipsToTheEnd(page: Page) {
   });
 }
 
+/**
+ * A finger goes down in the middle of the screen, moves by this much in so many steps, rests if `rests`,
+ * and is lifted if `lifts`.
+ */
+async function swipes(page: Page, { x = 0, y = 0, steps = 10, rests = false, lifts = true }) {
+  const { width, height } = page.viewportSize()!;
+  const finger = await page.context().newCDPSession(page);
+  const touch = (type: 'touchStart' | 'touchMove' | 'touchEnd', share = 0) =>
+    finger.send('Input.dispatchTouchEvent', {
+      type,
+      touchPoints: type === 'touchEnd' ? [] : [{ x: width / 2 + x * share, y: height / 2 + y * share }],
+    });
+  await touch('touchStart');
+  for (let step = 1; step <= steps; step++) await touch('touchMove', step / steps);
+  if (rests) await page.waitForTimeout(150);
+  if (lifts) await touch('touchEnd');
+  return () => touch('touchEnd');
+}
+
 /** Three visits on one day, with clips, and one without. The phone's clock is at 1 PM. */
 const NOON = new Date(2027, 0, 1, 12).getTime() / 1000;
 const VISITS = [
@@ -185,6 +204,83 @@ test('a tap on the right goes on, one on the left goes back, and each clip gives
   await expect(heading(page)).toHaveText(/10:00\sAM/);
   expect(await bars(page)).toHaveLength(2);
   expect(violations).toEqual([]);
+});
+
+test('a swipe down closes the clips, and any other leaves them', async ({ newPhone, server, recorded }) => {
+  const { page } = newPhone;
+  await pretendsVisits(page, recorded);
+  await newPhone.pair(server, 'My iPhone');
+  await button(page).click();
+  await watchClips(page).click();
+  await seesMovingPicture(page, 5000, CLIP);
+  const top = async () => (await player(page).boundingBox())!.y;
+
+  for (const [way, by] of Object.entries({ 'barely down': { y: 12, rests: true }, 'a little down': { y: 60, rests: true }, up: { y: -200 }, sideways: { x: 150, y: 110 } })) {
+    await swipes(page, by);
+    await expect.poll(top, way).toBe(0);
+    await expect(player(page), way).toBeVisible();
+    await expect(heading(page), `${way} is no tap`).toHaveText(/9:00\sAM/);
+  }
+
+  // A flick is enough, however short.
+  await swipes(page, { y: 60, steps: 3 });
+  await expect(player(page)).toBeHidden();
+  await watchClips(page).click();
+  await expect.poll(top).toBe(0);
+
+  // At rest before it lifts, as Chromium ignores a tap that comes soon after a fast swipe.
+  const lift = await swipes(page, { y: 200, rests: true, lifts: false });
+  expect(await top(), 'the clip follows the finger').toBeGreaterThan(150);
+  await lift();
+  await expect(player(page)).toBeHidden();
+  await expect(sheet(page)).toBeVisible();
+
+  // The next time it is back in its place, and still listens to taps.
+  await watchClips(page).click();
+  await expect.poll(top).toBe(0);
+  await page.touchscreen.tap(page.viewportSize()!.width * 0.7, page.viewportSize()!.height / 2);
+  await expect(heading(page)).toHaveText(/10:00\sAM/);
+});
+
+test('a clip that slides back can be pulled again', async ({ newPhone, server, recorded }) => {
+  const { page } = newPhone;
+  await pretendsVisits(page, recorded);
+  await newPhone.pair(server, 'My iPhone');
+  await button(page).click();
+  await watchClips(page).click();
+  await seesMovingPicture(page, 5000, CLIP);
+  const top = async () => (await player(page).boundingBox())!.y;
+  const x = page.viewportSize()!.width / 2;
+  const finger = await page.context().newCDPSession(page);
+  const touch = (type: 'touchStart' | 'touchMove' | 'touchEnd', y?: number) =>
+    finger.send('Input.dispatchTouchEvent', { type, touchPoints: y ? [{ x, y }] : [] });
+  /** Stops the clip halfway on its way back. */
+  const halfway = () => player(page).evaluate((dialog) => {
+    for (const slide of dialog.getAnimations()) {
+      slide.pause();
+      slide.currentTime = 60;
+    }
+  });
+
+  await swipes(page, { y: 70, rests: true });
+  await halfway();
+  const before = await top();
+  expect(before).toBeGreaterThan(0);
+  await touch('touchStart', 300);
+  await touch('touchMove', 312);
+  expect(Math.abs((await top()) - before), 'pixels that it jumps').toBeLessThan(15);
+  await touch('touchEnd');
+  await expect.poll(top).toBe(0);
+
+  // The finger is down before the clip is back, and moves only after.
+  await swipes(page, { y: 70, rests: true });
+  await halfway();
+  await touch('touchStart', 300);
+  await player(page).evaluate((dialog) => { for (const slide of dialog.getAnimations()) slide.finish(); });
+  await expect.poll(top).toBe(0);
+  for (const y of [350, 400, 450, 500]) await touch('touchMove', y);
+  await touch('touchEnd');
+  await expect(player(page)).toBeHidden();
 });
 
 test('a clip that is gone is said to be, and the next one plays', async ({ newPhone, server, recorded }) => {

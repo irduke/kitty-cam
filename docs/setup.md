@@ -81,8 +81,8 @@ services.kitty-cam.keepClips = true;
 
 Each clip is 10 seconds of the start of a visit, and misses about its first 4 seconds. In the app,
 tap a visit in the list, or "Watch clips" next to a day. Tap on the right for the next clip and on the
-left for the one before. A tap on a wrap-up notification plays the clips of the visits that it tells
-of, and of any since.
+left for the one before, and swipe down to close. A tap on a wrap-up notification plays the clips of
+the visits that it tells of, and of any since.
 
 The clips are in `/var/lib/kittycam/clips`, which only kitty-cam and root can read, and the server
 sends them only to paired phones. They are deleted after 7 days, and the oldest earlier once all take

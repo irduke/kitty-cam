@@ -1,6 +1,7 @@
 import { createClipLoader } from './clip-loader';
 import type { Clip } from './clips';
 import type { Fetcher } from './fetcher';
+import { closeOnSwipeDown } from './swipe-down';
 
 export interface ClipPlayer {
   /** Plays these from the first on, over whatever is open. */
@@ -10,7 +11,7 @@ export interface ClipPlayer {
 
 /**
  * Plays clips in `dialog`, one after the other, as stories: a tap on the right goes on, one on the
- * left goes back, and after the last it closes. `logIn` hears which clips to play after logging in,
+ * left goes back, and a swipe down or the end of the last closes it. `logIn` hears which clips to play after logging in,
  * and `finished` that it closed after the last one.
  */
 export function createClipPlayer(
@@ -123,6 +124,7 @@ export function createClipPlayer(
   find('.back').addEventListener('click', previous);
   find('.onward').addEventListener('click', next);
   find('.close').addEventListener('click', close);
+  closeOnSwipeDown(dialog, close);
   prompt.addEventListener('click', () => void start());
   dialog.addEventListener('keydown', (event) => {
     if (event.key === 'ArrowRight') next();
