@@ -5,9 +5,9 @@ mod watcher;
 
 use std::{
     error::Error,
-    path::Path,
+    path::{Path, PathBuf},
     sync::{
-        Arc,
+        Arc, LazyLock,
         atomic::{AtomicUsize, Ordering},
         mpsc,
     },
@@ -15,10 +15,15 @@ use std::{
     time::Duration,
 };
 
+use kittycam::camera::Stills;
 use kittycam::{
+    access::{Access, Clock, Moment},
     camera::{Camera, LiveCamera},
-    cats::{Cat, Sighting},
+    cats::{
+        Cat, Detector, PictureSize, Sighting, Thresholds, history::History, kept::Keeper, visits,
+    },
     command_camera,
+    notifications::Notifier,
     quality::Quality,
     switch::Switch,
 };
@@ -28,9 +33,20 @@ use tokio::{
     time::{sleep, timeout},
 };
 use video::{film, next, next_within, rest, skip, wait_for};
-use watcher::{PICTURE_SIZE, Watcher};
+use watcher::{PICTURE_SIZE, Watcher, joined, jpeg};
 
 const PICTURE_BYTES: usize = PICTURE_SIZE.bytes();
+
+/// A JPEG file for each character that a test uses, of nothing but grey of that value.
+static GREYS: LazyLock<PathBuf> = LazyLock::new(|| {
+    let directory = Path::new(env!("CARGO_TARGET_TMPDIR")).join("greys");
+    std::fs::create_dir_all(&directory).unwrap();
+    for character in *b"abcdef12" {
+        let file = jpeg(416, 234, |_, _| [character; 3]);
+        std::fs::write(directory.join((character as char).to_string()), file).unwrap();
+    }
+    directory
+});
 
 const CAT: Cat = Cat {
     x: 0.25,
@@ -54,7 +70,7 @@ fn sh(script: &str) -> Vec<String> {
 
 /// Shell that writes a picture of nothing but this character.
 fn picture(character: &str) -> String {
-    format!("head -c {PICTURE_BYTES} /dev/zero | tr '\\0' {character} >&3")
+    format!("cat {}/{character} >&3", GREYS.display())
 }
 
 /// Films in the high quality, and takes about ten pictures a second.
@@ -86,13 +102,15 @@ async fn cats_are_looked_for_until_the_camera_rests() {
         })
     };
     let (send, mut found) = watch::channel(vec![]);
-    let camera = command_camera::start_with_cats(
-        film_and_take_pictures(),
+    let camera = joined(
+        command_camera::start(
+            film_and_take_pictures(),
+            Stills::WhileFilming,
+            Switch::default(),
+        ),
         detector,
         send,
-        false,
         None,
-        Switch::default(),
     );
     shows(&mut found, &[CAT]).await;
 
@@ -116,13 +134,15 @@ async fn a_cat_found_after_the_camera_went_to_rest_is_not_shown() {
         a_cat()
     });
     let (send, found) = watch::channel(vec![]);
-    let camera = command_camera::start_with_cats(
-        film_and_take_pictures(),
+    let camera = joined(
+        command_camera::start(
+            film_and_take_pictures(),
+            Stills::WhileFilming,
+            Switch::default(),
+        ),
         detector,
         send,
-        false,
         None,
-        Switch::default(),
     );
     let look = timeout(Duration::from_secs(8), started.recv()).await;
     look.expect("it looks").unwrap();
@@ -167,13 +187,11 @@ async fn trouble_does_not_disturb_the_video(trouble: fn() -> Seen, returns: bool
         if looks == 1 { a_cat() } else { trouble() }
     });
     let (send, mut found) = watch::channel(vec![]);
-    let camera = command_camera::start_with_cats(
-        sh(&script),
+    let camera = joined(
+        command_camera::start(sh(&script), Stills::WhileFilming, Switch::default()),
         detector,
         send,
-        false,
         None,
-        Switch::default(),
     );
     camera.set_watched(Quality::Low, true);
     shows(&mut found, &[CAT]).await;
@@ -209,13 +227,11 @@ async fn a_slow_detector_looks_at_the_newest_picture_next() {
         a_cat()
     });
     let found = watch::Sender::new(vec![]);
-    let _camera = command_camera::start_with_cats(
-        sh(&script),
+    let _camera = joined(
+        command_camera::start(sh(&script), Stills::WhileFilming, Switch::default()),
         detector,
         found,
-        false,
         None,
-        Switch::default(),
     );
     wait_for(|| (lines(&taken) == 6).then_some(())).await;
     sleep(Duration::from_millis(500)).await; // The end of the last one may still be in the pipe.
@@ -236,9 +252,10 @@ async fn the_detector_gets_only_whole_pictures_also_after_a_restart() {
     let script = format!(
         "echo run >>{runs}
          run=$(wc -l <{runs})
-         ({picture}; head -c 1000 /dev/zero >&3) &
+         ({picture}; head -c 100 {greys}/1 >&3) &
          exec {film}",
         picture = picture("$run"),
+        greys = GREYS.display(),
         runs = runs.display(),
     );
     let (send, mut looks) = tokio::sync::mpsc::unbounded_channel();
@@ -247,13 +264,11 @@ async fn the_detector_gets_only_whole_pictures_also_after_a_restart() {
         a_cat()
     });
     let found = watch::Sender::new(vec![]);
-    let _camera = command_camera::start_with_cats(
-        sh(&script),
+    let _camera = joined(
+        command_camera::start(sh(&script), Stills::WhileFilming, Switch::default()),
         detector,
         found,
-        false,
         None,
-        Switch::default(),
     );
     for run in *b"12" {
         let picture = timeout(Duration::from_secs(8), looks.recv()).await;
@@ -275,13 +290,11 @@ async fn a_command_without_pictures_films_on() {
         );
         let detector = Watcher(|_: &[u8]| panic!("there are no pictures"));
         let found = watch::Sender::new(vec![]);
-        let camera = command_camera::start_with_cats(
-            sh(&script),
+        let camera = joined(
+            command_camera::start(sh(&script), Stills::WhileFilming, Switch::default()),
             detector,
             found,
-            false,
             None,
-            Switch::default(),
         );
         (runs, camera)
     };
@@ -311,14 +324,12 @@ async fn a_command_has_a_place_for_pictures_only_when_cats_are_looked_for() {
     let detector = Watcher(|_: &[u8]| a_cat());
     let found = watch::Sender::new(vec![]);
     let _cameras = (
-        command_camera::start(script(&plain), Switch::default()),
-        command_camera::start_with_cats(
-            script(&with_cats),
+        command_camera::start(script(&plain), Stills::Never, Switch::default()).0,
+        joined(
+            command_camera::start(script(&with_cats), Stills::WhileFilming, Switch::default()),
             detector,
             found,
-            false,
             None,
-            Switch::default(),
         ),
     );
     for (notes, expected) in [(plain, "no\n"), (with_cats, "yes\n")] {
@@ -339,13 +350,15 @@ async fn the_detector_gives_way_to_everything_else() {
         a_cat()
     });
     let found = watch::Sender::new(vec![]);
-    let _camera = command_camera::start_with_cats(
-        film_and_take_pictures(),
+    let _camera = joined(
+        command_camera::start(
+            film_and_take_pictures(),
+            Stills::WhileFilming,
+            Switch::default(),
+        ),
         detector,
         found,
-        false,
         None,
-        Switch::default(),
     );
     let stat = timeout(Duration::from_secs(8), priorities.recv()).await;
     let stat = stat.expect("a look in time").unwrap();
@@ -380,13 +393,11 @@ async fn a_box_survives_a_missed_look_at_any_pace() {
         if count == 1 { a_cat() } else { Ok(vec![]) }
     });
     let (send, mut found) = watch::channel(vec![]);
-    let _camera = command_camera::start_with_cats(
-        sh(&script),
+    let _camera = joined(
+        command_camera::start(sh(&script), Stills::WhileFilming, Switch::default()),
         detector,
         send,
-        false,
         None,
-        Switch::default(),
     );
     shows(&mut found, &[CAT]).await;
     for _ in 0..2 {
@@ -419,13 +430,11 @@ async fn a_box_from_an_earlier_run_does_not_come_back() {
         })
     };
     let (send, mut found) = watch::channel(vec![]);
-    let camera = command_camera::start_with_cats(
-        sh(&script),
+    let camera = joined(
+        command_camera::start(sh(&script), Stills::WhileFilming, Switch::default()),
         detector,
         send,
-        false,
         None,
-        Switch::default(),
     );
     shows(&mut found, &[CAT]).await;
 
@@ -444,8 +453,12 @@ async fn a_box_from_an_earlier_run_does_not_come_back() {
 fn look_all_day(script: &str) -> (LiveCamera, Receiver<Vec<Cat>>) {
     let (send, found) = watch::channel(vec![]);
     let detector = Watcher(|_: &[u8]| a_cat());
-    let camera =
-        command_camera::start_with_cats(sh(script), detector, send, true, None, Switch::default());
+    let camera = joined(
+        command_camera::start(sh(script), Stills::AllDay, Switch::default()),
+        detector,
+        send,
+        None,
+    );
     (camera, found)
 }
 
@@ -497,8 +510,12 @@ async fn about_two_looks_a_second_are_taken_while_nobody_watches() {
     };
     let command = film_and_take_pictures();
     let found = watch::Sender::new(vec![]);
-    let camera =
-        command_camera::start_with_cats(command, detector, found, true, None, Switch::default());
+    let camera = joined(
+        command_camera::start(command, Stills::AllDay, Switch::default()),
+        detector,
+        found,
+        None,
+    );
     next(&mut camera.watch(Quality::High)).await;
     let watched = looks_in_three_seconds().await;
     assert!(watched > 15, "{watched} while somebody watches");
@@ -643,13 +660,11 @@ async fn a_camera_whose_detector_has_crashed_rests() {
     );
     let detector = Watcher(|_: &[u8]| panic!("on purpose"));
     let found = watch::Sender::new(vec![]);
-    let camera = command_camera::start_with_cats(
-        sh(&script),
+    let camera = joined(
+        command_camera::start(sh(&script), Stills::AllDay, Switch::default()),
         detector,
         found,
-        true,
         None,
-        Switch::default(),
     );
     next(&mut camera.watch(Quality::High)).await;
     rest(&camera).await;
@@ -657,4 +672,240 @@ async fn a_camera_whose_detector_has_crashed_rests() {
     camera.set_watched(Quality::High, true);
     next(&mut camera.watch(Quality::High)).await;
     assert_eq!(lines(&runs), 2, "it had stopped");
+}
+
+/// Sees one cat, around all that is bright in a picture of its size.
+struct Bright(PictureSize);
+
+impl Detector for Bright {
+    fn picture_size(&self) -> PictureSize {
+        self.0
+    }
+
+    fn thresholds(&self) -> Thresholds {
+        Watcher(|_: &[u8]| a_cat()).thresholds()
+    }
+
+    fn sightings(&mut self, picture: &[u8]) -> Result<Vec<Sighting>, Box<dyn Error>> {
+        let PictureSize { width, height } = self.0;
+        assert_eq!(picture.len(), self.0.bytes());
+        let (pixels, _) = picture.as_chunks::<3>();
+        let bright = pixels
+            .iter()
+            .enumerate()
+            .filter(|(_, pixel)| pixel[0] > 127);
+        let places = bright.map(|(index, _)| (index % width, index / width));
+        let (xs, ys): (Vec<_>, Vec<_>) = places.unzip();
+        let (Some(&left), Some(&right)) = (xs.iter().min(), xs.iter().max()) else {
+            return Ok(vec![]);
+        };
+        // Row by row, so the first is at the top.
+        let (top, bottom) = (ys[0], ys[ys.len() - 1]);
+        let share = |place: usize, of: usize| place as f32 / of as f32;
+        let cat = Cat {
+            x: share(left, width),
+            y: share(top, height),
+            width: share(right + 1 - left, width),
+            height: share(bottom + 1 - top, height),
+        };
+        Ok(vec![Sighting { cat, score: 0.9 }])
+    }
+}
+
+/// Any camera goes with any detector: the box is where the thing is in the video.
+#[tokio::test]
+async fn cameras_and_detectors_of_any_size_and_shape_give_a_box_in_the_same_place() {
+    // Where the thing is, in shares of the video, which is 16:9.
+    let cat = Cat {
+        x: 0.25,
+        y: 0.25,
+        width: 0.25,
+        height: 0.5,
+    };
+    // A 16:9 camera fills the video, and a 4:3 one the middle three quarters of its width.
+    for (width, height, left, filled) in [(1280, 720, 0.0, 1.0), (960, 720, 0.125, 0.75)] {
+        let inside = |place: u16, of: u16, from: f32, length: f32| {
+            let share = (f32::from(place) + 0.5) / f32::from(of);
+            share >= from && share < from + length
+        };
+        let picture = jpeg(width, height, |x, y| {
+            let thing = inside(x, width, (cat.x - left) / filled, cat.width / filled)
+                && inside(y, height, cat.y, cat.height);
+            [if thing { 255 } else { 0 }; 3]
+        });
+        for (detector_width, detector_height) in [(416, 234), (100, 160)] {
+            let size = PictureSize {
+                width: detector_width,
+                height: detector_height,
+            };
+            let dir = TempDir::new().unwrap();
+            let file = dir.path().join("picture");
+            std::fs::write(&file, &picture).unwrap();
+            let script = format!(
+                "while cat {} >&3; do sleep 0.1; done & exec {}",
+                file.display(),
+                film()
+            );
+            let (send, mut found) = watch::channel(vec![]);
+            let _camera = joined(
+                command_camera::start(sh(&script), Stills::WhileFilming, Switch::default()),
+                Bright(size),
+                send,
+                None,
+            );
+            let shown = timeout(Duration::from_secs(8), found.wait_for(|c| !c.is_empty())).await;
+            let shown = shown.unwrap_or_else(|_| panic!("no box from {width} to {size:?}"));
+            let shown = shown.unwrap()[0];
+            let close = |a: f32, b: f32| (a - b).abs() < 0.02;
+            assert!(
+                close(shown.x, cat.x)
+                    && close(shown.y, cat.y)
+                    && close(shown.width, cat.width)
+                    && close(shown.height, cat.height),
+                "{shown:?} from {width}x{height} to {size:?}"
+            );
+        }
+    }
+}
+
+/// It counts as seeing nothing.
+#[tokio::test]
+async fn a_picture_that_cannot_be_decoded_is_neither_looked_at_nor_kept() {
+    let dir = TempDir::new().unwrap();
+    let good = dir.path().join("good");
+    std::fs::write(&good, jpeg(64, 36, |_, _| [9; 3])).unwrap();
+    // The start and the end of a JPEG file, with nothing in between.
+    let script = format!(
+        "(printf '\\377\\330\\377\\331' >&3; sleep 0.5; cat {good} >&3; sleep 60) &
+         exec {film}",
+        good = good.display(),
+        film = film()
+    );
+    let (send, mut looks) = tokio::sync::mpsc::unbounded_channel();
+    let detector = Watcher(move |picture: &[u8]| {
+        let _ = send.send(picture[0]);
+        a_cat()
+    });
+    let keeper = Keeper::start(dir.path(), Arc::new(Moment::now));
+    let _camera = joined(
+        command_camera::start(sh(&script), Stills::WhileFilming, Switch::default()),
+        detector,
+        watch::channel(vec![]).0,
+        Some(keeper),
+    );
+    let first = timeout(Duration::from_secs(8), looks.recv()).await;
+    assert_eq!(first.expect("a look in time"), Some(9));
+    let pictures = dir.path().join("pictures");
+    let kept = || {
+        let files = std::fs::read_dir(&pictures).ok()?;
+        let files: Vec<_> = files.map(|file| file.unwrap().path()).collect();
+        (!files.is_empty()).then_some(files)
+    };
+    wait_for(kept).await;
+    sleep(Duration::from_millis(100)).await;
+    for file in kept().unwrap() {
+        assert!(std::fs::read(file).unwrap() == std::fs::read(&good).unwrap());
+    }
+}
+
+/// Nobody looks any more then, so the cat is not seen again.
+#[tokio::test]
+async fn a_visit_still_ends_when_the_detector_has_crashed_during_it() {
+    let data = TempDir::new().unwrap();
+    let clock: Clock = Arc::new(Moment::now);
+    let origin = "http://localhost:8080".parse().unwrap();
+    let access = Access::open(data.path(), &origin, clock.clone()).unwrap();
+    let notifier = Notifier::open(data.path(), access);
+    let history = History::open(data.path(), clock);
+    let mut looks = 0;
+    let detector = Watcher(move |_: &[u8]| {
+        looks += 1;
+        assert!(looks <= 20, "on purpose");
+        a_cat()
+    });
+    let (send, mut found) = watch::channel(vec![]);
+    tokio::spawn(visits::announce(
+        send.subscribe(),
+        notifier,
+        history.clone(),
+        None,
+    ));
+    let _camera = joined(
+        command_camera::start(
+            sh(&film_and_take_pictures()[2]),
+            Stills::AllDay,
+            Switch::default(),
+        ),
+        detector,
+        send,
+        None,
+    );
+    let is_ongoing = || history.recent().first().map(|visit| visit.is_ongoing);
+    wait_for(|| (is_ongoing() == Some(true)).then_some(())).await;
+    // Until nothing looks for cats any more.
+    let crashed = async { while found.changed().await.is_ok() {} };
+    timeout(Duration::from_secs(8), crashed).await.unwrap();
+    sleep(Duration::from_millis(100)).await;
+    assert_eq!(is_ongoing(), Some(true), "not at once");
+
+    skip(11 * 60).await;
+    wait_for(|| (is_ongoing() == Some(false)).then_some(())).await;
+}
+
+/// Bytes that are no JPEG file are skipped, and the pictures after them arrive.
+#[tokio::test]
+async fn bytes_between_pictures_are_skipped_without_a_new_run() {
+    let dir = TempDir::new().unwrap();
+    let runs = dir.path().join("runs");
+    // The command ends, as GStreamer does, when it cannot write its pictures.
+    let script = format!(
+        "echo run >>{runs}
+         ({a}; printf '\\\\0\\\\0' >&3; while {b}; do sleep 0.1; done; kill -KILL 0) &
+         exec {film}",
+        runs = runs.display(),
+        a = picture("a"),
+        b = picture("b"),
+        film = film(),
+    );
+    let (send, mut looks) = tokio::sync::mpsc::unbounded_channel();
+    let detector = Watcher(move |picture: &[u8]| {
+        let _ = send.send(picture[0]);
+        a_cat()
+    });
+    let _camera = joined(
+        command_camera::start(sh(&script), Stills::WhileFilming, Switch::default()),
+        detector,
+        watch::channel(vec![]).0,
+        None,
+    );
+    let mut later = 0;
+    while later < 10 {
+        let look = timeout(Duration::from_secs(8), looks.recv()).await;
+        later += u32::from(look.expect("a look in time") == Some(b'b'));
+    }
+    assert_eq!(lines(&runs), 1);
+}
+
+#[tokio::test]
+async fn pictures_that_are_no_jpeg_files_leave_the_video_alone() {
+    let dir = TempDir::new().unwrap();
+    let runs = dir.path().join("runs");
+    let script = format!(
+        "echo run >>{runs}
+         (while head -c 1000 /dev/zero >&3; do sleep 0.1; done; kill -KILL 0) &
+         exec {film}",
+        runs = runs.display(),
+        film = film(),
+    );
+    let camera = joined(
+        command_camera::start(sh(&script), Stills::WhileFilming, Switch::default()),
+        Watcher(|_: &[u8]| panic!("there are no pictures")),
+        watch::channel(vec![]).0,
+        None,
+    );
+    let mut video = camera.watch(Quality::High);
+    for _ in 0..45 {
+        next(&mut video).await;
+    }
+    assert_eq!(lines(&runs), 1);
 }

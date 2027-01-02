@@ -53,6 +53,14 @@ impl<D: Detector> Lookout<D> {
         self.boxes.cats()
     }
 
+    /// The boxes to show after a picture that could not be looked at.
+    pub fn saw_nothing(&mut self) -> Vec<Cat> {
+        let stays_at = self.detector.thresholds().stays_at;
+        self.saw_something = false;
+        self.boxes.update(&[], stays_at, stays_at);
+        self.boxes.cats()
+    }
+
     /// Whether the detector saw anything in the last picture, however unlikely a cat.
     pub fn saw_something(&self) -> bool {
         self.saw_something

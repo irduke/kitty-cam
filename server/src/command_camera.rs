@@ -9,6 +9,7 @@ use std::{
     time::Duration,
 };
 
+use bytes::Bytes;
 use command_fds::{CommandFdExt, FdMapping};
 use rustix::process::{Pid, Signal, kill_process_group, test_kill_process_group};
 use tokio::{
@@ -16,26 +17,29 @@ use tokio::{
     net::unix::pipe,
     process::{Child, Command},
     sync::{broadcast, watch},
-    time::{Instant, sleep, timeout},
+    time::{Instant, sleep, sleep_until, timeout},
 };
 
 use crate::{
-    camera::{Feeds, Frame, LONGEST_SILENCE, LiveCamera},
-    cats::{Cat, Detector, Watching, kept::Keeper},
+    camera::{Feeds, Frame, LONGEST_SILENCE, LiveCamera, Still, Stills},
     h264::{Picture, Pictures},
+    jpeg::Jpegs,
     switch::Switch,
     wanted::until_told,
 };
 
-/// Where a command writes the pictures that cats are looked for in.
-const PICTURES_DESCRIPTOR: i32 = 3;
+/// Where a command writes its still pictures.
+const STILLS_DESCRIPTOR: i32 = 3;
 const READ_SIZE: usize = 16 * 1024;
+/// While no video is wanted, one still in this time is enough, which saves whoever receives them
+/// processor time. Of five pictures a second it takes about two.
+const RESTING_GAP: Duration = Duration::from_millis(400);
 /// Far more than any real picture, so whatever is arriving is not video.
 const LARGEST_PICTURE: usize = 4 * 1024 * 1024;
 const FIRST_PAUSE: Duration = Duration::from_millis(500);
 const LONGEST_PAUSE: Duration = Duration::from_secs(10);
-/// The longest pause while nobody watches a camera that looks for cats all day. It keeps a broken
-/// one from filling the log.
+/// The longest pause while nobody watches a camera that gives stills all day. It keeps a broken one
+/// from filling the log.
 const LONGEST_RESTING_PAUSE: Duration = Duration::from_secs(5 * 60);
 /// How long to film after the last viewer has left, who may be about to return.
 const LINGER: Duration = Duration::from_secs(30);
@@ -51,39 +55,31 @@ const LONGEST_FAREWELL: Duration = Duration::from_secs(1);
 /// writes the high quality to its standard output, and the low one to its standard input, which is
 /// otherwise unused and can be any pipe. Both need regular IDR keyframes, where new viewers start,
 /// and no B-frames. Must be called within a Tokio runtime.
-pub fn start(command: Vec<String>, switch: Switch) -> LiveCamera {
-    LiveCamera::start(switch.clone(), |frames, watched| {
-        keep_running(command, None, false, switch, frames, watched)
-    })
-}
-
-/// Like `start`, for a command that also writes pictures to file descriptor 3, for `detector` to
-/// look at. They are raw, and of the size that it asks for. `found` hears after every look which
-/// cats to show, and that there are none when the command ends. The video goes on whatever the
-/// detector does, and whether or not there are pictures.
 ///
-/// With `all_day`, the command goes on while neither feed is wanted, and cats are looked for less
+/// Unless `stills` is `Never`, it also writes JPEG files to file descriptor 3, one after the other,
+/// and the newest one is passed on in what is returned. The video goes on whether or not anybody
+/// receives them, and whether or not there are any.
+///
+/// With `AllDay`, the command goes on while neither feed is wanted, and pictures are passed on less
 /// often then. Its video is not read meanwhile, and pictures that end or stay away are a problem.
-/// Once the detector has crashed, it rests again.
-///
-/// `keeper`, if there is one, keeps some of the pictures that were looked at.
-pub fn start_with_cats(
+/// Once nobody receives them any more, it rests again.
+pub fn start(
     command: Vec<String>,
-    detector: impl Detector,
-    found: watch::Sender<Vec<Cat>>,
-    all_day: bool,
-    keeper: Option<Keeper>,
+    stills: Stills,
     switch: Switch,
-) -> LiveCamera {
-    let watching = Watching::start(detector, found, keeper);
-    LiveCamera::start(switch.clone(), move |frames, watched| {
-        keep_running(command, Some(watching), all_day, switch, frames, watched)
-    })
+) -> (LiveCamera, watch::Receiver<Still>) {
+    let (newest, received) = watch::channel(Still::default());
+    let all_day = stills == Stills::AllDay;
+    let newest = (stills != Stills::Never).then_some(newest);
+    let camera = LiveCamera::start(switch.clone(), move |frames, watched| {
+        keep_running(command, newest, all_day, switch, frames, watched)
+    });
+    (camera, received)
 }
 
 async fn keep_running(
     words: Vec<String>,
-    watching: Option<Watching>,
+    stills: Option<watch::Sender<Still>>,
     all_day: bool,
     switch: Switch,
     frames: Feeds<broadcast::Sender<Frame>>,
@@ -93,7 +89,7 @@ async fn keep_running(
     // Whether to film although nobody has asked yet, which only a start of the service does.
     let mut at_first = switch.is_on();
     // Whether the camera is to go on while neither feed is wanted.
-    let stays_on = || all_day && watching.as_ref().is_some_and(|w| !w.has_stopped());
+    let stays_on = || all_day && stills.as_ref().is_some_and(|stills| !stills.is_closed());
 
     loop {
         // Turning off waits until the command has been killed.
@@ -117,9 +113,9 @@ async fn keep_running(
                 () = until_wanted => {}
             }
             let started = Instant::now();
-            let looking = watching.as_ref().map(|watching| (watching, stays_on()));
+            let pictures = stills.as_ref().map(|stills| (stills, stays_on()));
             let trouble = run(
-                &words, looking, at_first, &switch, &frames, &watched, &clock,
+                &words, pictures, at_first, &switch, &frames, &watched, &clock,
             )
             .await;
             at_first = false;
@@ -170,19 +166,19 @@ async fn keep_running(
 /// it started have been killed, and have ended unless they take too long over it.
 async fn run(
     words: &[String],
-    looking: Option<(&Watching, bool)>,
+    stills: Option<(&watch::Sender<Still>, bool)>,
     at_first: bool,
     switch: &Switch,
     frames: &Feeds<broadcast::Sender<Frame>>,
     watched: &Feeds<watch::Receiver<bool>>,
     clock: &Mutex<Clock>,
 ) -> Option<(Error, Instant)> {
-    let (mut group, low, pictures) = match Group::start(words, looking.is_some()) {
+    let (mut group, low, pipe) = match Group::start(words, stills.is_some()) {
         Ok(started) => started,
         Err(problem) => return Some((problem, Instant::now())),
     };
     let high = group.leader.stdout.take().expect("the output is piped");
-    let stays_on = looking.is_some_and(|(_, stays_on)| stays_on);
+    let stays_on = stills.is_some_and(|(_, stays_on)| stays_on);
     // With nobody watching, as at first, it films the high quality.
     let low_watched = *watched.low.borrow();
     let high_wanted = *watched.high.borrow() || (!low_watched && (at_first || !stays_on));
@@ -198,11 +194,11 @@ async fn run(
             linger(&watched.low, &wanted.low)
         )
     };
-    let looked_at = async {
-        let Some(((watching, stays_on), pictures)) = looking.zip(pictures) else {
+    let passed_on = async {
+        let Some(((stills, _), pipe)) = stills.zip(pipe) else {
             return pending().await;
         };
-        let trouble = watching.watch(pictures, resting.subscribe()).await;
+        let trouble = pass_on(pipe, stills, resting.subscribe()).await;
         if !stays_on {
             // It rests now, as `done` sees too, and its pictures are no concern.
             pending::<()>().await;
@@ -210,9 +206,9 @@ async fn run(
         trouble
     };
     let done = async {
-        // A camera that stays on for cats rests once nobody looks for them any more.
-        if let Some((watching, true)) = looking {
-            watching.stopped().await;
+        // A camera that stays on for its stills rests once nobody receives them any more.
+        if let Some((stills, true)) = stills {
+            stills.closed().await;
         }
         until_told(&resting.subscribe(), true).await;
     };
@@ -220,7 +216,7 @@ async fn run(
     let trouble = tokio::select! {
         problem = film_while_wanted(high, &frames.high, clock, wanted.high.subscribe()) => now(problem),
         problem = film_while_wanted(low, &frames.low, clock, wanted.low.subscribe()) => now(problem),
-        trouble = looked_at => Some(trouble),
+        trouble = passed_on => Some(trouble),
         () = done => None,
         () = switch.off() => None,
         never = note_resting(wanted.high.subscribe(), wanted.low.subscribe(), &resting) => match never {},
@@ -228,6 +224,88 @@ async fn run(
     };
     group.end().await;
     trouble
+}
+
+/// Passes on the pictures in `pipe`, and less often while `resting`, which is while no video is
+/// wanted. Goes on until dropped, or until the pictures have ended or stayed away for too long while
+/// resting, and then the run is over for whoever receives them. Returns what was wrong, and when the
+/// last picture came.
+async fn pass_on(
+    mut pipe: impl AsyncRead + Unpin,
+    stills: &watch::Sender<Still>,
+    resting: watch::Receiver<bool>,
+) -> (Error, Instant) {
+    let _until_dropped = EndOfRun(stills);
+    let came = watch::Sender::new(Instant::now());
+    let problem = tokio::select! {
+        problem = async {
+            let mut jpegs = Jpegs::default();
+            let mut next = Instant::now();
+            // All are read, also when not all are passed on, so that the one passed on is new.
+            let problem = loop {
+                let jpeg = match next_still(&mut pipe, &mut jpegs).await {
+                    Ok(jpeg) => jpeg,
+                    Err(problem) => break problem,
+                };
+                let now = Instant::now();
+                came.send_replace(now);
+                if !*resting.borrow() || now >= next {
+                    next = now + RESTING_GAP;
+                    stills.send_modify(|still| still.jpeg = Some(jpeg));
+                }
+            };
+            drop(pipe);
+            // While there is video, it shows that the camera works.
+            until_told(&resting, true).await;
+            problem
+        } => problem,
+        () = silence(came.subscribe(), resting.clone()) => {
+            Error::new(ErrorKind::TimedOut, "no still pictures for too long")
+        }
+    };
+    let last = *came.borrow();
+    (problem, last)
+}
+
+async fn next_still(pipe: &mut (impl AsyncRead + Unpin), jpegs: &mut Jpegs) -> Result<Bytes> {
+    let mut buffer = [0; READ_SIZE];
+    loop {
+        if let Some(jpeg) = jpegs.next() {
+            return Ok(jpeg);
+        }
+        match pipe.read(&mut buffer).await? {
+            0 => return Err(ErrorKind::UnexpectedEof.into()),
+            length => jpegs.push(&buffer[..length]),
+        }
+    }
+}
+
+/// Waits until there has been no picture for too long while `resting`, counted from when that
+/// began at the earliest.
+async fn silence(came: watch::Receiver<Instant>, resting: watch::Receiver<bool>) {
+    loop {
+        until_told(&resting, true).await;
+        let since = Instant::now();
+        while *resting.borrow() {
+            let due = since.max(*came.borrow()) + LONGEST_SILENCE;
+            if due <= Instant::now() {
+                return;
+            }
+            sleep_until(due).await;
+        }
+    }
+}
+
+/// Says that the run of the camera is over when this is dropped.
+struct EndOfRun<'a>(&'a watch::Sender<Still>);
+
+impl Drop for EndOfRun<'_> {
+    fn drop(&mut self) {
+        self.0.send_modify(|still| {
+            still.runs_over += 1;
+            still.jpeg = None;
+        });
+    }
 }
 
 /// Keeps a quality wanted while somebody watches it, and for a while after.
@@ -304,10 +382,10 @@ struct Group {
 
 impl Group {
     /// Also returns the reading end of the pipe that is the command's standard input and, if
-    /// `with_pictures`, of one for pictures.
+    /// `with_stills`, of one for still pictures.
     fn start(
         words: &[String],
-        with_pictures: bool,
+        with_stills: bool,
     ) -> Result<(Self, pipe::Receiver, Option<pipe::Receiver>)> {
         let (input, low) = pipe::pipe()?;
         let mut words = words.iter();
@@ -319,15 +397,15 @@ impl Group {
             .stdout(Stdio::piped())
             .process_group(0)
             .kill_on_drop(true);
-        let pictures = with_pictures
-            .then(|| pipe_to(&mut command, PICTURES_DESCRIPTOR))
+        let stills = with_stills
+            .then(|| pipe_to(&mut command, STILLS_DESCRIPTOR))
             .transpose()?;
         let leader = command.spawn()?;
         // It holds the writing ends, and the pipes would never end.
         drop(command);
         let id = leader.id().and_then(|id| i32::try_from(id).ok());
         let id = id.and_then(Pid::from_raw);
-        Ok((Self { leader, id }, low, pictures))
+        Ok((Self { leader, id }, low, stills))
     }
 
     /// Kills them all and waits until they have gone, so that the camera is free again.
@@ -535,7 +613,7 @@ mod tests {
         let pid_file = dir.path().join("pids");
         let script = format!("echo $$ >> {}; exec sleep 60 >&-", pid_file.display());
         let command = vec!["sh".into(), "-c".into(), script];
-        let _camera = start(command, Switch::default());
+        let _camera = start(command, Stills::Never, Switch::default());
 
         let first = timeout(Duration::from_secs(5), async {
             loop {

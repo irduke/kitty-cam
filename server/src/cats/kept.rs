@@ -10,14 +10,10 @@ use std::{
 };
 
 use bytes::Bytes;
-use jpeg_encoder::{ColorType, Encoder, SamplingFactor};
 use rustix::process::nice;
 use tokio::time::Instant;
 
-use super::{
-    PictureSize,
-    files::{self, LEFT_FREE, Rules, free_space, milliseconds},
-};
+use super::files::{self, LEFT_FREE, Rules, free_space, milliseconds};
 use crate::{
     access::Clock, allowance::Allowance, private_files::PrivateFiles, problem_log::ProblemLog,
 };
@@ -38,7 +34,6 @@ const WAITING: usize = 8;
 const CAUGHT_UP_AFTER: usize = 2 * WAITING;
 /// Writing gives way to looking, and to the rest of the machine.
 const NICENESS: i32 = 15;
-const QUALITY: u8 = 95;
 
 /// How long kept pictures stay, and how much space they may take together.
 #[derive(Clone, Copy, Debug)]
@@ -108,16 +103,14 @@ impl Choice {
 }
 
 struct Picture {
-    /// As the camera gave them, blue, green and red for each pixel.
-    pixels: Bytes,
-    size: PictureSize,
+    /// The file as the camera gave it.
+    jpeg: Bytes,
     taken: SystemTime,
     kind: Kind,
 }
 
 /// Chooses pictures and hands them to a thread of its own, which writes them.
 pub struct Keeper {
-    size: PictureSize,
     choice: Choice,
     clock: Clock,
     queue: SyncSender<Picture>,
@@ -126,8 +119,8 @@ pub struct Keeper {
 }
 
 impl Keeper {
-    /// Keeps them in `data_dir`. All are of this `size`. The thread ends when this is dropped.
-    pub fn start(data_dir: &Path, size: PictureSize, clock: Clock) -> Self {
+    /// Keeps them in `data_dir`. The thread ends when this is dropped.
+    pub fn start(data_dir: &Path, clock: Clock) -> Self {
         let (queue, waiting) = mpsc::sync_channel(WAITING);
         let directory = data_dir.join(DIRECTORY);
         thread::spawn(move || {
@@ -136,7 +129,6 @@ impl Keeper {
             write(&directory, &waiting, free_space);
         });
         Self {
-            size,
             choice: Choice::default(),
             clock,
             queue,
@@ -151,13 +143,8 @@ impl Keeper {
             return;
         };
         let taken = (self.clock)().date;
-        let pixels = picture.clone();
-        match self.queue.try_send(Picture {
-            pixels,
-            size: self.size,
-            taken,
-            kind,
-        }) {
+        let jpeg = picture.clone();
+        match self.queue.try_send(Picture { jpeg, taken, kind }) {
             Ok(()) => {
                 self.taken_since_a_drop = self.taken_since_a_drop.saturating_add(1);
                 if self.taken_since_a_drop >= CAUGHT_UP_AFTER {
@@ -198,14 +185,6 @@ fn store(
     picture: &Picture,
     free_space: impl FnOnce(&Path) -> io::Result<u64>,
 ) -> io::Result<()> {
-    let mut jpeg = vec![];
-    let mut encoder = Encoder::new(&mut jpeg, QUALITY);
-    // Colour for every pixel, not for every four.
-    encoder.set_sampling_factor(SamplingFactor::F_1_1);
-    let PictureSize { width, height } = picture.size;
-    encoder
-        .encode(&picture.pixels, width as u16, height as u16, ColorType::Bgr)
-        .map_err(io::Error::other)?;
     let taken = milliseconds(picture.taken);
     let name = format!("{taken}-{}.jpg", picture.kind.name());
     // Again each time, as the directory may have been deleted.
@@ -213,7 +192,7 @@ fn store(
     if free_space(directory)? < LEFT_FREE {
         return Err(io::Error::other("less than 500 MB are free on the disk"));
     }
-    files.add(&name, &jpeg)
+    files.add(&name, &picture.jpeg)
 }
 
 /// When the picture in a file was taken, and whether the file is finished, if its name is one that
@@ -258,7 +237,7 @@ mod tests {
     use tokio::time::{Instant, advance, sleep};
 
     use super::*;
-    use crate::{access::Moment, cats::PICTURE_SIZE};
+    use crate::access::Moment;
 
     fn tidy(directory: &Path, limits: Limits, now: SystemTime) -> io::Result<()> {
         files::tidy(directory, rules(limits), now)
@@ -364,15 +343,8 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_full_queue_drops_pictures_and_never_waits() {
         let (queue, waiting) = mpsc::sync_channel(2);
-        let mut keeper = Keeper {
-            size: PICTURE_SIZE,
-            choice: Choice::default(),
-            clock: Arc::new(Moment::now),
-            queue,
-            problems: ProblemLog::default(),
-            taken_since_a_drop: 0,
-        };
-        let picture = Bytes::from(vec![0; PICTURE_SIZE.bytes()]);
+        let mut keeper = keeper(queue);
+        let picture = Bytes::from_static(b"a picture");
         for _ in 0..10 {
             keeper.looked_at(&picture, true, true);
         }
@@ -381,7 +353,6 @@ mod tests {
 
     fn keeper(queue: SyncSender<Picture>) -> Keeper {
         Keeper {
-            size: PICTURE_SIZE,
             choice: Choice::default(),
             clock: Arc::new(Moment::now),
             queue,
@@ -394,10 +365,9 @@ mod tests {
     async fn a_random_picture_stays_due_until_the_queue_takes_it() {
         let (queue, waiting) = mpsc::sync_channel(1);
         let mut keeper = keeper(queue);
-        let picture = Bytes::from(vec![0; PICTURE_SIZE.bytes()]);
+        let picture = Bytes::from_static(b"a picture");
         let filler = Picture {
-            size: PICTURE_SIZE,
-            pixels: picture.clone(),
+            jpeg: picture.clone(),
             taken: UNIX_EPOCH,
             kind: Kind::Cat,
         };
@@ -418,7 +388,7 @@ mod tests {
     async fn says_once_that_pictures_are_dropped_and_again_after_it_has_passed() {
         let (queue, waiting) = mpsc::sync_channel(1);
         let mut keeper = keeper(queue);
-        let picture = Bytes::from(vec![0; PICTURE_SIZE.bytes()]);
+        let picture = Bytes::from_static(b"a picture");
         keeper.looked_at(&picture, true, true);
         assert_eq!(keeper.problems.current(), None);
         keeper.looked_at(&picture, true, true);
@@ -452,8 +422,7 @@ mod tests {
         for number in 1..=3 {
             queue
                 .send(Picture {
-                    size: PICTURE_SIZE,
-                    pixels: Bytes::from(vec![0; PICTURE_SIZE.bytes()]),
+                    jpeg: Bytes::from_static(b"a picture"),
                     taken: at(number),
                     kind: Kind::Cat,
                 })

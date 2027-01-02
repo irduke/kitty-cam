@@ -176,9 +176,13 @@ nowhere.
 
 It keeps the pictures in which it saw something that may be a cat, and while it shows a box around
 one, and for 10 seconds after, every picture that it looks at: up to 300 at once and then one every
-10 seconds. Besides, it keeps one every 5 minutes whatever is in it. They are small JPEG files,
-416x234 with the usual model, in `/var/lib/kittycam/pictures`, named by the time in milliseconds since
-1970 and `-cat` or `-random`, and only kitty-cam and root can read them.
+10 seconds. Besides, it keeps one every 5 minutes whatever is in it. They are JPEG files in the size
+that the camera's source gives, in `/var/lib/kittycam/pictures`, named by the time in milliseconds
+since 1970 and `-cat` or `-random`, and only kitty-cam and root can read them. People are easier to
+recognise in them than in the small pictures that the model sees.
+
+A picture takes about 100 to 250 KB at 1280x720, and 250 to 700 KB at 2304x1296. It depends on what
+is in it.
 
 They are deleted after 3 days, and the oldest earlier once all take more than 2 GB. To change that:
 
@@ -204,6 +208,14 @@ Without NixOS, the same is set with `--keep-pictures`, `--picture-days` and `--p
 directory.
 
 What to do with them is in [Models that find cats](models.md).
+
+## Change the camera or the model
+Each is one setting, and neither needs to know of the other. Rebuild after a change.
+
+- **Camera:** set `camera.source`, as [above](#2-switch-it-on). Any size and shape will do. The video
+  is 16:9, so another shape gets black borders.
+- **Model:** set `model`. [Try it](models.md#try-it-first) on your kept pictures first, which
+  changes nothing.
 
 ## Turn the camera off
 In the app, tap Settings and turn Camera off. It is off for every phone, and stays off after a restart

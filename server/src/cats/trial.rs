@@ -8,9 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use image::{ImageFormat, imageops::FilterType};
-
-use super::{Detector, PictureSize, kept, lookout::Lookout, visits::Visits};
+use super::{Detector, fit::fit, kept, lookout::Lookout, visits::Visits};
 
 /// After a longer time without a picture, nobody knows what was to be seen meanwhile.
 const LONGEST_GAP: Duration = Duration::from_secs(5);
@@ -48,7 +46,8 @@ pub fn run(
     let mut last: Option<Duration> = None;
 
     for Picture { taken, name } in &pictures {
-        let pixels = match read(&directory.join(name), size) {
+        let read = fs::read(directory.join(name)).map_err(Box::<dyn Error>::from);
+        let pixels = match read.and_then(|jpeg| fit(&jpeg, size)) {
             Ok(pixels) => pixels,
             Err(problem) => {
                 eprintln!("cannot read {name}: {problem}");
@@ -144,30 +143,13 @@ fn find(directory: &Path) -> io::Result<(Vec<Picture>, usize)> {
     Ok((pictures, others))
 }
 
-/// The pixels of a JPEG file as the camera would give them, blue, green and red. A picture of
-/// another size is stretched, as the camera's are.
-fn read(file: &Path, size: PictureSize) -> Result<Vec<u8>, Box<dyn Error>> {
-    let picture = image::load_from_memory_with_format(&fs::read(file)?, ImageFormat::Jpeg)?;
-    let (width, height) = (u32::try_from(size.width)?, u32::try_from(size.height)?);
-    let picture = if (picture.width(), picture.height()) == (width, height) {
-        picture
-    } else {
-        picture.resize_exact(width, height, FilterType::Triangle)
-    };
-    let mut pixels = picture.into_rgb8().into_raw();
-    for pixel in pixels.as_chunks_mut::<3>().0 {
-        pixel.reverse();
-    }
-    Ok(pixels)
-}
-
 #[cfg(test)]
 mod tests {
     use jpeg_encoder::{ColorType, Encoder};
     use tempfile::TempDir;
 
     use super::*;
-    use crate::cats::{PICTURE_SIZE, Sighting, TEST_THRESHOLDS, Thresholds};
+    use crate::cats::{PICTURE_SIZE, PictureSize, Sighting, TEST_THRESHOLDS, Thresholds};
     use crate::test_pattern::CAT;
 
     const NOW: u64 = 1_798_761_600_000;
@@ -186,7 +168,9 @@ mod tests {
 
         fn sightings(&mut self, picture: &[u8]) -> Result<Vec<Sighting>, Box<dyn Error>> {
             assert_eq!(picture.len(), PICTURE_SIZE.bytes());
-            let is_red = picture[0] < 50 && picture[2] > 200;
+            // In the middle, as a picture of another shape has black borders.
+            let middle = &picture[(117 * 416 + 208) * 3..];
+            let is_red = middle[0] < 50 && middle[2] > 200;
             let cat = Sighting {
                 cat: CAT,
                 score: 0.9,

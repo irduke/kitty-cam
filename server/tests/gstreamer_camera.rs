@@ -9,7 +9,7 @@ use std::{
 };
 
 use kittycam::{
-    camera::{Camera, Frame},
+    camera::{Camera, Frame, Stills},
     cats::{Cat, Detector, PictureSize, Sighting, Thresholds},
     gstreamer_camera::{self, Rotation, Source},
     quality::Quality,
@@ -21,7 +21,7 @@ use tokio::{
     time::{sleep, timeout},
 };
 use video::{brightness, brightness_of_each, next, probe, rest, size, skip};
-use watcher::Watcher;
+use watcher::{Watcher, joined};
 
 /// Colour bars, brightest at the top left. Camera links often have a & or a $ in them too.
 const BARS: &str =
@@ -53,8 +53,10 @@ async fn film(
         source.parse().unwrap(),
         rotation,
         frame_rate,
+        Stills::Never,
         Switch::default(),
-    );
+    )
+    .0;
     let (high, low) = join!(
         two_groups(&camera, Quality::High),
         two_groups(&camera, Quality::Low)
@@ -136,15 +138,17 @@ async fn small_pictures(
     });
     let source = source.parse().unwrap();
     let found = watch::Sender::new(vec![]);
-    let _camera = gstreamer_camera::start_with_cats(
-        source,
-        rotation,
-        frame_rate,
+    let _camera = joined(
+        gstreamer_camera::start(
+            source,
+            rotation,
+            frame_rate,
+            Stills::WhileFilming,
+            Switch::default(),
+        ),
         detector,
         found,
-        false,
         None,
-        Switch::default(),
     );
     let mut first = vec![];
     while first.len() < 6 {
@@ -212,15 +216,17 @@ impl Detector for Square {
 async fn a_detector_gets_the_whole_picture_in_the_size_that_it_asks_for() {
     let white = "videotestsrc is-live=true pattern=white ! video/x-raw,width=1280,height=720";
     let (send, mut pictures) = mpsc::unbounded_channel();
-    let _camera = gstreamer_camera::start_with_cats(
-        white.parse().unwrap(),
-        Rotation::None,
-        30,
+    let _camera = joined(
+        gstreamer_camera::start(
+            white.parse().unwrap(),
+            Rotation::None,
+            30,
+            Stills::WhileFilming,
+            Switch::default(),
+        ),
         Square(send),
         watch::Sender::new(vec![]),
-        false,
         None,
-        Switch::default(),
     );
     let picture = timeout(Duration::from_secs(30), pictures.recv()).await;
     let picture = picture.expect("a picture in time").unwrap();
@@ -229,6 +235,61 @@ async fn a_detector_gets_the_whole_picture_in_the_size_that_it_asks_for() {
         picture.iter().all(|&value| value > 200),
         "there are borders"
     );
+}
+
+/// Films `source`, and returns the first picture that the detector gets of it.
+async fn first_picture(source: &str) -> Vec<u8> {
+    small_pictures(source, Rotation::None, 30).await.remove(0).1
+}
+
+/// Boxes are shares of the video, so a camera of another shape has its borders there too.
+#[tokio::test]
+async fn a_detector_sees_a_camera_of_another_shape_with_the_borders_of_the_video() {
+    let white = "videotestsrc is-live=true pattern=white ! video/x-raw,width";
+    let (narrow, wide) = (
+        format!("{white}=640,height=480"),
+        format!("{white}=1920,height=720"),
+    );
+    let (narrow, wide) = join!(first_picture(&narrow), first_picture(&wide));
+    let at = |picture: &[u8], x: usize, y: usize| picture[(y * 416 + x) * 3];
+    // 4:3 fills three quarters of the width: from 52 to 364.
+    for (x, white) in [
+        (0, false),
+        (48, false),
+        (56, true),
+        (360, true),
+        (415, false),
+    ] {
+        let value = at(&narrow, x, 117);
+        assert_eq!(value > 200, white, "narrow at {x}: {value}");
+        assert!(white || value < 20, "black at {x}: {value}");
+    }
+    // 8:3 fills two thirds of the height: from 39 to 195.
+    for (y, white) in [
+        (0, false),
+        (35, false),
+        (43, true),
+        (191, true),
+        (233, false),
+    ] {
+        let value = at(&wide, 208, y);
+        assert_eq!(value > 200, white, "wide at {y}: {value}");
+        assert!(white || value < 20, "black at {y}: {value}");
+    }
+}
+
+/// A camera's video has a narrower range than a JPEG file.
+#[tokio::test]
+async fn black_and_white_reach_the_detector_as_black_and_white() {
+    let camera = "videotestsrc is-live=true pattern";
+    let shape = "video/x-raw,format=NV12,width=1280,height=720";
+    let (black, white) = (
+        format!("{camera}=black ! {shape}"),
+        format!("{camera}=white ! {shape}"),
+    );
+    let (black, white) = join!(first_picture(&black), first_picture(&white));
+    assert!(black.iter().all(|&value| value < 5), "{}", black[0]);
+    assert!(white.iter().all(|&value| value > 250), "{}", white[0]);
 }
 
 #[tokio::test]
@@ -262,15 +323,17 @@ async fn the_detector_gets_the_same_pictures_about_twice_a_second_while_nobody_w
             score: 1.0,
         }])
     });
-    let camera = gstreamer_camera::start_with_cats(
-        still.parse().unwrap(),
-        Rotation::Half,
-        30,
+    let camera = joined(
+        gstreamer_camera::start(
+            still.parse().unwrap(),
+            Rotation::Half,
+            30,
+            Stills::AllDay,
+            Switch::default(),
+        ),
         detector,
         watch::Sender::new(vec![]),
-        true,
         None,
-        Switch::default(),
     );
     let mut take = async || {
         let picture = timeout(Duration::from_secs(30), pictures.recv()).await;
@@ -334,15 +397,17 @@ async fn no_old_picture_is_shown_after_a_long_wait() {
          format=i420 framerate=30/1 ! clocksync",
         file.display()
     );
-    let camera = gstreamer_camera::start_with_cats(
-        source.parse().unwrap(),
-        Rotation::None,
-        1,
+    let camera = joined(
+        gstreamer_camera::start(
+            source.parse().unwrap(),
+            Rotation::None,
+            1,
+            Stills::AllDay,
+            Switch::default(),
+        ),
         Watcher(|_: &[u8]| Ok(vec![])),
         watch::Sender::new(vec![]),
-        true,
         None,
-        Switch::default(),
     );
     camera.set_watched(Quality::Low, true);
     for quality in [Quality::High, Quality::Low] {
@@ -372,4 +437,29 @@ async fn no_old_picture_is_shown_after_a_long_wait() {
         }
     };
     join!(see(Quality::High), see(Quality::Low));
+}
+
+/// As cameras that send JPEG files over HTTP do. Without a rate, GStreamer limits nothing.
+#[tokio::test]
+async fn a_camera_that_does_not_say_its_rate_gives_no_more_stills_than_another() {
+    let source = "videotestsrc is-live=true ! video/x-raw,width=1280,height=720,framerate=30/1 \
+                  ! jpegenc ! multipartmux ! multipartdemux ! jpegdec";
+    let (_camera, mut stills) = gstreamer_camera::start(
+        source.parse().unwrap(),
+        Rotation::None,
+        30,
+        Stills::WhileFilming,
+        Switch::default(),
+    );
+    let first = timeout(Duration::from_secs(30), stills.changed()).await;
+    first.expect("a still in time").unwrap();
+    let mut count = 0;
+    let _ = timeout(Duration::from_secs(3), async {
+        while stills.changed().await.is_ok() {
+            count += 1;
+        }
+    })
+    .await;
+    // Five a second. A busy machine may catch up a little.
+    assert!((5..25).contains(&count), "{count} in 3 seconds");
 }

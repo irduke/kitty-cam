@@ -5,6 +5,7 @@ mod watcher;
 
 use std::{fs, path::Path, sync::Arc, time::Duration};
 
+use kittycam::camera::Stills;
 use kittycam::{
     camera::{Camera, LiveCamera},
     cats::{Cat, Sighting},
@@ -20,7 +21,7 @@ use tokio::{
     time::{sleep, timeout},
 };
 use video::{film, next, skip, wait_for};
-use watcher::Watcher;
+use watcher::{Watcher, joined, jpeg};
 
 const HOUR: u64 = 60 * 60;
 
@@ -48,8 +49,11 @@ impl Noted {
 
     fn filming(&self) -> Vec<String> {
         let film = film();
+        let picture = self.notes.path().join("picture");
+        fs::write(&picture, jpeg(416, 234, |_, _| [0; 3])).unwrap();
+        let picture = picture.display();
         self.command(&format!(
-            "while head -c 292032 /dev/zero >&3; do sleep 0.1; done & exec {film}"
+            "while cat {picture} >&3; do sleep 0.1; done & exec {film}"
         ))
     }
 
@@ -74,7 +78,12 @@ fn is_running(pid: &str) -> bool {
 fn all_day(command: Vec<String>, switch: &Switch) -> LiveCamera {
     let (found, _) = watch::channel(vec![]);
     let detector = Watcher(|_: &[u8]| Ok(Vec::<Sighting>::new()));
-    command_camera::start_with_cats(command, detector, found, true, None, switch.clone())
+    joined(
+        command_camera::start(command, Stills::AllDay, switch.clone()),
+        detector,
+        found,
+        None,
+    )
 }
 
 async fn turn(switch: &Switch, on: bool) {
@@ -137,8 +146,12 @@ async fn no_cat_is_left_on_show_once_the_camera_is_off() {
         Ok(vec![Sighting { cat, score: 0.9 }])
     });
     let command = noted.filming();
-    let _camera =
-        command_camera::start_with_cats(command, detector, found, true, None, switch.clone());
+    let _camera = joined(
+        command_camera::start(command, Stills::AllDay, switch.clone()),
+        detector,
+        found,
+        None,
+    );
     let seen = cats.wait_for(|cats| !cats.is_empty());
     timeout(Duration::from_secs(8), seen)
         .await
@@ -199,7 +212,7 @@ async fn a_camera_that_rests_while_unwatched_waits_for_somebody_after_turning_on
     let noted = Noted::new();
     let switch = Switch::default();
     let command = noted.command(&format!("exec {}", film()));
-    let camera = command_camera::start(command, switch.clone());
+    let camera = command_camera::start(command, Stills::Never, switch.clone()).0;
     next(&mut camera.watch(Quality::High)).await;
 
     turn(&switch, false).await;
