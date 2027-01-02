@@ -1,7 +1,7 @@
 # Models that find cats
 
 kitty-cam comes with a small model, YOLOX-Nano. It can use another one, such as one that was trained on
-pictures of your own cats.
+pictures of your own cats, or a larger one that misses fewer.
 
 ## Use another model
 Put the file where the service can read it, which is not in `/home`, and name it:
@@ -11,8 +11,13 @@ services.kitty-cam.model = "/var/lib/kittycam/model.onnx";
 ```
 
 Without NixOS, that is `--model` or `KITTYCAM_MODEL` on `kittycam serve`. The file is read when the
-service starts, so restart it after a change. The log then says `looking for cats with the model in`. If
-the file cannot be used, the log says why, and the model that comes with kitty-cam is used after all.
+service starts, so restart it after a change. The log then says `looking for cats with the model in`,
+and what for. If the file cannot be used, the log says why, and the model that comes with kitty-cam
+does everything.
+
+With `catDetection = "all-day"`, your model only finds the visits, and the one that comes with
+kitty-cam still draws the boxes, unless `liveBoxes` is off. So your model may be slow. It rests while
+somebody watches, after each look for as long as that took. With `while-watched`, it draws the boxes.
 
 ## Try it first
 `kittycam try` looks at a folder of [kept pictures](setup.md#keep-pictures-of-your-cats) as the
@@ -32,8 +37,9 @@ Time for a look: 45.2 ms, at most 61.0 ms
 ```
 
 - Without `--model`, it tries the model that comes with kitty-cam, to compare with.
-- A visit is what sends "Cat spotted": a cat on show for 8 looks in a row. It lasts until no cat has
-  been on show for 10 minutes. The names are those of the first and the last picture with the cat.
+- A visit is what sends "Cat spotted": a cat on show without a break for at least 3 seconds and 6
+  looks. It lasts until no cat has been on show for 10 minutes. The names are those of the first and
+  the last picture with the cat.
 - The time of a picture is in its name. After more than 5 seconds without one, it starts afresh, as
   nobody knows what was to be seen meanwhile. So the pictures kept every 5 minutes never make a visit.
 - The pictures are scaled to the model's size just as the camera's are. Other files are skipped.
@@ -41,7 +47,8 @@ Time for a look: 45.2 ms, at most 61.0 ms
   altogether is hardly among them.
 
 The service takes up to 5 pictures a second, and about 2 while nobody watches. A model that is slower
-skips some.
+skips some. As a visit needs 6 looks, a model that takes 1 second for one finds a visit after about 6
+seconds, and after about 12 while somebody watches. `kittycam try` does not slow down for that.
 
 ## What the file must hold
 One ONNX file with its weights inside. Everything that is special to a model happens in the file, such

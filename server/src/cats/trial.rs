@@ -222,12 +222,12 @@ mod tests {
         let first = folder.keep_some(2000, 10, true);
         // The same visit, as it is not gone for long enough.
         let again = folder.keep_some(300_000, 2, true);
-        let second = folder.keep_some(1_200_000, 8, true);
+        let second = folder.keep_some(1_200_000, 9, true);
         let expected = [
             format!("Visit from {} to {}", first[0], again[1]),
-            format!("Visit from {} to {}", second[0], second[7]),
+            format!("Visit from {} to {}", second[0], second[8]),
             "Visits: 2".to_owned(),
-            "Pictures: 23, 20 of them with a cat on show".to_owned(),
+            "Pictures: 24, 21 of them with a cat on show".to_owned(),
         ];
         assert_eq!(folder.run(), expected);
     }
@@ -238,13 +238,13 @@ mod tests {
         folder.keep_some(0, 7, true);
         folder.keep_some(10_000, 7, true);
         assert_eq!(folder.run()[0], "Visits: 0");
-        folder.keep_some(12_800, 1, true);
+        folder.keep_some(12_800, 2, true);
         assert_eq!(
             folder.run()[0],
             format!(
                 "Visit from {}-cat.jpg to {}-cat.jpg",
                 NOW + 10_000,
-                NOW + 12_800
+                NOW + 13_200
             )
         );
     }
@@ -254,8 +254,8 @@ mod tests {
         let folder = Folder::new();
         folder.keep_some(0, 1, true);
         folder.keep_some(400, 6, false);
-        let visit = folder.keep_some(2800, 8, true);
-        let expected = format!("Visit from {} to {}", visit[0], visit[7]);
+        let visit = folder.keep_some(2800, 9, true);
+        let expected = format!("Visit from {} to {}", visit[0], visit[8]);
         assert_eq!(folder.run()[0], expected);
     }
 

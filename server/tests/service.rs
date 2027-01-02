@@ -227,6 +227,98 @@ fn a_model_that_cannot_be_used_makes_way_for_the_one_that_is_built_in() {
     }
 }
 
+/// Which model does what is told by the log, as the stand-in gives no pictures.
+#[test]
+fn says_which_model_looks_for_visits_and_which_draws_the_boxes() {
+    let model = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/assets/yolox-nano-416x234.onnx"
+    );
+    let stand_in = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/stand-in");
+    let path = format!("{stand_in}:{}", std::env::var("PATH").unwrap());
+    let own = format!("the model in {model}");
+    let built_in = "the model that comes with kitty-cam";
+    let both = "for visits and for boxes on the live video";
+    let (visits, boxes) = ("for visits", "for boxes on the live video");
+    // With each, what the log says, each on a line of its own.
+    for (detection, model, live_boxes, lines) in [
+        (
+            "all-day",
+            Some(model),
+            None,
+            vec![(&*own, visits), (built_in, boxes)],
+        ),
+        (
+            "all-day",
+            Some(model),
+            Some("true"),
+            vec![(&*own, visits), (built_in, boxes)],
+        ),
+        ("all-day", Some(model), Some("false"), vec![(&*own, visits)]),
+        ("all-day", None, None, vec![(built_in, both)]),
+        ("all-day", None, Some("false"), vec![(built_in, visits)]),
+        ("while-watched", Some(model), None, vec![(&*own, boxes)]),
+        ("while-watched", None, None, vec![(built_in, boxes)]),
+        ("while-watched", Some(model), Some("false"), vec![]),
+        ("off", Some(model), None, vec![]),
+    ] {
+        let dir = TempDir::new().unwrap();
+        let notes = dir.path().join("notes");
+        let mut asked = service(dir.path());
+        asked
+            .env("PATH", &path)
+            .env("STAND_IN_NOTES", &notes)
+            .env("KITTYCAM_CAMERA", "videotestsrc")
+            .env("KITTYCAM_CAT_DETECTION", detection)
+            .stderr(Stdio::piped());
+        if let Some(model) = model {
+            asked.env("KITTYCAM_MODEL", model);
+        }
+        if let Some(live_boxes) = live_boxes {
+            asked.env("KITTYCAM_LIVE_BOXES", live_boxes);
+        }
+        let mut service = start(&mut asked);
+        let started = started(&notes);
+        stop(&mut service);
+        let log = std::io::read_to_string(service.stderr.take().unwrap()).unwrap();
+        let said: Vec<_> = log
+            .lines()
+            .filter(|line| line.starts_with("looking for cats"))
+            .collect();
+        let expected: Vec<_> = lines
+            .iter()
+            .map(|(which, job)| format!("looking for cats with {which} {job}"))
+            .collect();
+        let case = format!("{detection} {model:?} {live_boxes:?}");
+        assert_eq!(said, expected, "{case}: {log}");
+        let (_, words) = started.expect("it starts GStreamer");
+        let has_pictures = words.iter().any(|word| word == "fd=3");
+        assert_eq!(has_pictures, !lines.is_empty(), "{case}: {words:?}");
+    }
+}
+
+#[test]
+fn live_boxes_can_be_turned_off_with_an_option_and_only_yes_or_no_is_taken() {
+    for value in ["true", "false"] {
+        let dir = TempDir::new().unwrap();
+        let mut asked = service(dir.path());
+        asked.args(["--live-boxes", value]);
+        stop(&mut start(&mut asked));
+    }
+
+    let dir = TempDir::new().unwrap();
+    let mut option = service(dir.path());
+    option.args(["--live-boxes", "maybe"]);
+    let mut environment = service(dir.path());
+    environment.env("KITTYCAM_LIVE_BOXES", "maybe");
+    for mut asked in [option, environment] {
+        let output = asked.output().unwrap();
+        assert!(!output.status.success());
+        let text = String::from_utf8(output.stderr).unwrap();
+        assert!(text.contains("'--live-boxes <"), "{text}");
+    }
+}
+
 /// A camera that fails is otherwise left alone until somebody watches.
 #[test]
 fn a_camera_that_looks_all_day_is_tried_again_while_nobody_watches() {

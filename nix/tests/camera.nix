@@ -93,6 +93,7 @@ assert
     "helpers"
     "keepClips"
     "keepPictures"
+    "liveBoxes"
     "model"
     "origin"
     "package"
@@ -146,6 +147,8 @@ assert
   == "/var/lib/kittycam/100%%.onnx";
 # The service cannot read where a flake's own files were.
 assert lib.hasPrefix builtins.storeDir (environment { model = ./camera.nix; }).KITTYCAM_MODEL;
+assert (environment { }).KITTYCAM_LIVE_BOXES == "true";
+assert (environment { liveBoxes = false; }).KITTYCAM_LIVE_BOXES == "false";
 assert (environment { }).KITTYCAM_KEEP_PICTURES == "false";
 assert (environment (keeping "all-day")).KITTYCAM_KEEP_PICTURES == "true";
 assert complaints (keeping "all-day") == [ ];

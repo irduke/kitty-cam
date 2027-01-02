@@ -2,6 +2,7 @@
 
 use std::{
     error::Error,
+    fmt,
     io::{self, Write},
     net::SocketAddr,
     path::{Path, PathBuf},
@@ -9,14 +10,14 @@ use std::{
     sync::Arc,
 };
 
-use clap::{Parser, Subcommand, ValueEnum};
+use clap::{ArgAction, Parser, Subcommand, ValueEnum, builder::BoolishValueParser};
 use kittycam::{
     Asset,
     access::{Access, Moment},
     admin::{self, Command},
-    camera::{Camera, Stills},
+    camera::{Camera, Still, Stills},
     cats::{
-        self, Cat,
+        self, Cat, When,
         clips::{self, Recorder},
         history::History,
         kept::{self, Keeper},
@@ -144,9 +145,19 @@ struct CameraOptions {
     #[arg(long, env = "KITTYCAM_CAT_DETECTION", value_enum, default_value_t = CatDetection::Off)]
     cat_detection: CatDetection,
     /// A model to look for cats with, an ONNX file, in place of the one that comes with kitty-cam.
-    /// If it cannot be used, the log says why, and that one is used after all.
+    /// With cat detection all day it finds the visits, and that one still draws the boxes. If it
+    /// cannot be used, the log says why, and that one does everything.
     #[arg(long, env = "KITTYCAM_MODEL")]
     model: Option<PathBuf>,
+    /// Whether to draw boxes around cats on the live video.
+    #[arg(
+        long,
+        env = "KITTYCAM_LIVE_BOXES",
+        default_value_t = true,
+        action = ArgAction::Set,
+        value_parser = BoolishValueParser::new()
+    )]
+    live_boxes: bool,
 }
 
 #[derive(clap::Args)]
@@ -187,78 +198,190 @@ enum CatDetection {
     AllDay,
 }
 
-impl CameraOptions {
-    /// Returns the camera and where it sees cats, which stays silent unless asked to look. Pictures
-    /// that are looked at are kept in `keep_in`, if given. Neither does anything while `switch` is
-    /// off.
-    fn open(
-        self,
-        keep_in: Option<&Path>,
-        switch: Switch,
-    ) -> (Arc<dyn Camera>, watch::Receiver<Vec<Cat>>) {
-        let keeps_none = || {
-            if keep_in.is_some() {
-                eprintln!("no pictures are kept, as that needs a real camera and cat detection");
-            }
-        };
-        match self.camera {
-            Some(source) => {
-                let (rotation, frame_rate) = (self.camera_rotation, self.camera_frame_rate);
-                // Without the detector there is still the video, which matters more.
-                let looks = self.cat_detection != CatDetection::Off;
-                let detector = looks.then(|| load_model(self.model.as_deref())).flatten();
-                let stills = match (&detector, self.cat_detection) {
-                    (None, _) => Stills::Never,
-                    (Some(_), CatDetection::AllDay) => Stills::AllDay,
-                    (Some(_), _) => Stills::WhileFilming,
-                };
-                let (camera, stills) =
-                    gstreamer_camera::start(source, rotation, frame_rate, stills, switch);
-                let Some(detector) = detector else {
-                    keeps_none();
-                    return (Arc::new(camera), no_cats());
-                };
-                let (found, cats) = watch::channel(vec![]);
-                let keeper = keep_in.map(|data_dir| {
-                    let directory = data_dir.join(kept::DIRECTORY);
-                    let directory = directory.display();
-                    eprintln!("keeping pictures of what it looks at in {directory}");
-                    Keeper::start(data_dir, Arc::new(Moment::now))
-                });
-                cats::watch(stills, detector, found, keeper);
-                (Arc::new(camera), cats)
-            }
-            None => {
-                keeps_none();
-                let cats = if self.cat_detection == CatDetection::Off {
-                    no_cats()
-                } else {
-                    test_pattern::cats(switch.clone())
-                };
-                (Arc::new(test_pattern::start(switch)), cats)
-            }
+/// Where cats are seen. Either stays silent if nothing looks for that, and one detector may be
+/// behind both.
+struct Seen {
+    /// For the visits.
+    visits: watch::Receiver<Vec<Cat>>,
+    /// For the boxes on the live video.
+    boxes: watch::Receiver<Vec<Cat>>,
+}
+
+/// What a detector's finds are for.
+#[derive(Clone, Copy, PartialEq)]
+enum Job {
+    VisitsAndBoxes,
+    Visits,
+    Boxes,
+}
+
+impl Job {
+    /// Boxes are only seen with the video, and a detector that only finds visits can leave it room.
+    fn when(self, watched: watch::Receiver<bool>) -> When {
+        match self {
+            Self::VisitsAndBoxes => When::WheneverFree,
+            Self::Visits => When::RestingWhileWatched(watched),
+            Self::Boxes => When::WhileWatched(watched),
         }
     }
 }
 
-/// The model in `file`, or the one that is built in if there is no file or it cannot be used.
-fn load_model(file: Option<&Path>) -> Option<Model> {
-    if let Some(file) = file {
-        let name = file.display();
-        match Model::from_file(file) {
-            Ok(model) => {
-                eprintln!("looking for cats with the model in {name}");
-                return Some(model);
-            }
-            Err(problem) => eprintln!(
-                "cannot use the model in {name}, so the one that comes with kitty-cam looks for \
-                 cats: {problem}"
-            ),
+impl fmt::Display for Job {
+    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        formatter.write_str(match self {
+            Self::VisitsAndBoxes => "for visits and for boxes on the live video",
+            Self::Visits => "for visits",
+            Self::Boxes => "for boxes on the live video",
+        })
+    }
+}
+
+impl CameraOptions {
+    /// Returns the camera and where it sees cats. Pictures that are looked at are kept in
+    /// `keep_in`, if given. Neither does anything while `switch` is off.
+    fn open(mut self, keep_in: Option<&Path>, switch: Switch) -> (Arc<dyn Camera>, Seen) {
+        match self.camera.take() {
+            Some(source) => self.open_camera(source, keep_in, switch),
+            None => self.open_test_pattern(keep_in, switch),
         }
     }
-    Model::built_in()
-        .inspect_err(|problem| eprintln!("cannot look for cats: {problem}"))
+
+    fn open_camera(
+        self,
+        source: Source,
+        keep_in: Option<&Path>,
+        switch: Switch,
+    ) -> (Arc<dyn Camera>, Seen) {
+        let (rotation, frame_rate) = (self.camera_rotation, self.camera_frame_rate);
+        // Without a detector there is still the video, which matters more.
+        let models = self.models();
+        let stills = match self.cat_detection {
+            _ if models.is_empty() => Stills::Never,
+            CatDetection::AllDay => Stills::AllDay,
+            _ => Stills::WhileFilming,
+        };
+        let (camera, stills) =
+            gstreamer_camera::start(source, rotation, frame_rate, stills, switch);
+        let keeper = match keep_in {
+            Some(data_dir) if !models.is_empty() => Some(start_keeper(data_dir)),
+            _ => {
+                keeps_none(keep_in);
+                None
+            }
+        };
+        let seen = look_for_cats(models, &stills, &camera.watched(), keeper);
+        (Arc::new(camera), seen)
+    }
+
+    fn open_test_pattern(self, keep_in: Option<&Path>, switch: Switch) -> (Arc<dyn Camera>, Seen) {
+        keeps_none(keep_in);
+        let cats = if self.cat_detection == CatDetection::Off {
+            no_cats()
+        } else {
+            test_pattern::cats(switch.clone())
+        };
+        let seen = Seen {
+            boxes: if self.live_boxes {
+                cats.clone()
+            } else {
+                no_cats()
+            },
+            visits: cats,
+        };
+        (Arc::new(test_pattern::start(switch)), seen)
+    }
+
+    /// The models to look for cats with, each with what it is for, the one for visits first. The
+    /// log says which they are.
+    fn models(&self) -> Vec<(Model, Job)> {
+        let visits = self.cat_detection == CatDetection::AllDay;
+        let boxes = self.cat_detection != CatDetection::Off && self.live_boxes;
+        let job = match (visits, boxes) {
+            (true, true) => Job::VisitsAndBoxes,
+            (true, false) => Job::Visits,
+            (false, true) => Job::Boxes,
+            (false, false) => return vec![],
+        };
+        let own = self.model.as_deref();
+        let own = own.and_then(|file| Some((file, load_model(file)?)));
+        let Some((file, model)) = own else {
+            return built_in_model(job).into_iter().collect();
+        };
+        let which = format!("the model in {}", file.display());
+        if job != Job::VisitsAndBoxes {
+            say_which_looks(&which, job);
+            return vec![(model, job)];
+        }
+        // A model that finds visits better may be too slow to draw boxes with.
+        say_which_looks(&which, Job::Visits);
+        let mut models = vec![(model, Job::Visits)];
+        models.extend(built_in_model(Job::Boxes));
+        models
+    }
+}
+
+/// The model in `file`, if it can be used.
+fn load_model(file: &Path) -> Option<Model> {
+    Model::from_file(file)
+        .inspect_err(|problem| {
+            let name = file.display();
+            eprintln!(
+                "cannot use the model in {name}, so the one that comes with kitty-cam looks for \
+                 cats: {problem}"
+            );
+        })
         .ok()
+}
+
+fn built_in_model(job: Job) -> Option<(Model, Job)> {
+    let model = Model::built_in()
+        .inspect_err(|problem| eprintln!("cannot look for cats: {problem}"))
+        .ok()?;
+    say_which_looks("the model that comes with kitty-cam", job);
+    Some((model, job))
+}
+
+fn say_which_looks(which: &str, job: Job) {
+    eprintln!("looking for cats with {which} {job}");
+}
+
+fn start_keeper(data_dir: &Path) -> Keeper {
+    let directory = data_dir.join(kept::DIRECTORY);
+    let directory = directory.display();
+    eprintln!("keeping pictures of what it looks at in {directory}");
+    Keeper::start(data_dir, Arc::new(Moment::now))
+}
+
+/// Says so if pictures were to be kept.
+fn keeps_none(keep_in: Option<&Path>) {
+    if keep_in.is_some() {
+        eprintln!("no pictures are kept, as that needs a real camera and cat detection");
+    }
+}
+
+/// Starts each model on the stills. The first of them also keeps the pictures.
+fn look_for_cats(
+    models: Vec<(Model, Job)>,
+    stills: &watch::Receiver<Still>,
+    watched: &watch::Receiver<bool>,
+    mut keeper: Option<Keeper>,
+) -> Seen {
+    let mut seen = Seen {
+        visits: no_cats(),
+        boxes: no_cats(),
+    };
+    for (model, job) in models {
+        let (found, cats) = watch::channel(vec![]);
+        let when = job.when(watched.clone());
+        cats::watch(stills.clone(), model, when, found, keeper.take());
+        if job != Job::Boxes {
+            seen.visits = cats.clone();
+        }
+        if job != Job::Visits {
+            seen.boxes = cats;
+        }
+    }
+    seen
 }
 
 fn try_model(model: Option<&Path>, pictures: &Path) -> Result<(), Box<dyn Error>> {
@@ -266,7 +389,7 @@ fn try_model(model: Option<&Path>, pictures: &Path) -> Result<(), Box<dyn Error>
     trial::run(model, pictures, &mut io::stdout())
 }
 
-/// For a camera that nobody looks for cats in.
+/// For what nothing looks for cats for.
 fn no_cats() -> watch::Receiver<Vec<Cat>> {
     watch::channel(vec![]).1
 }
@@ -370,9 +493,9 @@ async fn serve(
     }
     // Known before the camera is first opened, which it must not be while off.
     let switch = Switch::open(data_dir)?;
-    let (camera, cats) = camera.open(pictures.keep_pictures.then_some(data_dir), switch);
+    let (camera, seen) = camera.open(pictures.keep_pictures.then_some(data_dir), switch);
     let history = all_day.then(|| History::open(data_dir, Arc::new(Moment::now)));
-    let viewers = Viewers::bind(addr, Arc::clone(&camera), cats.clone()).await?;
+    let viewers = Viewers::bind(addr, Arc::clone(&camera), seen.boxes).await?;
     if let Some(history) = &history {
         let recorder = keep_clips.then(|| {
             let directory = data_dir.join(clips::DIRECTORY);
@@ -380,7 +503,7 @@ async fn serve(
             eprintln!("keeping a clip of each visit in {directory}");
             Recorder::new(camera, viewers.clone(), data_dir)
         });
-        let announcing = visits::announce(cats, notifier.clone(), history.clone(), recorder);
+        let announcing = visits::announce(seen.visits, notifier.clone(), history.clone(), recorder);
         tokio::spawn(announcing);
     }
     let stopped = async {

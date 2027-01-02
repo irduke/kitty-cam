@@ -85,12 +85,22 @@ in
       ];
       default = "off";
       description = ''
-        When to look for cats. `while-watched` looks while somebody watches, and draws boxes around
-        them on the phones. `all-day` also looks while nobody watches, about twice a second, and
-        sends a notification when a cat comes, to the phones that have notifications on. The camera
+        When to look for cats. `while-watched` looks while somebody watches, to draw boxes around
+        them on the phones, as `liveBoxes` says. `all-day` also looks while nobody watches, about
+        twice a second, and sends a notification when a cat comes, to the phones that have
+        notifications on. The camera
         is then on all day. No video is made for this and the pictures stay in memory, unless
         `keepClips` or `keepPictures` is on. When the cats came and went is kept for 14 days, and the
         app shows the last 7.
+      '';
+    };
+
+    liveBoxes = lib.mkOption {
+      type = lib.types.bool;
+      default = true;
+      description = ''
+        Whether to draw boxes around cats on the live video, where `catDetection` looks for any.
+        Without them, nothing looks for cats just because somebody watches.
       '';
     };
 
@@ -100,8 +110,9 @@ in
       example = "/var/lib/kittycam/model.onnx";
       description = ''
         A model to look for cats with, an ONNX file as in kitty-cam's `docs/models.md`, in place of the
-        one that comes with kitty-cam. If it cannot be used, the log says why, and that one is used
-        after all. It is read when kitty-cam starts, and kitty-cam's user must be able to read it,
+        one that comes with kitty-cam. With `catDetection = "all-day"` it finds the visits, and may
+        be slow, while the one that comes with kitty-cam draws the boxes. With `while-watched` it
+        draws the boxes. If it cannot be used, the log says why, and that one does everything. It is read when kitty-cam starts, and kitty-cam's user must be able to read it,
         which it cannot in {file}`/home`. A path in quotes is read from there. One without quotes is
         copied to the Nix store, which every user of the machine can read.
       '';
@@ -271,6 +282,7 @@ in
         KITTYCAM_CAMERA_ROTATION = toString cfg.camera.rotation;
         KITTYCAM_CAMERA_FRAME_RATE = toString cfg.camera.frameRate;
         KITTYCAM_CAT_DETECTION = cfg.catDetection;
+        KITTYCAM_LIVE_BOXES = lib.boolToString cfg.liveBoxes;
         # In a string, a path without quotes leads to its copy in the store.
         KITTYCAM_MODEL =
           if cfg.model == null then null else lib.replaceStrings [ "%" ] [ "%%" ] "${cfg.model}";
