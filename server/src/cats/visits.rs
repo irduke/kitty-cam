@@ -5,7 +5,7 @@ use std::{io, time::Duration};
 use tokio::{
     sync::watch,
     task::spawn_blocking,
-    time::{Instant, timeout_at},
+    time::{Instant, sleep_until, timeout_at},
 };
 
 use super::{Cat, clips::Recorder, history::History};
@@ -119,7 +119,8 @@ impl Visits {
     }
 }
 
-/// Reports the visits in what `cats` hears after every look, until its sender is gone. With each
+/// Reports the visits in what `cats` hears after every look, until its sender is gone and a visit
+/// that goes on then is over. With each
 /// comes how long ago the cat was last on show. Starts with a visit that goes on if `cut_short` says
 /// how long ago its cat was on show.
 async fn follow(
@@ -148,7 +149,7 @@ async fn follow(
             None => cats.changed().await,
         };
         if look.is_err() {
-            return;
+            break;
         }
         let has_cat = !cats.borrow_and_update().is_empty();
         let now = began.elapsed();
@@ -158,6 +159,14 @@ async fn follow(
         } else if visits.is_ongoing() && has_cat && now - noted >= NOTED_EVERY {
             noted = now;
             report(Visit::GoesOn, Duration::ZERO);
+        }
+    }
+    // Nothing looks any more, as after the detector crashed, so the cat is not seen again.
+    visits.look(began.elapsed(), false);
+    if let Some(over) = visits.over_at() {
+        sleep_until(began + over).await;
+        if let Some(since_the_cat) = visits.end_if_over(began.elapsed()) {
+            report(Visit::Ended, since_the_cat);
         }
     }
 }

@@ -17,10 +17,13 @@ use std::{
 
 use kittycam::camera::Stills;
 use kittycam::{
-    access::Moment,
+    access::{Access, Clock, Moment},
     camera::{Camera, LiveCamera},
-    cats::{Cat, Detector, PictureSize, Sighting, Thresholds, kept::Keeper},
+    cats::{
+        Cat, Detector, PictureSize, Sighting, Thresholds, history::History, kept::Keeper, visits,
+    },
     command_camera,
+    notifications::Notifier,
     quality::Quality,
     switch::Switch,
 };
@@ -803,4 +806,48 @@ async fn a_picture_that_cannot_be_decoded_is_neither_looked_at_nor_kept() {
     for file in kept().unwrap() {
         assert!(std::fs::read(file).unwrap() == std::fs::read(&good).unwrap());
     }
+}
+
+/// Nobody looks any more then, so the cat is not seen again.
+#[tokio::test]
+async fn a_visit_still_ends_when_the_detector_has_crashed_during_it() {
+    let data = TempDir::new().unwrap();
+    let clock: Clock = Arc::new(Moment::now);
+    let origin = "http://localhost:8080".parse().unwrap();
+    let access = Access::open(data.path(), &origin, clock.clone()).unwrap();
+    let notifier = Notifier::open(data.path(), access);
+    let history = History::open(data.path(), clock);
+    let mut looks = 0;
+    let detector = Watcher(move |_: &[u8]| {
+        looks += 1;
+        assert!(looks <= 20, "on purpose");
+        a_cat()
+    });
+    let (send, mut found) = watch::channel(vec![]);
+    tokio::spawn(visits::announce(
+        send.subscribe(),
+        notifier,
+        history.clone(),
+        None,
+    ));
+    let _camera = joined(
+        command_camera::start(
+            sh(&film_and_take_pictures()[2]),
+            Stills::AllDay,
+            Switch::default(),
+        ),
+        detector,
+        send,
+        None,
+    );
+    let is_ongoing = || history.recent().first().map(|visit| visit.is_ongoing);
+    wait_for(|| (is_ongoing() == Some(true)).then_some(())).await;
+    // Until nothing looks for cats any more.
+    let crashed = async { while found.changed().await.is_ok() {} };
+    timeout(Duration::from_secs(8), crashed).await.unwrap();
+    sleep(Duration::from_millis(100)).await;
+    assert_eq!(is_ongoing(), Some(true), "not at once");
+
+    skip(11 * 60).await;
+    wait_for(|| (is_ongoing() == Some(false)).then_some(())).await;
 }
