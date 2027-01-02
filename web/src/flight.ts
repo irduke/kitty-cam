@@ -60,9 +60,11 @@ export function createFlight(video: HTMLVideoElement, still: HTMLCanvasElement, 
   return {
     freeze() {
       if (!still.hidden || !video.videoWidth) return;
+      const context = still.getContext('2d');
+      if (!context) return; // A phone that is short of memory goes without the still.
       still.width = video.videoWidth;
       still.height = video.videoHeight;
-      still.getContext('2d')!.drawImage(video, 0, 0);
+      context.drawImage(video, 0, 0);
       still.hidden = false;
     },
     intoEye() {

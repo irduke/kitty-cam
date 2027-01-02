@@ -264,6 +264,24 @@ for (const [name, trouble] of [['is out of reach', 'abort'], ['fails', 500]] as 
   });
 }
 
+test('a phone that cannot draw the last picture still says that the camera is off', async ({ phone: { page } }) => {
+  await seesMovingPicture(page, 5000);
+  await page.evaluate(() => { HTMLCanvasElement.prototype.getContext = () => null; });
+  await turnOffInSettings(page);
+  await isOff(page);
+});
+
+test('a camera that went off is off, also when the answer gets lost', async ({ phone: { page } }) => {
+  await seesMovingPicture(page, 5000);
+  await page.route('**/api/camera', async (route) => {
+    await route.fetch();
+    await route.abort();
+  });
+  await turnOffInSettings(page);
+  await isOff(page);
+  await expect(cameraSwitch(page)).not.toBeChecked();
+});
+
 test('the cat goes back to sleep and says so when it cannot be woken', async ({ phone: { page } }) => {
   await seesMovingPicture(page, 5000);
   await turnOffInSettings(page);

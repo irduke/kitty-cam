@@ -31,8 +31,9 @@ export function holdWhileAsking(screen: VideoScreen) {
     /** The server has done as asked, unless `failure` says otherwise. */
     answered(on: boolean, failure?: string) {
       isAsking = false;
-      if (failure) screen.failed(failure);
-      else if (!on) screen.off();
+      if (!failure && !on) screen.off();
+      // If it is off after all, that did work.
+      if (failure && on) screen.failed(failure);
     },
   };
 }

@@ -29,12 +29,13 @@ test('says off once the server has turned it off, and passes on the news again',
 });
 
 // What the server shows next tells how things are, so nothing is claimed before that.
-test.each([true, false])('only keeps why a request did not work (on: %s)', (on) => {
+test.each([true, false])('claims nothing after a request that did not work (on: %s)', (on) => {
   const { screen, held } = start();
   held.asking(on);
   expect(screen.wake).toHaveBeenCalledTimes(on ? 1 : 0);
   held.answered(on, 'why');
-  expect(screen.failed).toHaveBeenCalledExactlyOnceWith('why');
+  // The screen of a camera that is off says why it did not go on. That it went off after all is no failure.
+  expect(screen.failed.mock.calls).toEqual(on ? [['why']] : []);
   expect([screen.off, screen.lost, screen.live].flatMap(({ mock }) => mock.calls)).toEqual([]);
 });
 

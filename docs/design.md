@@ -230,6 +230,8 @@ between phone and server, and no cloud software handles it.
 - The camera's off switch is software. The camera keeps its power, and root on the server can still
   film with it. Any paired phone can turn it on again.
 - If the packet that hangs up on a phone is lost, the phone notices only as the video stops coming.
+- On a full disk, turning the camera off works but is not saved, so a restart turns it on again. Only the
+  log says so.
 - More than 4 tabs or devices with one passkey hang up on each other in turn, each one that was hung
   up on asking again after half a second.
 - A rollback to a version from before the off switch does not know it, and films again.
