@@ -12,15 +12,16 @@ use std::{
         mpsc,
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
-use kittycam::camera::Stills;
+use kittycam::camera::{Still, Stills};
 use kittycam::{
     access::{Access, Clock, Moment},
     camera::{Camera, LiveCamera},
     cats::{
-        Cat, Detector, PictureSize, Sighting, Thresholds, history::History, kept::Keeper, visits,
+        self, Cat, Detector, PictureSize, Sighting, Thresholds, When, history::History,
+        kept::Keeper, visits,
     },
     command_camera,
     notifications::Notifier,
@@ -29,7 +30,10 @@ use kittycam::{
 };
 use tempfile::TempDir;
 use tokio::{
-    sync::watch::{self, Receiver},
+    sync::{
+        mpsc::{UnboundedReceiver, unbounded_channel},
+        watch::{self, Receiver},
+    },
     time::{sleep, timeout},
 };
 use video::{film, next, next_within, rest, skip, wait_for};
@@ -911,4 +915,164 @@ async fn pictures_that_are_no_jpeg_files_leave_the_video_alone() {
         next(&mut video).await;
     }
     assert_eq!(lines(&runs), 1);
+}
+
+/// A camera that gives one picture, and then only films.
+fn one_picture() -> (LiveCamera, Receiver<Still>) {
+    let script = format!("{} && exec {}", picture("a"), film());
+    command_camera::start(sh(&script), Stills::WhileFilming, Switch::default())
+}
+
+#[tokio::test]
+async fn boxes_go_when_watching_ends_and_come_back_with_it() {
+    let (camera, stills) = one_picture();
+    let (send, mut found) = watch::channel(vec![]);
+    let when = When::WhileWatched(camera.watched());
+    cats::watch(stills, Watcher(|_: &[u8]| a_cat()), when, send, None);
+    shows(&mut found, &[CAT]).await;
+
+    // Without a further picture.
+    camera.set_watched(Quality::High, false);
+    shows(&mut found, &[]).await;
+    found.mark_unchanged();
+
+    // And with the same one, which is the newest.
+    camera.set_watched(Quality::Low, true);
+    shows(&mut found, &[CAT]).await;
+}
+
+#[tokio::test]
+async fn a_detector_of_boxes_is_asked_nothing_while_nobody_watches() {
+    let looks = Arc::new(AtomicUsize::new(0));
+    let detector = {
+        let looks = Arc::clone(&looks);
+        Watcher(move |_: &[u8]| {
+            looks.fetch_add(1, Ordering::Relaxed);
+            a_cat()
+        })
+    };
+    let command = film_and_take_pictures();
+    let (camera, stills) = command_camera::start(command, Stills::AllDay, Switch::default());
+    camera.set_watched(Quality::High, false);
+    let (send, mut found) = watch::channel(vec![]);
+    let when = When::WhileWatched(camera.watched());
+    cats::watch(stills, detector, when, send, None);
+    sleep(Duration::from_millis(700)).await;
+    assert_eq!(looks.load(Ordering::Relaxed), 0);
+    assert!(!found.has_changed().unwrap(), "nothing to tell anybody");
+
+    camera.set_watched(Quality::High, true);
+    shows(&mut found, &[CAT]).await;
+    camera.set_watched(Quality::High, false);
+    shows(&mut found, &[]).await;
+    found.mark_unchanged();
+    let before = looks.load(Ordering::Relaxed);
+    sleep(Duration::from_millis(700)).await;
+    assert_eq!(looks.load(Ordering::Relaxed), before);
+    assert!(!found.has_changed().unwrap(), "emptied only once");
+}
+
+#[tokio::test]
+async fn a_box_found_after_watching_ended_is_not_shown() {
+    let (camera, stills) = one_picture();
+    let (looking, mut started) = tokio::sync::mpsc::unbounded_channel();
+    let (go_on, wait) = mpsc::channel::<()>();
+    let detector = Watcher(move |_: &[u8]| {
+        looking.send(()).unwrap();
+        let _ = wait.recv();
+        a_cat()
+    });
+    let (send, found) = watch::channel(vec![]);
+    let when = When::WhileWatched(camera.watched());
+    cats::watch(stills, detector, when, send, None);
+    let look = timeout(Duration::from_secs(8), started.recv()).await;
+    look.expect("it looks").unwrap();
+    camera.set_watched(Quality::High, false);
+    go_on.send(()).unwrap();
+    sleep(Duration::from_millis(500)).await;
+    assert_eq!(*found.borrow(), []);
+}
+
+/// The time from the end of each of a few looks to the start of the next.
+async fn pauses(looks: &mut UnboundedReceiver<(Instant, Instant)>) -> Vec<Duration> {
+    while looks.try_recv().is_ok() {}
+    let mut taken = vec![];
+    // The first may have started before what is measured.
+    for _ in 0..5 {
+        let look = timeout(Duration::from_secs(8), looks.recv()).await;
+        taken.push(look.expect("it goes on looking").unwrap());
+    }
+    let pauses = taken[1..].windows(2);
+    pauses.map(|two| two[1].0 - two[0].1).collect()
+}
+
+#[tokio::test]
+async fn a_detector_of_visits_rests_after_each_look_while_somebody_watches() {
+    const LOOK: Duration = Duration::from_millis(500);
+    let (looked, mut looks) = unbounded_channel();
+    let detector = Watcher(move |_: &[u8]| {
+        let began = Instant::now();
+        thread::sleep(LOOK);
+        let _ = looked.send((began, Instant::now()));
+        a_cat()
+    });
+    let command = film_and_take_pictures();
+    let (camera, stills) = command_camera::start(command, Stills::AllDay, Switch::default());
+    let (send, _found) = watch::channel(vec![]);
+    let when = When::RestingWhileWatched(camera.watched());
+    cats::watch(stills, detector, when, send, None);
+
+    let watched = pauses(&mut looks).await;
+    assert!(watched.iter().all(|pause| *pause >= LOOK), "{watched:?}");
+
+    camera.set_watched(Quality::High, false);
+    // The rest that may be under way.
+    sleep(2 * LOOK).await;
+    let alone = pauses(&mut looks).await;
+    assert!(alone.iter().all(|pause| *pause < LOOK / 2), "{alone:?}");
+}
+
+/// As the service joins them: one detector for visits and one for boxes.
+#[tokio::test]
+async fn a_detector_in_trouble_disturbs_neither_the_other_nor_the_video() {
+    let hangs = || -> Seen {
+        loop {
+            thread::park();
+        }
+    };
+    tokio::join!(other_goes_on(|| panic!("on purpose")), other_goes_on(hangs),);
+}
+
+async fn other_goes_on(trouble: fn() -> Seen) {
+    for trouble_draws_boxes in [false, true] {
+        let command = film_and_take_pictures();
+        let (camera, stills) = command_camera::start(command, Stills::AllDay, Switch::default());
+        let looks = Arc::new(AtomicUsize::new(0));
+        let good = {
+            let looks = Arc::clone(&looks);
+            Watcher(move |_: &[u8]| {
+                looks.fetch_add(1, Ordering::Relaxed);
+                a_cat()
+            })
+        };
+        let bad = Watcher(move |_: &[u8]| trouble());
+        let (send_good, mut found) = watch::channel(vec![]);
+        let (send_bad, _found) = watch::channel(vec![]);
+        let visits = When::RestingWhileWatched(camera.watched());
+        let boxes = When::WhileWatched(camera.watched());
+        if trouble_draws_boxes {
+            cats::watch(stills.clone(), good, visits, send_good, None);
+            cats::watch(stills, bad, boxes, send_bad, None);
+        } else {
+            cats::watch(stills.clone(), bad, visits, send_bad, None);
+            cats::watch(stills, good, boxes, send_good, None);
+        }
+        shows(&mut found, &[CAT]).await;
+        let before = looks.load(Ordering::Relaxed);
+        let mut video = camera.watch(Quality::High);
+        for _ in 0..45 {
+            next(&mut video).await;
+        }
+        wait_for(|| (looks.load(Ordering::Relaxed) > before + 5).then_some(())).await;
+    }
 }

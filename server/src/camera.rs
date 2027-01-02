@@ -82,6 +82,8 @@ const FRAMES_KEPT: usize = 30;
 pub struct LiveCamera {
     frames: Feeds<WeakSender<Frame>>,
     watched: Feeds<watch::Sender<bool>>,
+    /// Whether either of `watched` is true, worked out from them whenever one is set.
+    any_watched: watch::Sender<bool>,
     filming: JoinHandle<()>,
     switch: Switch,
 }
@@ -116,8 +118,16 @@ impl LiveCamera {
             frames: weak,
             filming: tokio::spawn(film(frames, heard)),
             watched,
+            any_watched: watch::Sender::new(true),
             switch,
         }
+    }
+}
+
+impl LiveCamera {
+    /// Says while either feed is watched.
+    pub fn watched(&self) -> watch::Receiver<bool> {
+        self.any_watched.subscribe()
     }
 }
 
@@ -132,6 +142,13 @@ impl Camera for LiveCamera {
         self.watched.get(quality).send_if_modified(|was| {
             let changed = *was != watched;
             *was = watched;
+            changed
+        });
+        // Read under the lock of what it writes, so that the last one to write has seen all.
+        self.any_watched.send_if_modified(|any| {
+            let now = *self.watched.high.borrow() || *self.watched.low.borrow();
+            let changed = *any != now;
+            *any = now;
             changed
         });
     }
@@ -152,6 +169,23 @@ mod tests {
     use tokio::sync::broadcast::error::RecvError;
 
     use super::*;
+
+    #[tokio::test]
+    async fn says_while_either_feed_is_watched() {
+        let camera = LiveCamera::start(Switch::default(), async |_frames, _wanted| {});
+        let watched = camera.watched();
+        assert!(*watched.borrow(), "the high one is at first");
+        for (quality, set, expected) in [
+            (Quality::High, false, false),
+            (Quality::Low, true, true),
+            (Quality::High, true, true),
+            (Quality::Low, false, true),
+            (Quality::High, false, false),
+        ] {
+            camera.set_watched(quality, set);
+            assert_eq!(*watched.borrow(), expected, "{quality:?} {set}");
+        }
+    }
 
     #[tokio::test]
     async fn the_video_ends_when_filming_goes_wrong() {

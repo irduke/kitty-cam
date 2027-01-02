@@ -225,7 +225,7 @@ impl CameraOptions {
                     eprintln!("keeping pictures of what it looks at in {directory}");
                     Keeper::start(data_dir, Arc::new(Moment::now))
                 });
-                cats::watch(stills, detector, found, keeper);
+                cats::watch(stills, detector, cats::When::WheneverFree, found, keeper);
                 (Arc::new(camera), cats)
             }
             None => {

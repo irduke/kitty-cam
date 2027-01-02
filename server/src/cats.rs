@@ -16,7 +16,7 @@ use std::error::Error;
 
 use serde::Serialize;
 
-pub use watching::watch;
+pub use watching::{When, watch};
 
 /// Width and height of the pictures that cats are looked for in, in pixels.
 #[derive(Clone, Copy, Debug, PartialEq)]

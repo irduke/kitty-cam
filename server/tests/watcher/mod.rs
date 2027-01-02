@@ -4,7 +4,7 @@ use std::error::Error;
 
 use kittycam::{
     camera::{LiveCamera, Still},
-    cats::{self, Cat, Detector, PictureSize, Sighting, Thresholds, kept::Keeper},
+    cats::{self, Cat, Detector, PictureSize, Sighting, Thresholds, When, kept::Keeper},
 };
 use tokio::sync::watch;
 
@@ -59,6 +59,6 @@ pub fn joined(
     found: watch::Sender<Vec<Cat>>,
     keeper: Option<Keeper>,
 ) -> LiveCamera {
-    cats::watch(stills, detector, found, keeper);
+    cats::watch(stills, detector, When::WheneverFree, found, keeper);
     camera
 }
