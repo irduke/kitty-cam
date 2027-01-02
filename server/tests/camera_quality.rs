@@ -7,6 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use kittycam::camera::Stills;
 use kittycam::{
     camera::{Camera, Frame},
     gstreamer_camera::{self, Rotation},
@@ -27,8 +28,10 @@ fn gstreamer() -> impl Camera {
         source.parse().unwrap(),
         Rotation::None,
         30,
+        Stills::Never,
         Switch::default(),
     )
+    .0
 }
 
 #[tokio::test]

@@ -15,6 +15,7 @@ use std::{
     time::Duration,
 };
 
+use kittycam::camera::Stills;
 use kittycam::{
     access::Moment,
     camera::Camera,
@@ -30,7 +31,7 @@ use tokio::{
     time::sleep,
 };
 use video::{film, next, wait_for};
-use watcher::{PICTURE_SIZE, Watcher, jpeg};
+use watcher::{PICTURE_SIZE, Watcher, joined, jpeg};
 
 const PICTURE_BYTES: usize = PICTURE_SIZE.bytes();
 
@@ -102,13 +103,15 @@ async fn keeps_private_pictures_as_the_camera_sees_them() {
     fs::create_dir(&directory).unwrap();
     fs::set_permissions(&directory, fs::Permissions::from_mode(0o755)).unwrap();
     let keeper = Keeper::start(home.path(), Arc::new(Moment::now));
-    let _camera = command_camera::start_with_cats(
-        film_and_take_pictures(home.path()),
+    let _camera = joined(
+        command_camera::start(
+            film_and_take_pictures(home.path()),
+            Stills::WhileFilming,
+            Switch::default(),
+        ),
         faint(Arc::default()),
         watch::channel(vec![]).0,
-        false,
         Some(keeper),
-        Switch::default(),
     );
 
     // Two of them at least were looked at upside down.
@@ -144,13 +147,15 @@ async fn the_pictures_after_a_cat_that_is_on_show_are_kept_too() {
         ))
     });
     let keeper = Keeper::start(home.path(), Arc::new(Moment::now));
-    let _camera = command_camera::start_with_cats(
-        film_and_take_pictures(home.path()),
+    let _camera = joined(
+        command_camera::start(
+            film_and_take_pictures(home.path()),
+            Stills::WhileFilming,
+            Switch::default(),
+        ),
         detector,
         watch::channel(vec![]).0,
-        false,
         Some(keeper),
-        Switch::default(),
     );
 
     wait_for(|| (kept(home.path()).len() >= 10).then_some(())).await;
@@ -169,13 +174,15 @@ async fn the_pictures_after_something_faint_are_not_kept() {
         Ok(Vec::from_iter(first.then_some(sighting)))
     });
     let keeper = Keeper::start(home.path(), Arc::new(Moment::now));
-    let _camera = command_camera::start_with_cats(
-        film_and_take_pictures(home.path()),
+    let _camera = joined(
+        command_camera::start(
+            film_and_take_pictures(home.path()),
+            Stills::WhileFilming,
+            Switch::default(),
+        ),
         detector,
         watch::channel(vec![]).0,
-        false,
         Some(keeper),
-        Switch::default(),
     );
 
     wait_for(|| (looks.load(Ordering::Relaxed) >= 20).then_some(())).await;
@@ -193,13 +200,15 @@ async fn a_disk_that_fails_stops_nothing_and_pictures_are_kept_once_it_works() {
     fs::write(&in_the_way, "in the way").unwrap();
     let looks = Arc::new(AtomicUsize::new(0));
     let keeper = Keeper::start(home.path(), Arc::new(Moment::now));
-    let camera = command_camera::start_with_cats(
-        film_and_take_pictures(home.path()),
+    let camera = joined(
+        command_camera::start(
+            film_and_take_pictures(home.path()),
+            Stills::WhileFilming,
+            Switch::default(),
+        ),
         faint(Arc::clone(&looks)),
         watch::channel(vec![]).0,
-        false,
         Some(keeper),
-        Switch::default(),
     );
 
     wait_for(|| (looks.load(Ordering::Relaxed) >= 20).then_some(())).await;
@@ -223,13 +232,15 @@ async fn no_picture_is_kept_of_a_look_that_ends_after_the_camera_is_turned_off()
     });
     let keeper = Keeper::start(home.path(), Arc::new(Moment::now));
     let switch = Switch::default();
-    let _camera = command_camera::start_with_cats(
-        film_and_take_pictures(home.path()),
+    let _camera = joined(
+        command_camera::start(
+            film_and_take_pictures(home.path()),
+            Stills::WhileFilming,
+            switch.clone(),
+        ),
         detector,
         watch::channel(vec![]).0,
-        false,
         Some(keeper),
-        switch.clone(),
     );
     looks.recv().await.unwrap();
 
@@ -248,15 +259,17 @@ async fn a_kept_picture_has_the_size_of_the_source() {
         let source =
             format!("videotestsrc is-live=true ! video/x-raw,width={width},height={height}");
         let keeper = Keeper::start(home.path(), Arc::new(Moment::now));
-        let _camera = gstreamer_camera::start_with_cats(
-            source.parse().unwrap(),
-            Rotation::None,
-            30,
+        let _camera = joined(
+            gstreamer_camera::start(
+                source.parse().unwrap(),
+                Rotation::None,
+                30,
+                Stills::WhileFilming,
+                Switch::default(),
+            ),
             faint(Arc::default()),
             watch::channel(vec![]).0,
-            false,
             Some(keeper),
-            Switch::default(),
         );
         let files = wait_for(|| Some(kept(home.path())).filter(|files| !files.is_empty())).await;
         let size = image::image_dimensions(&files[0]).unwrap();
@@ -278,13 +291,15 @@ async fn a_kept_picture_is_byte_for_byte_what_came_from_the_camera() {
         film = film()
     );
     let keeper = Keeper::start(home.path(), Arc::new(Moment::now));
-    let _camera = command_camera::start_with_cats(
-        ["sh", "-c", &script].map(str::to_owned).to_vec(),
+    let _camera = joined(
+        command_camera::start(
+            ["sh", "-c", &script].map(str::to_owned).to_vec(),
+            Stills::WhileFilming,
+            Switch::default(),
+        ),
         faint(Arc::default()),
         watch::channel(vec![]).0,
-        false,
         Some(keeper),
-        Switch::default(),
     );
     let files = wait_for(|| Some(kept(home.path())).filter(|files| files.len() >= 2)).await;
     for file in files {
@@ -310,15 +325,17 @@ async fn a_kept_picture_gives_the_detector_the_same_bytes_as_the_camera_did() {
     let source = "videotestsrc is-live=true ! video/x-raw,width=1024,height=768";
     let keeper = Keeper::start(home.path(), Arc::new(Moment::now));
     let (seen, mut live) = mpsc::unbounded_channel();
-    let camera = gstreamer_camera::start_with_cats(
-        source.parse().unwrap(),
-        Rotation::Half,
-        30,
+    let camera = joined(
+        gstreamer_camera::start(
+            source.parse().unwrap(),
+            Rotation::Half,
+            30,
+            Stills::WhileFilming,
+            Switch::default(),
+        ),
         recording(seen),
         watch::channel(vec![]).0,
-        false,
         Some(keeper),
-        Switch::default(),
     );
     wait_for(|| (kept(home.path()).len() >= 3).then_some(())).await;
     drop(camera);

@@ -23,6 +23,25 @@ pub struct Frame {
     pub is_keyframe: bool,
 }
 
+/// When a camera is to give still pictures, besides its video.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stills {
+    Never,
+    /// While it films for its video.
+    WhileFilming,
+    /// It goes on filming for them while its video is not wanted, as long as somebody receives them.
+    AllDay,
+}
+
+/// The newest still picture from a camera.
+#[derive(Clone, Debug, Default)]
+pub struct Still {
+    /// Counts the runs of the camera that are over, whose pictures are of no interest any more.
+    pub runs_over: u64,
+    /// A JPEG file, of whatever size the camera gives. There is none between runs.
+    pub jpeg: Option<Bytes>,
+}
+
 /// A source of live video. Each kind of camera has its own adapter.
 pub trait Camera: Send + Sync + 'static {
     /// The feed in this quality, which all its viewers share. Slow viewers skip frames. The

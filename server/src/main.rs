@@ -14,9 +14,9 @@ use kittycam::{
     Asset,
     access::{Access, Moment},
     admin::{self, Command},
-    camera::Camera,
+    camera::{Camera, Stills},
     cats::{
-        Cat,
+        self, Cat,
         clips::{self, Recorder},
         history::History,
         kept::{self, Keeper},
@@ -207,30 +207,26 @@ impl CameraOptions {
                 // Without the detector there is still the video, which matters more.
                 let looks = self.cat_detection != CatDetection::Off;
                 let detector = looks.then(|| load_model(self.model.as_deref())).flatten();
-                if let Some(detector) = detector {
-                    let (found, cats) = watch::channel(vec![]);
-                    let keeper = keep_in.map(|data_dir| {
-                        let directory = data_dir.join(kept::DIRECTORY);
-                        let directory = directory.display();
-                        eprintln!("keeping pictures of what it looks at in {directory}");
-                        Keeper::start(data_dir, Arc::new(Moment::now))
-                    });
-                    let camera = gstreamer_camera::start_with_cats(
-                        source,
-                        rotation,
-                        frame_rate,
-                        detector,
-                        found,
-                        self.cat_detection == CatDetection::AllDay,
-                        keeper,
-                        switch,
-                    );
-                    (Arc::new(camera), cats)
-                } else {
+                let stills = match (&detector, self.cat_detection) {
+                    (None, _) => Stills::Never,
+                    (Some(_), CatDetection::AllDay) => Stills::AllDay,
+                    (Some(_), _) => Stills::WhileFilming,
+                };
+                let (camera, stills) =
+                    gstreamer_camera::start(source, rotation, frame_rate, stills, switch);
+                let Some(detector) = detector else {
                     keeps_none();
-                    let camera = gstreamer_camera::start(source, rotation, frame_rate, switch);
-                    (Arc::new(camera), no_cats())
-                }
+                    return (Arc::new(camera), no_cats());
+                };
+                let (found, cats) = watch::channel(vec![]);
+                let keeper = keep_in.map(|data_dir| {
+                    let directory = data_dir.join(kept::DIRECTORY);
+                    let directory = directory.display();
+                    eprintln!("keeping pictures of what it looks at in {directory}");
+                    Keeper::start(data_dir, Arc::new(Moment::now))
+                });
+                cats::watch(stills, detector, found, keeper);
+                (Arc::new(camera), cats)
             }
             None => {
                 keeps_none();

@@ -5,6 +5,7 @@ mod watcher;
 
 use std::time::Duration;
 
+use kittycam::camera::Stills;
 use kittycam::{
     camera::{Camera, LiveCamera},
     command_camera,
@@ -18,7 +19,7 @@ use tokio::{
     time::{Instant, sleep, timeout},
 };
 use video::{ffmpeg, film, film_for, next, next_within, rest, skip, wait_for};
-use watcher::Watcher;
+use watcher::{Watcher, joined};
 
 const SPS: u8 = 7;
 const PPS: u8 = 8;
@@ -45,8 +46,10 @@ async fn gstreamer_behaves_like_a_camera() {
         source.parse().unwrap(),
         Rotation::None,
         30,
+        Stills::Never,
         Switch::default(),
-    );
+    )
+    .0;
     behaves_like_a_camera(&camera, Duration::from_secs(3)).await;
 }
 
@@ -54,15 +57,17 @@ async fn gstreamer_behaves_like_a_camera() {
 async fn gstreamer_behaves_like_a_camera_while_it_looks_for_cats() {
     let source = "videotestsrc is-live=true ! video/x-raw,width=1280,height=720";
     let (found, looks) = watch::channel(vec![]);
-    let camera = gstreamer_camera::start_with_cats(
-        source.parse().unwrap(),
-        Rotation::None,
-        30,
+    let camera = joined(
+        gstreamer_camera::start(
+            source.parse().unwrap(),
+            Rotation::None,
+            30,
+            Stills::WhileFilming,
+            Switch::default(),
+        ),
         Watcher(|_: &[u8]| Ok(vec![])),
         found,
-        false,
         None,
-        Switch::default(),
     );
     behaves_like_a_camera(&camera, Duration::from_secs(3)).await;
     assert!(looks.has_changed().unwrap(), "it looks for them");
@@ -72,15 +77,18 @@ async fn gstreamer_behaves_like_a_camera_while_it_looks_for_cats() {
 async fn a_command_behaves_like_a_camera() {
     let camera = command_camera::start(
         ffmpeg("-t 60", "-x264-params keyint=15:repeat-headers=1"),
+        Stills::Never,
         Switch::default(),
-    );
+    )
+    .0;
     films_well(&camera, Quality::High, Duration::from_secs(3)).await;
 }
 
 #[tokio::test]
 async fn pictures_made_of_several_slices_stay_whole() {
     let several = "-x264-params keyint=15:repeat-headers=1:slices=4:aud=0";
-    let camera = command_camera::start(ffmpeg("-t 60", several), Switch::default());
+    let camera =
+        command_camera::start(ffmpeg("-t 60", several), Stills::Never, Switch::default()).0;
     films_well(&camera, Quality::High, Duration::from_secs(3)).await;
 }
 
@@ -88,8 +96,10 @@ async fn pictures_made_of_several_slices_stay_whole() {
 async fn a_command_that_stops_is_started_again() {
     let short = command_camera::start(
         ffmpeg("-t 0.5", "-x264-params keyint=15:repeat-headers=1"),
+        Stills::Never,
         Switch::default(),
-    );
+    )
+    .0;
     let mut frames = short.watch(Quality::High);
     let mut last = next(&mut frames).await;
     for _ in 0..40 {
@@ -108,8 +118,10 @@ async fn a_camera_can_be_plugged_in_later() {
     let program = dir.path().join("camera");
     let camera = command_camera::start(
         vec!["sh".into(), program.display().to_string()],
+        Stills::Never,
         Switch::default(),
-    );
+    )
+    .0;
     let mut frames = camera.watch(Quality::High);
     let early = timeout(Duration::from_secs(1), frames.recv()).await;
     assert!(early.is_err(), "viewers wait");
@@ -125,7 +137,12 @@ async fn everything_the_command_started_ends_with_the_camera() {
     let dir = tempfile::TempDir::new().unwrap();
     let pid_file = dir.path().join("pids");
     let script = format!("sleep 60 & echo $$ $! > {}; wait", pid_file.display());
-    let camera = command_camera::start(vec!["sh".into(), "-c".into(), script], Switch::default());
+    let camera = command_camera::start(
+        vec!["sh".into(), "-c".into(), script],
+        Stills::Never,
+        Switch::default(),
+    )
+    .0;
     let pids = wait_for(|| {
         std::fs::read_to_string(&pid_file)
             .ok()
@@ -152,7 +169,12 @@ async fn everything_a_failed_command_started_has_ended_before_the_next_run() {
         dir.path().join("camera").display(),
         notes = notes.display()
     );
-    let _camera = command_camera::start(vec!["sh".into(), "-c".into(), script], Switch::default());
+    let _camera = command_camera::start(
+        vec!["sh".into(), "-c".into(), script],
+        Stills::Never,
+        Switch::default(),
+    )
+    .0;
     let runs = || std::fs::read_to_string(&notes).unwrap_or_default();
     wait_for(|| (runs().lines().count() >= 3).then_some(())).await;
     assert!(!runs().contains("busy"), "{}", runs());
@@ -163,7 +185,12 @@ async fn a_command_rests_once_nobody_has_watched_for_half_a_minute() {
     let dir = tempfile::TempDir::new().unwrap();
     let notes = dir.path().join("notes");
     let script = format!("sleep 60 & echo $$ $! >>{}; {}", notes.display(), film());
-    let camera = command_camera::start(vec!["sh".into(), "-c".into(), script], Switch::default());
+    let camera = command_camera::start(
+        vec!["sh".into(), "-c".into(), script],
+        Stills::Never,
+        Switch::default(),
+    )
+    .0;
     let runs = || std::fs::read_to_string(&notes).unwrap_or_default();
     let running = || {
         let runs = runs();
@@ -202,7 +229,12 @@ async fn the_low_quality_alone_keeps_the_command_running() {
         "{film} & echo $$ >>{}; exec {film} >&0 </dev/null",
         pid_file.display()
     );
-    let camera = command_camera::start(vec!["sh".into(), "-c".into(), script], Switch::default());
+    let camera = command_camera::start(
+        vec!["sh".into(), "-c".into(), script],
+        Stills::Never,
+        Switch::default(),
+    )
+    .0;
     let runs = || std::fs::read_to_string(&pid_file).unwrap_or_default();
     next(&mut camera.watch(Quality::High)).await;
     camera.set_watched(Quality::High, false);
@@ -235,7 +267,12 @@ async fn only_a_quality_that_somebody_watches_can_be_silent_for_too_long() {
         notes.display()
     );
     let runs = || std::fs::read_to_string(&notes).map_or(0, |notes| notes.lines().count());
-    let camera = command_camera::start(vec!["sh".into(), "-c".into(), script], Switch::default());
+    let camera = command_camera::start(
+        vec!["sh".into(), "-c".into(), script],
+        Stills::Never,
+        Switch::default(),
+    )
+    .0;
     next(&mut camera.watch(Quality::High)).await;
     film_for(&camera, Quality::High, 45).await;
     assert_eq!(runs(), 1, "nobody misses the low one");
@@ -254,7 +291,12 @@ async fn a_failing_command_runs_once_and_then_not_until_somebody_watches() {
     let notes = dir.path().join("notes");
     let script = format!("echo run >>{}", notes.display());
     let runs = || std::fs::read_to_string(&notes).map_or(0, |notes| notes.lines().count());
-    let camera = command_camera::start(vec!["sh".into(), "-c".into(), script], Switch::default());
+    let camera = command_camera::start(
+        vec!["sh".into(), "-c".into(), script],
+        Stills::Never,
+        Switch::default(),
+    )
+    .0;
     // The service says so at once, before the command has started.
     camera.set_watched(Quality::High, false);
     wait_for(|| (runs() > 0).then_some(())).await;
@@ -306,7 +348,12 @@ impl UnreliableCamera {
     async fn that_keeps_failing() -> Self {
         let dir = tempfile::TempDir::new().unwrap();
         let program = dir.path().join("sh").display().to_string();
-        let camera = command_camera::start(vec![program, "-c".into(), film()], Switch::default());
+        let camera = command_camera::start(
+            vec![program, "-c".into(), film()],
+            Stills::Never,
+            Switch::default(),
+        )
+        .0;
         for _ in 0..8 {
             sleep(Duration::from_millis(10)).await;
             skip(20).await;

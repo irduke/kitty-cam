@@ -2,7 +2,11 @@
 
 use std::error::Error;
 
-use kittycam::cats::{Detector, PictureSize, Sighting, Thresholds};
+use kittycam::{
+    camera::{LiveCamera, Still},
+    cats::{self, Cat, Detector, PictureSize, Sighting, Thresholds, kept::Keeper},
+};
+use tokio::sync::watch;
 
 pub const PICTURE_SIZE: PictureSize = PictureSize {
     width: 416,
@@ -45,4 +49,16 @@ pub fn jpeg(width: u16, height: u16, colour: impl Fn(u16, u16) -> [u8; 3]) -> Ve
         .encode(&pixels, width, height, jpeg_encoder::ColorType::Rgb)
         .unwrap();
     jpeg
+}
+
+/// Has `detector` look for cats in a camera's stills, as the service does.
+#[allow(dead_code, reason = "not every test joins the two")]
+pub fn joined(
+    (camera, stills): (LiveCamera, watch::Receiver<Still>),
+    detector: impl Detector,
+    found: watch::Sender<Vec<Cat>>,
+    keeper: Option<Keeper>,
+) -> LiveCamera {
+    cats::watch(stills, detector, found, keeper);
+    camera
 }

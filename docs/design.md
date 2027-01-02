@@ -69,7 +69,10 @@ between phone and server, and no cloud software handles it.
   scaled, averaging the pixels. So neither the camera nor the model knows the other's size. A picture
   that cannot be decoded shows nothing. YOLOX-Nano ([Apache 2.0](../server/assets/yolox-nano-416x234.txt)),
   built into the program and run by `tract`, looks at the newest one on its own low-priority thread,
-  so a slow or broken detector never holds up the video. The model knows cats that are the right
+  so a slow or broken detector never holds up the video. The camera knows nothing of cats: it gives its videos and, if asked at its start, its
+  newest JPEG file and when its run is over. What looks for cats starts from those, and `main.rs`
+  joins the two. Another camera needs only to send video and JPEG files, and another detector only to
+  be a `Detector`. The model knows cats that are the right
   way up: until it finds one, it looks at every second picture upside down, and then stays with the
   way that found it. A box appears at a score of 0.3 (0.5 upside down), stays from 0.1 while it
   overlaps the box shown, and survives 4 looks without the cat, however far apart they are. The box

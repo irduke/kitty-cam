@@ -6,8 +6,7 @@ use clap::ValueEnum;
 use tokio::sync::watch;
 
 use crate::{
-    camera::LiveCamera,
-    cats::{Cat, Detector, kept::Keeper},
+    camera::{LiveCamera, Still, Stills},
     command_camera,
     quality::Quality,
     switch::Switch,
@@ -40,28 +39,18 @@ pub enum Rotation {
     Half,
 }
 
-/// Films with `gst-launch-1.0`, at `frame_rate` pictures a second. Must be called within a Tokio
-/// runtime.
-pub fn start(source: Source, rotation: Rotation, frame_rate: u32, switch: Switch) -> LiveCamera {
-    command_camera::start(command(source, rotation, frame_rate, false), switch)
-}
-
-/// Like `start`, and has `detector` look for cats while it films. `found` hears after every look
-/// which ones to show, and that there are none when the camera rests. With `all_day`, it never does.
-/// `keeper`, if there is one, keeps some of the pictures that were looked at.
-#[expect(clippy::too_many_arguments, reason = "each is a setting of its own")]
-pub fn start_with_cats(
+/// Films with `gst-launch-1.0`, at `frame_rate` pictures a second, and gives still pictures when
+/// `stills` says, as `command_camera::start` does. Must be called within a Tokio runtime.
+pub fn start(
     source: Source,
     rotation: Rotation,
     frame_rate: u32,
-    detector: impl Detector,
-    found: watch::Sender<Vec<Cat>>,
-    all_day: bool,
-    keeper: Option<Keeper>,
+    stills: Stills,
     switch: Switch,
-) -> LiveCamera {
-    let command = command(source, rotation, frame_rate, true);
-    command_camera::start_with_cats(command, detector, found, all_day, keeper, switch)
+) -> (LiveCamera, watch::Receiver<Still>) {
+    let with_stills = stills != Stills::Never;
+    let command = command(source, rotation, frame_rate, with_stills);
+    command_camera::start(command, stills, switch)
 }
 
 /// The start of a branch from a `tee` of this name, which keeps only the newest picture.
@@ -69,14 +58,14 @@ fn branch(tee: &str) -> String {
     format!("{tee}. ! queue leaky=downstream max-size-buffers=1 max-size-bytes=0 max-size-time=0")
 }
 
-fn command(source: Source, rotation: Rotation, frame_rate: u32, pictures: bool) -> Vec<String> {
+fn command(source: Source, rotation: Rotation, frame_rate: u32, stills: bool) -> Vec<String> {
     let mut command = vec!["gst-launch-1.0".to_owned(), "-q".to_owned()];
     command.extend(source.0);
     let videos = both_qualities(rotation, frame_rate);
     command.extend(videos.split_whitespace().map(str::to_owned));
-    if pictures {
-        let pictures = still_pictures(rotation);
-        command.extend(pictures.split_whitespace().map(str::to_owned));
+    if stills {
+        let stills = still_pictures(rotation);
+        command.extend(stills.split_whitespace().map(str::to_owned));
     }
     command
 }
@@ -140,18 +129,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn looking_for_cats_only_adds_to_the_command() {
-        let command = |pictures| {
+    fn still_pictures_only_add_to_the_command() {
+        let command = |stills| {
             let source = "videotestsrc is-live=true".parse().unwrap();
-            command(source, Rotation::Half, 30, pictures)
+            command(source, Rotation::Half, 30, stills)
         };
         let outputs = |command: &[String]| -> Vec<String> {
             let outputs = command.iter().filter(|word| word.starts_with("fd="));
             outputs.cloned().collect()
         };
-        let (plain, with_cats) = (command(false), command(true));
+        let (plain, with_stills) = (command(false), command(true));
         assert_eq!(outputs(&plain), ["fd=1", "fd=0"]);
-        assert_eq!(outputs(&with_cats), ["fd=1", "fd=0", "fd=3"]);
-        assert!(with_cats.starts_with(&plain));
+        assert_eq!(outputs(&with_stills), ["fd=1", "fd=0", "fd=3"]);
+        assert!(with_stills.starts_with(&plain));
     }
 }

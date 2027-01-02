@@ -8,6 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use kittycam::camera::Stills;
 use kittycam::{
     camera::{Camera, Frame},
     cats::{Cat, Detector, PictureSize, Sighting, Thresholds},
@@ -21,7 +22,7 @@ use tokio::{
     time::{sleep, timeout},
 };
 use video::{brightness, brightness_of_each, next, probe, rest, size, skip};
-use watcher::Watcher;
+use watcher::{Watcher, joined};
 
 /// Colour bars, brightest at the top left. Camera links often have a & or a $ in them too.
 const BARS: &str =
@@ -53,8 +54,10 @@ async fn film(
         source.parse().unwrap(),
         rotation,
         frame_rate,
+        Stills::Never,
         Switch::default(),
-    );
+    )
+    .0;
     let (high, low) = join!(
         two_groups(&camera, Quality::High),
         two_groups(&camera, Quality::Low)
@@ -136,15 +139,17 @@ async fn small_pictures(
     });
     let source = source.parse().unwrap();
     let found = watch::Sender::new(vec![]);
-    let _camera = gstreamer_camera::start_with_cats(
-        source,
-        rotation,
-        frame_rate,
+    let _camera = joined(
+        gstreamer_camera::start(
+            source,
+            rotation,
+            frame_rate,
+            Stills::WhileFilming,
+            Switch::default(),
+        ),
         detector,
         found,
-        false,
         None,
-        Switch::default(),
     );
     let mut first = vec![];
     while first.len() < 6 {
@@ -212,15 +217,17 @@ impl Detector for Square {
 async fn a_detector_gets_the_whole_picture_in_the_size_that_it_asks_for() {
     let white = "videotestsrc is-live=true pattern=white ! video/x-raw,width=1280,height=720";
     let (send, mut pictures) = mpsc::unbounded_channel();
-    let _camera = gstreamer_camera::start_with_cats(
-        white.parse().unwrap(),
-        Rotation::None,
-        30,
+    let _camera = joined(
+        gstreamer_camera::start(
+            white.parse().unwrap(),
+            Rotation::None,
+            30,
+            Stills::WhileFilming,
+            Switch::default(),
+        ),
         Square(send),
         watch::Sender::new(vec![]),
-        false,
         None,
-        Switch::default(),
     );
     let picture = timeout(Duration::from_secs(30), pictures.recv()).await;
     let picture = picture.expect("a picture in time").unwrap();
@@ -317,15 +324,17 @@ async fn the_detector_gets_the_same_pictures_about_twice_a_second_while_nobody_w
             score: 1.0,
         }])
     });
-    let camera = gstreamer_camera::start_with_cats(
-        still.parse().unwrap(),
-        Rotation::Half,
-        30,
+    let camera = joined(
+        gstreamer_camera::start(
+            still.parse().unwrap(),
+            Rotation::Half,
+            30,
+            Stills::AllDay,
+            Switch::default(),
+        ),
         detector,
         watch::Sender::new(vec![]),
-        true,
         None,
-        Switch::default(),
     );
     let mut take = async || {
         let picture = timeout(Duration::from_secs(30), pictures.recv()).await;
@@ -389,15 +398,17 @@ async fn no_old_picture_is_shown_after_a_long_wait() {
          format=i420 framerate=30/1 ! clocksync",
         file.display()
     );
-    let camera = gstreamer_camera::start_with_cats(
-        source.parse().unwrap(),
-        Rotation::None,
-        1,
+    let camera = joined(
+        gstreamer_camera::start(
+            source.parse().unwrap(),
+            Rotation::None,
+            1,
+            Stills::AllDay,
+            Switch::default(),
+        ),
         Watcher(|_: &[u8]| Ok(vec![])),
         watch::Sender::new(vec![]),
-        true,
         None,
-        Switch::default(),
     );
     camera.set_watched(Quality::Low, true);
     for quality in [Quality::High, Quality::Low] {
