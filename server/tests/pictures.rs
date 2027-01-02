@@ -21,6 +21,7 @@ use kittycam::{
     cats::{PictureSize, Sighting, kept::Keeper},
     command_camera,
     quality::Quality,
+    switch::Switch,
 };
 use tempfile::TempDir;
 use tokio::{sync::watch, time::sleep};
@@ -100,6 +101,7 @@ async fn keeps_private_pictures_as_the_camera_sees_them() {
         watch::channel(vec![]).0,
         false,
         Some(keeper),
+        Switch::default(),
     );
 
     // Two of them at least were looked at upside down.
@@ -141,6 +143,7 @@ async fn the_pictures_after_a_cat_that_is_on_show_are_kept_too() {
         watch::channel(vec![]).0,
         false,
         Some(keeper),
+        Switch::default(),
     );
 
     wait_for(|| (kept(home.path()).len() >= 10).then_some(())).await;
@@ -165,6 +168,7 @@ async fn the_pictures_after_something_faint_are_not_kept() {
         watch::channel(vec![]).0,
         false,
         Some(keeper),
+        Switch::default(),
     );
 
     wait_for(|| (looks.load(Ordering::Relaxed) >= 20).then_some(())).await;
@@ -188,6 +192,7 @@ async fn a_disk_that_fails_stops_nothing_and_pictures_are_kept_once_it_works() {
         watch::channel(vec![]).0,
         false,
         Some(keeper),
+        Switch::default(),
     );
 
     wait_for(|| (looks.load(Ordering::Relaxed) >= 20).then_some(())).await;

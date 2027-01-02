@@ -23,6 +23,7 @@ use crate::{
     camera::{Feeds, Frame, LONGEST_SILENCE, LiveCamera},
     cats::{Cat, Detector, Watching, kept::Keeper},
     h264::{Picture, Pictures},
+    switch::Switch,
     wanted::until_told,
 };
 
@@ -46,12 +47,14 @@ const OLD_VIDEO: Duration = Duration::from_millis(50);
 /// How long killed processes may take to disappear. It is almost always a few milliseconds.
 const LONGEST_FAREWELL: Duration = Duration::from_secs(1);
 
-/// Runs `command`, a program and its arguments, while a feed is wanted. It writes the high quality
+/// Runs `command`, a program and its arguments, while a feed is wanted and `switch` is on. It writes the high quality
 /// to its standard output, and the low one to its standard input, which is otherwise unused and
 /// can be any pipe. Both need regular IDR keyframes, where new viewers start, and no B-frames.
 /// Must be called within a Tokio runtime.
-pub fn start(command: Vec<String>) -> LiveCamera {
-    LiveCamera::start(|frames, watched| keep_running(command, None, false, frames, watched))
+pub fn start(command: Vec<String>, switch: Switch) -> LiveCamera {
+    LiveCamera::start(switch.clone(), |frames, watched| {
+        keep_running(command, None, false, switch, frames, watched)
+    })
 }
 
 /// Like `start`, for a command that also writes pictures to file descriptor 3, for `detector` to
@@ -70,10 +73,11 @@ pub fn start_with_cats(
     found: watch::Sender<Vec<Cat>>,
     all_day: bool,
     keeper: Option<Keeper>,
+    switch: Switch,
 ) -> LiveCamera {
     let watching = Watching::start(detector, found, keeper);
-    LiveCamera::start(move |frames, watched| {
-        keep_running(command, Some(watching), all_day, frames, watched)
+    LiveCamera::start(switch.clone(), move |frames, watched| {
+        keep_running(command, Some(watching), all_day, switch, frames, watched)
     })
 }
 
@@ -81,66 +85,93 @@ async fn keep_running(
     words: Vec<String>,
     watching: Option<Watching>,
     all_day: bool,
+    switch: Switch,
     frames: Feeds<broadcast::Sender<Frame>>,
     watched: Feeds<watch::Receiver<bool>>,
 ) {
     let clock = Mutex::new(Clock::start());
-    let mut patience = Patience::default();
-    let mut at_first = true;
+    // Whether to film although nobody has asked yet, which only a start of the service does.
+    let mut at_first = switch.is_on();
     // Whether the camera is to go on while neither feed is wanted.
     let stays_on = || all_day && watching.as_ref().is_some_and(|w| !w.has_stopped());
 
     loop {
-        let started = Instant::now();
-        let looking = watching.as_ref().map(|watching| (watching, stays_on()));
-        let trouble = run(&words, looking, at_first, &frames, &watched, &clock).await;
-        at_first = false;
-        if let Some((problem, worked_until)) = trouble {
-            let nobody_watches = !*watched.high.borrow() && !*watched.low.borrow();
-            let resting = stays_on() && nobody_watches;
-            let longest = if resting {
-                LONGEST_RESTING_PAUSE
-            } else {
-                LONGEST_PAUSE
-            };
-            let pause = patience.pause_after(worked_until - started, longest);
-            let program = words.first().map_or("", String::as_str);
-            eprintln!("camera command {program:?}: {problem}, trying again in {pause:?}");
-            let newcomer = async {
-                if resting {
+        // Turning off waits until the command has ended.
+        let _in_use = switch.on().await;
+        // Each time that it is on, earlier failures are forgotten.
+        let mut patience = Patience::default();
+        loop {
+            let until_wanted = async {
+                // Not before the first run, so that the log shows at once whether the camera works.
+                if !at_first && !stays_on() {
                     tokio::select! {
                         () = until_told(&watched.high, true) => {}
                         () = until_told(&watched.low, true) => {}
                     }
-                } else {
-                    tokio::select! {
-                        () = somebody_starts_watching(&watched.high) => {}
-                        () = somebody_starts_watching(&watched.low) => {}
-                    }
                 }
             };
-            // Either way it is time to look again at what is wanted.
-            let _ = timeout(pause, newcomer).await;
-        } else {
-            patience.ran_for(started.elapsed(), LONGEST_PAUSE);
-        }
-        // Not before the first run, so that the log shows at once whether the camera works.
-        if !stays_on() {
             tokio::select! {
-                () = until_told(&watched.high, true) => {}
-                () = until_told(&watched.low, true) => {}
+                // First, so that a camera that is off is not run.
+                biased;
+                () = switch.off() => break,
+                () = until_wanted => {}
+            }
+            let started = Instant::now();
+            let looking = watching.as_ref().map(|watching| (watching, stays_on()));
+            let trouble = run(
+                &words, looking, at_first, &switch, &frames, &watched, &clock,
+            )
+            .await;
+            at_first = false;
+            let Some((problem, worked_until)) = trouble else {
+                patience.ran_for(started.elapsed(), LONGEST_PAUSE);
+                continue;
+            };
+            let pausing = async {
+                let nobody_watches = !*watched.high.borrow() && !*watched.low.borrow();
+                let resting = stays_on() && nobody_watches;
+                let longest = if resting {
+                    LONGEST_RESTING_PAUSE
+                } else {
+                    LONGEST_PAUSE
+                };
+                let pause = patience.pause_after(worked_until - started, longest);
+                let program = words.first().map_or("", String::as_str);
+                eprintln!("camera command {program:?}: {problem}, trying again in {pause:?}");
+                let newcomer = async {
+                    if resting {
+                        tokio::select! {
+                            () = until_told(&watched.high, true) => {}
+                            () = until_told(&watched.low, true) => {}
+                        }
+                    } else {
+                        tokio::select! {
+                            () = somebody_starts_watching(&watched.high) => {}
+                            () = somebody_starts_watching(&watched.low) => {}
+                        }
+                    }
+                };
+                // Either way it is time to look again at what is wanted.
+                let _ = timeout(pause, newcomer).await;
+            };
+            tokio::select! {
+                biased;
+                () = switch.off() => break,
+                () = pausing => {}
             }
         }
+        at_first = false;
     }
 }
 
 /// Runs the command until there is a problem, which it returns with the time until which the
 /// command worked. Otherwise it returns once neither quality is wanted any more, unless the camera
-/// is to stay on then. By then the command and everything it started have ended.
+/// is to stay on then, or at once when `switch` is turned off. By then the command and everything it started have ended.
 async fn run(
     words: &[String],
     looking: Option<(&Watching, bool)>,
     at_first: bool,
+    switch: &Switch,
     frames: &Feeds<broadcast::Sender<Frame>>,
     watched: &Feeds<watch::Receiver<bool>>,
     clock: &Mutex<Clock>,
@@ -190,6 +221,7 @@ async fn run(
         problem = film_while_wanted(low, &frames.low, clock, wanted.low.subscribe()) => now(problem),
         trouble = looked_at => Some(trouble),
         () = done => None,
+        () = switch.off() => None,
         never = note_resting(wanted.high.subscribe(), wanted.low.subscribe(), &resting) => match never {},
         (never, _) = lingering => match never {},
     };
@@ -501,7 +533,8 @@ mod tests {
         let dir = tempfile::TempDir::new().unwrap();
         let pid_file = dir.path().join("pids");
         let script = format!("echo $$ >> {}; exec sleep 60 >&-", pid_file.display());
-        let _camera = start(vec!["sh".into(), "-c".into(), script]);
+        let command = vec!["sh".into(), "-c".into(), script];
+        let _camera = start(command, Switch::default());
 
         let first = timeout(Duration::from_secs(5), async {
             loop {

@@ -195,7 +195,11 @@ mod tests {
         let access = Access::open(data.path(), &origin, clock).unwrap();
         let here = "127.0.0.1:0".parse().unwrap();
         let (_, no_cats) = watch::channel(vec![]);
-        let viewers = Viewers::bind(here, Arc::new(test_pattern::start()), no_cats);
+        let viewers = Viewers::bind(
+            here,
+            Arc::new(test_pattern::start(Default::default())),
+            no_cats,
+        );
         let viewers = viewers.await.unwrap();
         let remote = Remote {
             https: https::Settings {

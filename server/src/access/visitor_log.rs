@@ -37,6 +37,11 @@ impl VisitorLog {
     }
 
     /// `what` the phone called `name` did.
+    /// A line about what a phone that is in did.
+    pub fn did(&self, name: &str, what: &str) {
+        (self.log)(&format!("{name:?} {what}"));
+    }
+
     pub fn let_in(&self, name: &str, what: &str, source: Source) {
         (self.log)(&format!("{name:?} {what}, from {source}"));
     }

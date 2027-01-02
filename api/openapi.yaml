@@ -65,10 +65,49 @@ paths:
             one section for data channels, or there is no such quality.
         '401':
           description: The phone is not logged in.
+        '409':
+          description: The camera is turned off. See /api/camera.
         '415':
           description: The body is not application/sdp.
         '503':
           description: The camera is not running, or too many phones are watching.
+  /api/camera:
+    put:
+      summary: Turn the camera off or on, for everybody
+      description: >
+        There is one switch, and it is on unless somebody turned it off. The server remembers it,
+        also through a restart. While it is off, the camera's command does not run, no cats are
+        looked for, `kittycam film` is refused, and so is /api/stream. See examples/camera.json,
+        which both test suites use.
+
+
+        Turning it off hangs up on everybody who watches, which closes their data channels. The
+        answer comes once the camera's command has ended and everybody has been hung up on.
+        Setting what is already so is fine.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [on]
+              properties:
+                'on': { type: boolean }
+      responses:
+        '204':
+          description: Done.
+        '400':
+          description: The body is not JSON.
+        '401':
+          description: The phone is not logged in.
+        '415':
+          description: The body is not application/json.
+        '422':
+          description: The body has no `on` that is true or false.
+        '500':
+          description: >
+            The switch could not be saved. The camera is off now if it was to be turned off, though a
+            restart may turn it on again. If it was to be turned on, it stays off.
   /api/pairing/start:
     post:
       summary: Begin registering a passkey for a new phone

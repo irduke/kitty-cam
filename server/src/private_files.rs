@@ -50,6 +50,12 @@ impl PrivateFiles {
         File::open(&self.directory)?.sync_all()
     }
 
+    /// Removes a file that may not exist. After a power cut, it stays gone.
+    pub fn remove(&self, name: &str) -> io::Result<()> {
+        unless_missing(fs::remove_file(self.directory.join(name)))?;
+        File::open(&self.directory)?.sync_all()
+    }
+
     /// Like `write`, for what is not worth waiting for the disk: after a power cut, the file may be
     /// incomplete.
     pub fn add(&self, name: &str, contents: &[u8]) -> io::Result<()> {

@@ -26,6 +26,7 @@ pub mod router_ports;
 pub mod serving;
 mod shared_socket;
 mod source;
+pub mod switch;
 pub mod test_pattern;
 pub mod upnp;
 pub mod viewers;

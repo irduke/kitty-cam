@@ -12,7 +12,9 @@ use kittycam::{
     Asset,
     access::{Access, Moment},
     notifications::Notifier,
-    router, test_pattern,
+    router,
+    switch::Switch,
+    test_pattern,
     viewers::Viewers,
 };
 use support::Server;
@@ -34,7 +36,7 @@ async fn headers(origin: &str, method: Method, path: &str) -> HeaderMap {
     let clock = Arc::new(Moment::now);
     let access = Access::open(data.path(), &origin.parse().unwrap(), clock).unwrap();
     let notifier = Notifier::open(data.path(), access.clone());
-    let camera = Arc::new(test_pattern::start());
+    let camera = Arc::new(test_pattern::start(Switch::default()));
     let address = "127.0.0.1:0".parse().unwrap();
     let (_, no_cats) = watch::channel(vec![]);
     let viewers = Viewers::bind(address, camera, no_cats).await.unwrap();

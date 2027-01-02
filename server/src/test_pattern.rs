@@ -12,6 +12,7 @@ use crate::{
     cats::Cat,
     h264::{Picture, Pictures},
     quality::Quality,
+    switch::Switch,
 };
 
 /// Both clips are two seconds of H.264 in Annex B format, start with a keyframe and have no
@@ -33,30 +34,66 @@ pub const CAT: Cat = Cat {
 };
 
 /// Starts the clip. Must be called within a Tokio runtime.
-pub fn start() -> LiveCamera {
-    LiveCamera::start(play)
+pub fn start(switch: Switch) -> LiveCamera {
+    LiveCamera::start(switch.clone(), |frames, watched| {
+        play(switch, frames, watched)
+    })
 }
 
-/// Reports the pretend cat five times a second. Must be called within a Tokio runtime.
-pub fn cats() -> watch::Receiver<Vec<Cat>> {
+/// Reports the pretend cat five times a second, and no cat while `switch` is off. Must be called
+/// within a Tokio runtime.
+pub fn cats(switch: Switch) -> watch::Receiver<Vec<Cat>> {
     let (detector, cats) = watch::channel(vec![]);
     tokio::spawn(async move {
-        // Sending fails once nobody listens any more.
-        while detector.send(vec![CAT]).is_ok() {
-            sleep(Duration::from_millis(200)).await;
+        loop {
+            let _in_use = switch.on().await;
+            tokio::select! {
+                () = switch.off() => {}
+                () = report(&detector) => return,
+            }
+            detector.send_replace(vec![]);
         }
     });
     cats
 }
 
-/// Loops both clips in real time. They cost next to nothing, so it never rests.
-async fn play(frames: Feeds<broadcast::Sender<Frame>>, _watched: Feeds<watch::Receiver<bool>>) {
+/// Goes on until nobody listens any more.
+async fn report(detector: &watch::Sender<Vec<Cat>>) {
+    while detector.send(vec![CAT]).is_ok() {
+        sleep(Duration::from_millis(200)).await;
+    }
+}
+
+/// Loops both clips in real time while `switch` is on. They cost next to nothing, so it never
+/// rests.
+async fn play(
+    switch: Switch,
+    frames: Feeds<broadcast::Sender<Frame>>,
+    _watched: Feeds<watch::Receiver<bool>>,
+) {
+    let pictures = looped(Quality::High).zip(looped(Quality::Low));
+    // Goes on from where it was, so that timestamps always increase.
+    let mut pictures = (0..).zip(pictures);
+    loop {
+        let _in_use = switch.on().await;
+        tokio::select! {
+            () = switch.off() => {}
+            () = send(&mut pictures, &frames) => return,
+        }
+    }
+}
+
+async fn send(
+    pictures: &mut impl Iterator<Item = (u32, (Picture, Picture))>,
+    frames: &Feeds<broadcast::Sender<Frame>>,
+) {
     let frame_time = Duration::from_secs(1) / FRAMES_PER_SECOND;
     let mut clock = interval(frame_time);
-
-    let pictures = looped(Quality::High).zip(looped(Quality::Low));
-    for (index, (high, low)) in (0..).zip(pictures) {
+    loop {
         clock.tick().await;
+        let Some((index, (high, low))) = pictures.next() else {
+            return;
+        };
         for (frames, picture) in [(&frames.high, high), (&frames.low, low)] {
             // Sending only fails when nobody is watching, which is fine.
             let _ = frames.send(Frame {
@@ -114,7 +151,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn reports_its_pretend_cat_five_times_a_second() {
-        let mut cats = cats();
+        let mut cats = cats(Switch::default());
         let end = Instant::now() + Duration::from_secs(2);
         let mut reports = 0;
         while let Ok(report) = timeout_at(end, cats.changed()).await {
@@ -127,7 +164,7 @@ mod tests {
 
     #[tokio::test]
     async fn stops_when_dropped() {
-        let camera = start();
+        let camera = start(Switch::default());
         let mut frames = camera.watch(Quality::High);
         frames.recv().await.expect("a running camera sends frames");
 

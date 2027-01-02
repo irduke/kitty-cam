@@ -11,7 +11,7 @@ use tokio::{
     task::JoinHandle,
 };
 
-use crate::quality::Quality;
+use crate::{quality::Quality, switch::Switch};
 
 /// One encoded picture.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -33,6 +33,9 @@ pub trait Camera: Send + Sync + 'static {
     /// while it is not, and then goes on with a keyframe. At first the high one counts as watched
     /// and the low one does not.
     fn set_watched(&self, quality: Quality, watched: bool);
+
+    /// The switch that it obeys: it does not film while that is off.
+    fn switch(&self) -> Switch;
 }
 
 /// One of something for each quality.
@@ -61,12 +64,14 @@ pub struct LiveCamera {
     frames: Feeds<WeakSender<Frame>>,
     watched: Feeds<watch::Sender<bool>>,
     filming: JoinHandle<()>,
+    switch: Switch,
 }
 
 impl LiveCamera {
     /// Starts `film`, which sends the pictures of both qualities and hears which of them are
-    /// watched. Must be called within a Tokio runtime.
+    /// watched. It must obey `switch`. Must be called within a Tokio runtime.
     pub fn start<Filming>(
+        switch: Switch,
         film: impl FnOnce(Feeds<broadcast::Sender<Frame>>, Feeds<watch::Receiver<bool>>) -> Filming,
     ) -> Self
     where
@@ -92,6 +97,7 @@ impl LiveCamera {
             frames: weak,
             filming: tokio::spawn(film(frames, heard)),
             watched,
+            switch,
         }
     }
 }
@@ -110,6 +116,10 @@ impl Camera for LiveCamera {
             changed
         });
     }
+
+    fn switch(&self) -> Switch {
+        self.switch.clone()
+    }
 }
 
 impl Drop for LiveCamera {
@@ -126,7 +136,9 @@ mod tests {
 
     #[tokio::test]
     async fn the_video_ends_when_filming_goes_wrong() {
-        let camera = LiveCamera::start(async |_frames, _wanted| panic!("on purpose"));
+        let camera = LiveCamera::start(Switch::default(), async |_frames, _wanted| {
+            panic!("on purpose")
+        });
         for quality in [Quality::High, Quality::Low, Quality::High] {
             assert_eq!(camera.watch(quality).recv().await, Err(RecvError::Closed));
         }

@@ -141,6 +141,15 @@ between phone and server, and no cloud software handles it.
   server tells each phone over a second data channel whenever the number differs from what it was
   last told, which loses nothing, as only the newest number matters and it must arrive. The page
   never clears the number, but shows it only with the video.
+- **Turning it off (19).** Any paired phone can turn the camera off and on, for everybody, with a
+  Camera switch in the app's Settings. While it is off, the app says "Camera is off" with a Turn on
+  button, which it learns from `/api/stream` answering 409. One switch in the server says which it
+  is, and what films or shows pictures obeys it itself: the camera's command is killed at once, also
+  with `all-day`, everybody watching is hung up on, which closes their data channels right away, no
+  cats are looked for, `film` is refused and forgotten, and a clip under way ends. It is saved as a
+  file, `camera-off`, before the camera is first opened, so it stays off through restarts and power
+  cuts. In doubt it is off: a file that cannot be read keeps it off, turning off works also when it
+  cannot be saved, and turning on does not. The log says who changed it.
 
 ## Slices
 | # | Slice | First failing test | State |
@@ -164,6 +173,7 @@ between phone and server, and no cloud software handles it.
 | 16 | Other models | A file that cannot be used makes way for the built-in model | Done |
 | 17 | Wrap-up clips | A visit that starts gets a clip that the phone can play | Done |
 | 18 | Viewer count | A second phone makes both say that two are watching | Done |
+| 19 | Turning it off | Turning it off on one phone ends the video on another | Server done |
 
 ## Known limits
 - A paired phone, or someone on the network path who repeats a packet they saw, can make the server
@@ -206,6 +216,10 @@ between phone and server, and no cloud software handles it.
 - A user in `helpers` can send any text, within the limit. The log says who sent what.
 - A user in `helpers` can keep others, root included, from sending notifications, but not from
   `pair` and `revoke`. The limit starts anew when the service restarts.
+
+- The camera's off switch is software. The camera keeps its power, and root on the server can still
+  film with it. Any paired phone can turn it on again.
+- If the packet that hangs up on a phone is lost, the phone notices only as the video stops coming.
 
 ## Checked by hand
 Real iPhone Safari, the physical camera, the router, and cellular viewing. The list is in

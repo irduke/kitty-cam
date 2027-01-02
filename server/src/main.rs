@@ -28,7 +28,9 @@ use kittycam::{
     notifications::Notifier,
     notify_command,
     remote::{self, Remote},
-    router, test_pattern,
+    router,
+    switch::Switch,
+    test_pattern,
     viewers::Viewers,
 };
 use rust_embed::RustEmbed;
@@ -187,8 +189,12 @@ enum CatDetection {
 
 impl CameraOptions {
     /// Returns the camera and where it sees cats, which stays silent unless asked to look. Pictures
-    /// that are looked at are kept in `keep_in`, if given.
-    fn open(self, keep_in: Option<&Path>) -> (Arc<dyn Camera>, watch::Receiver<Vec<Cat>>) {
+    /// that are looked at are kept in `keep_in`, if given. Neither does anything while `switch` is off.
+    fn open(
+        self,
+        keep_in: Option<&Path>,
+        switch: Switch,
+    ) -> (Arc<dyn Camera>, watch::Receiver<Vec<Cat>>) {
         let keeps_none = || {
             if keep_in.is_some() {
                 eprintln!("no pictures are kept, as that needs a real camera and cat detection");
@@ -216,11 +222,12 @@ impl CameraOptions {
                         found,
                         self.cat_detection == CatDetection::AllDay,
                         keeper,
+                        switch,
                     );
                     (Arc::new(camera), cats)
                 } else {
                     keeps_none();
-                    let camera = gstreamer_camera::start(source, rotation, frame_rate);
+                    let camera = gstreamer_camera::start(source, rotation, frame_rate, switch);
                     (Arc::new(camera), no_cats())
                 }
             }
@@ -229,9 +236,9 @@ impl CameraOptions {
                 let cats = if self.cat_detection == CatDetection::Off {
                     no_cats()
                 } else {
-                    test_pattern::cats()
+                    test_pattern::cats(switch.clone())
                 };
-                (Arc::new(test_pattern::start()), cats)
+                (Arc::new(test_pattern::start(switch)), cats)
             }
         }
     }
@@ -364,7 +371,9 @@ async fn serve(
     if keep_clips && !all_day {
         eprintln!("no clips are kept, as that needs cat detection all day");
     }
-    let (camera, cats) = camera.open(pictures.keep_pictures.then_some(data_dir));
+    // Known before the camera is first opened, which it must not be while off.
+    let switch = Switch::open(data_dir)?;
+    let (camera, cats) = camera.open(pictures.keep_pictures.then_some(data_dir), switch);
     let history = all_day.then(|| History::open(data_dir, Arc::new(Moment::now)));
     let viewers = Viewers::bind(addr, Arc::clone(&camera), cats.clone()).await?;
     if let Some(history) = &history {
