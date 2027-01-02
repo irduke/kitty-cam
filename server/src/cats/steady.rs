@@ -8,7 +8,7 @@ use super::{Cat, Sighting};
 const SAME_CAT: f32 = 0.3;
 /// How many looks a box stays without being seen: more than a missed look, one the other way round
 /// and the next one. Counted, so that it holds at any pace.
-const MOST_MISSES: u32 = 4;
+pub(super) const MOST_MISSES: u32 = 4;
 
 struct Shown {
     cat: Cat,

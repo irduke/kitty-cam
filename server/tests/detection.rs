@@ -8,7 +8,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, LazyLock,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         mpsc,
     },
     thread,
@@ -817,12 +817,14 @@ async fn a_visit_still_ends_when_the_detector_has_crashed_during_it() {
     let access = Access::open(data.path(), &origin, clock.clone()).unwrap();
     let notifier = Notifier::open(data.path(), access);
     let history = History::open(data.path(), clock);
-    let mut looks = 0;
-    let detector = Watcher(move |_: &[u8]| {
-        looks += 1;
-        assert!(looks <= 20, "on purpose");
-        a_cat()
-    });
+    let crash = Arc::new(AtomicBool::new(false));
+    let detector = {
+        let crash = Arc::clone(&crash);
+        Watcher(move |_: &[u8]| {
+            assert!(!crash.load(Ordering::Relaxed), "on purpose");
+            a_cat()
+        })
+    };
     let (send, mut found) = watch::channel(vec![]);
     tokio::spawn(visits::announce(
         send.subscribe(),
@@ -842,6 +844,7 @@ async fn a_visit_still_ends_when_the_detector_has_crashed_during_it() {
     );
     let is_ongoing = || history.recent().first().map(|visit| visit.is_ongoing);
     wait_for(|| (is_ongoing() == Some(true)).then_some(())).await;
+    crash.store(true, Ordering::Relaxed);
     // Until nothing looks for cats any more.
     let crashed = async { while found.changed().await.is_ok() {} };
     timeout(Duration::from_secs(8), crashed).await.unwrap();

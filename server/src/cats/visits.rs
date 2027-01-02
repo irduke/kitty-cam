@@ -8,16 +8,18 @@ use tokio::{
     time::{Instant, sleep_until, timeout_at},
 };
 
-use super::{Cat, clips::Recorder, history::History};
+use super::{Cat, clips::Recorder, history::History, steady::MOST_MISSES};
 use crate::{
     notifications::{Notification, Notifier},
     notify_command::summary,
     problem_log::write_line,
 };
 
-/// How many looks in a row must have a cat on show before a visit starts. A single glimpse stays
-/// on show for fewer.
-const LOOKS_TO_START: u32 = 8;
+/// A visit starts once a cat has been on show without a break for this long,
+const SHOWN_FOR: Duration = Duration::from_secs(3);
+/// and for this many looks. A single glimpse stays on show for one look fewer, the one that saw it
+/// and those that may miss it, so a visit needs a second sighting, however slow the looks are.
+const LOOKS_TO_START: u32 = MOST_MISSES + 2;
 /// A visit ends once no cat has been on show for this long.
 const GONE_AFTER: Duration = Duration::from_secs(10 * 60);
 /// How often a cat that stays is noted, so that a restart costs a visit at most this much of its
@@ -80,7 +82,8 @@ async fn tell_phones(notifier: Notifier) {
 /// Makes visits of looks. All times are since one moment, whichever it is.
 #[derive(Default)]
 pub(super) struct Visits {
-    looks_with_a_cat: u32,
+    /// Since when a cat has been on show without a break before a visit, and for how many looks.
+    on_show: Option<(Duration, u32)>,
     is_ongoing: bool,
     /// Since when no cat has been on show during a visit, if none is.
     gone_since: Option<Duration>,
@@ -93,12 +96,11 @@ impl Visits {
             self.gone_since = (!has_cat).then(|| self.gone_since.unwrap_or(now));
             return false;
         }
-        self.looks_with_a_cat = if has_cat {
-            self.looks_with_a_cat + 1
-        } else {
-            0
-        };
-        self.is_ongoing = self.looks_with_a_cat >= LOOKS_TO_START;
+        let before = self.on_show.unwrap_or((now, 0));
+        self.on_show = has_cat.then(|| (before.0, before.1 + 1));
+        self.is_ongoing = self
+            .on_show
+            .is_some_and(|(since, looks)| looks >= LOOKS_TO_START && now - since >= SHOWN_FOR);
         self.is_ongoing
     }
 
@@ -181,13 +183,16 @@ mod tests {
     use super::*;
     use crate::{
         access::{Access, Clock, Moment},
-        cats::{clips, history::Recent},
+        cats::{Sighting, clips, history::Recent, steady::Steady},
         switch::Switch,
         test_pattern::{self, CAT},
         viewers::Viewers,
     };
 
     const MINUTE: Duration = Duration::from_secs(60);
+    /// At five looks a second, the fewest looks that start a visit and the most that do not.
+    const ENOUGH: u32 = 16;
+    const TOO_FEW: u32 = ENOUGH - 1;
 
     /// A detector's reports, and the starts and ends of visits that come of them.
     struct Home {
@@ -228,19 +233,54 @@ mod tests {
         }
     }
 
+    /// The first of the looks at this pace, all with a cat on show, that starts a visit.
+    fn starts_at(every: Duration) -> u32 {
+        let mut visits = Visits::default();
+        (1..100)
+            .find(|look| visits.look(every * (look - 1), true))
+            .expect("a visit")
+    }
+
+    #[test]
+    fn a_slow_detector_starts_a_visit_at_its_sixth_look() {
+        assert_eq!(starts_at(Duration::from_secs(1)), 6);
+    }
+
+    #[test]
+    fn a_fast_detector_starts_a_visit_only_after_three_seconds() {
+        assert_eq!(starts_at(Duration::from_millis(200)), ENOUGH);
+    }
+
+    #[test]
+    fn a_single_glimpse_starts_no_visit_at_a_slow_pace() {
+        let mut boxes = Steady::default();
+        let mut visits = Visits::default();
+        let glimpse = Sighting {
+            cat: CAT,
+            score: 0.9,
+        };
+        for second in 0..20 {
+            let seen = [glimpse];
+            let seen = if second == 0 { &seen[..] } else { &[] };
+            boxes.update(seen, 0.3, 0.1);
+            let has_cat = !boxes.cats().is_empty();
+            assert!(!visits.look(Duration::from_secs(second), has_cat));
+        }
+    }
+
     #[tokio::test(start_paused = true)]
     async fn a_glimpse_starts_no_visit() {
         let mut home = Home::new();
-        home.sees_a_cat(7).await;
+        home.sees_a_cat(TOO_FEW).await;
         home.sees_none().await;
-        home.sees_a_cat(7).await;
+        home.sees_a_cat(TOO_FEW).await;
         assert_eq!(home.visits(), []);
     }
 
     #[tokio::test(start_paused = true)]
     async fn a_cat_that_stays_makes_one_visit() {
         let mut home = Home::new();
-        home.sees_a_cat(8).await;
+        home.sees_a_cat(ENOUGH).await;
         assert_eq!(home.visits(), [Visit::Started]);
         home.sees_a_cat(1000).await;
         // Also without a further look, it counts as still there.
@@ -251,24 +291,24 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_visit_ends_once_no_cat_has_been_seen_for_ten_minutes() {
         let mut home = Home::new();
-        home.sees_a_cat(8).await;
+        home.sees_a_cat(ENOUGH).await;
         home.sees_none().await;
         sleep(10 * MINUTE - Duration::from_secs(1)).await;
-        home.sees_a_cat(8).await;
+        home.sees_a_cat(ENOUGH).await;
         assert_eq!(home.visits(), [Visit::Started], "it is the same visit");
         // The detector goes on looking, five times a second.
         home.look(2990, &[]).await;
         assert_eq!(home.visits(), []);
         home.look(20, &[]).await;
         assert_eq!(home.visits(), [Visit::Ended]);
-        home.sees_a_cat(8).await;
+        home.sees_a_cat(ENOUGH).await;
         assert_eq!(home.visits(), [Visit::Started]);
     }
 
     #[tokio::test(start_paused = true)]
     async fn a_glimpse_is_enough_for_a_visit_to_go_on() {
         let mut home = Home::new();
-        home.sees_a_cat(8).await;
+        home.sees_a_cat(ENOUGH).await;
         home.sees_none().await;
         sleep(6 * MINUTE).await;
         home.sees_a_cat(1).await;
@@ -301,12 +341,12 @@ mod tests {
             sleep(Duration::from_millis(200)).await;
         };
 
-        for _ in 0..8 {
+        for _ in 0..ENOUGH {
             look(&[CAT]).await;
         }
         let since_epoch = began.date.duration_since(UNIX_EPOCH).unwrap();
         let second = |time: Duration| (since_epoch + time).as_secs();
-        let start = second(Duration::from_millis(1400));
+        let start = second(Duration::from_secs(3));
         let ongoing = Recent {
             start,
             end: None,
@@ -428,7 +468,7 @@ mod tests {
         let recorder = Recorder::new(camera, viewers.await.unwrap(), data.path());
         tokio::spawn(announce(cats, notifier, history.clone(), Some(recorder)));
 
-        for _ in 0..8 {
+        for _ in 0..ENOUGH {
             looks.send(vec![CAT]).unwrap();
             sleep(Duration::from_millis(200)).await;
         }
