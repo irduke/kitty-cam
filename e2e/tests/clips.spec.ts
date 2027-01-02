@@ -56,8 +56,11 @@ async function skipsToTheEnd(page: Page) {
   });
 }
 
-/** A finger goes down in the middle of the screen, moves by this much, and is lifted if `lifts`. */
-async function swipes(page: Page, { x = 0, y = 0, lifts = true }) {
+/**
+ * A finger goes down in the middle of the screen, moves by this much in so many steps, rests if `rests`,
+ * and is lifted if `lifts`.
+ */
+async function swipes(page: Page, { x = 0, y = 0, steps = 10, rests = false, lifts = true }) {
   const { width, height } = page.viewportSize()!;
   const finger = await page.context().newCDPSession(page);
   const touch = (type: 'touchStart' | 'touchMove' | 'touchEnd', share = 0) =>
@@ -66,7 +69,8 @@ async function swipes(page: Page, { x = 0, y = 0, lifts = true }) {
       touchPoints: type === 'touchEnd' ? [] : [{ x: width / 2 + x * share, y: height / 2 + y * share }],
     });
   await touch('touchStart');
-  for (let step = 1; step <= 10; step++) await touch('touchMove', step / 10);
+  for (let step = 1; step <= steps; step++) await touch('touchMove', step / steps);
+  if (rests) await page.waitForTimeout(150);
   if (lifts) await touch('touchEnd');
   return () => touch('touchEnd');
 }
@@ -211,14 +215,21 @@ test('a swipe down closes the clips, and any other leaves them', async ({ newPho
   await seesMovingPicture(page, 5000, CLIP);
   const top = async () => (await player(page).boundingBox())!.y;
 
-  for (const [way, by] of Object.entries({ 'a little down': { y: 50 }, up: { y: -200 }, sideways: { x: 150, y: 110 } })) {
+  for (const [way, by] of Object.entries({ 'a little down': { y: 60, rests: true }, up: { y: -200 }, sideways: { x: 150, y: 110 } })) {
     await swipes(page, by);
     await expect.poll(top, way).toBe(0);
     await expect(player(page), way).toBeVisible();
     await expect(heading(page), `${way} is no tap`).toHaveText(/9:00\sAM/);
   }
 
-  const lift = await swipes(page, { y: 200, lifts: false });
+  // A flick is enough, however short.
+  await swipes(page, { y: 60, steps: 3 });
+  await expect(player(page)).toBeHidden();
+  await watchClips(page).click();
+  await expect.poll(top).toBe(0);
+
+  // At rest before it lifts, as Chromium ignores a tap that comes soon after a fast swipe.
+  const lift = await swipes(page, { y: 200, rests: true, lifts: false });
   expect(await top(), 'the clip follows the finger').toBeGreaterThan(150);
   await lift();
   await expect(player(page)).toBeHidden();
