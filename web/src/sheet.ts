@@ -15,12 +15,16 @@ export function createSheet(dialog: HTMLDialogElement): Sheet {
   dialog.addEventListener('click', ({ target }) => {
     if (target === dialog) close();
   });
-  closeOnSwipeDown(dialog, close, straightDown);
+  closeOnSwipeDown(dialog, () => {
+    dialog.dataset.swiped = ''; // It has already gone, and must not fade out from its place as well.
+    close();
+  }, straightDown);
 
   return {
     open() {
       if (dialog.open) return;
       document.querySelector<HTMLDialogElement>('dialog[open]')?.close();
+      delete dialog.dataset.swiped;
       dialog.showModal();
     },
     close,

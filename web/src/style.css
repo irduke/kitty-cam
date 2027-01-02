@@ -322,6 +322,9 @@ body:has(.sheet[open]) #cat { visibility: hidden; }
 .sheet[open] { display: flex; }
 
 .sheet::backdrop { background: rgb(0 0 0 / 0.4); }
+/* Only what is behind it still fades. */
+.sheet[data-swiped]:not([open]) { visibility: hidden; }
+.sheet[data-swiped]:not([open])::backdrop { visibility: visible; }
 .sheet[data-pulled] { will-change: transform; }
 .sheet[data-closing] * { pointer-events: none; } /* Else a tap would play a clip or turn a switch. */
 
