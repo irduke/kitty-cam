@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import type { Page } from '@playwright/test';
 import { seesMovingPicture } from './moving-picture';
 import { expect, Server, test as base } from './server';
+import { swipes } from './swipe';
 
 const test = base.extend<{}, { recorded: Buffer }>({
   // A clip as the server records them, made once for the tests that only need one to play.
@@ -54,25 +55,6 @@ async function skipsToTheEnd(page: Page) {
     if (!video.duration) await new Promise((resolve) => video.addEventListener('loadedmetadata', resolve, { once: true }));
     video.currentTime = video.duration - 0.2;
   });
-}
-
-/**
- * A finger goes down in the middle of the screen, moves by this much in so many steps, rests if `rests`,
- * and is lifted if `lifts`.
- */
-async function swipes(page: Page, { x = 0, y = 0, steps = 10, rests = false, lifts = true }) {
-  const { width, height } = page.viewportSize()!;
-  const finger = await page.context().newCDPSession(page);
-  const touch = (type: 'touchStart' | 'touchMove' | 'touchEnd', share = 0) =>
-    finger.send('Input.dispatchTouchEvent', {
-      type,
-      touchPoints: type === 'touchEnd' ? [] : [{ x: width / 2 + x * share, y: height / 2 + y * share }],
-    });
-  await touch('touchStart');
-  for (let step = 1; step <= steps; step++) await touch('touchMove', step / steps);
-  if (rests) await page.waitForTimeout(150);
-  if (lifts) await touch('touchEnd');
-  return () => touch('touchEnd');
 }
 
 /** Three visits on one day, with clips, and one without. The phone's clock is at 1 PM. */

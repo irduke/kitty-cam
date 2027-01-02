@@ -8,13 +8,26 @@ const LAST_PART = 100;
 /** How small the dialog gets, and after how many pixels. */
 const SMALLEST = 0.85;
 const SMALLEST_AFTER = 300;
+/** For how long after its `.body` scrolled a finger there only scrolls, in milliseconds. */
+const SCROLLS_ON = 500;
+
+/** Where a dialog is for a finger that moved this far. */
+type Follow = (x: number, down: number) => string;
+
+const shrinking: Follow = (x, down) => {
+  const scale = 1 - (1 - SMALLEST) * Math.min(down / SMALLEST_AFTER, 1);
+  return `translate(${x}px, ${down}px) scale(${scale})`;
+};
+/** For a sheet at the bottom. */
+export const straightDown: Follow = (_, down) => `translateY(${down}px)`;
 
 /**
  * Lets a finger pull `dialog` down, and calls `close` once it has slid away, if the finger lifts far
- * enough down or flicks it. Else the dialog slides back to its place. Needs `touch-action: none`, or the
- * browser takes the finger for scrolling.
+ * enough down or flicks it. Else the dialog slides back to its place. If it has a `.body` that scrolls,
+ * a finger there pulls only from the top of it, and else scrolls. One without needs `touch-action: none`,
+ * or the browser takes the finger for scrolling.
  */
-export function closeOnSwipeDown(dialog: HTMLDialogElement, close: () => void) {
+export function closeOnSwipeDown(dialog: HTMLDialogElement, close: () => void, follow = shrinking) {
   /** Where the finger would be with the dialog in its place. */
   let start: { x: number; y: number } | undefined;
   let isPulled = false;
@@ -22,6 +35,7 @@ export function closeOnSwipeDown(dialog: HTMLDialogElement, close: () => void) {
   let hasSwiped = false;
   let moves: { y: number; at: number }[] = [];
   let slide: Animation | undefined;
+  let scrolledAt = -Infinity;
 
   /** Puts the dialog back. A finger may already be down again, to pull it once more. */
   function reset() {
@@ -57,10 +71,18 @@ export function closeOnSwipeDown(dialog: HTMLDialogElement, close: () => void) {
     dialog.style.transformOrigin = `${start.x}px ${start.y}px`;
   }
 
-  dialog.addEventListener('pointerdown', ({ pointerType, isPrimary, clientX, clientY, timeStamp }) => {
+  /** Whether a finger there is to scroll. Just after scrolling it is, as one flick too many must not close. */
+  function isScrolling(target: EventTarget | null, now: number) {
+    const body = (target as Element).closest('.body');
+    return !!body && (body.scrollTop > 0 || now - scrolledAt < SCROLLS_ON);
+  }
+
+  // It does not bubble.
+  dialog.addEventListener('scroll', ({ timeStamp }) => { scrolledAt = timeStamp; }, { capture: true, passive: true });
+  dialog.addEventListener('pointerdown', ({ target, pointerType, isPrimary, clientX, clientY, timeStamp }) => {
     if (isPrimary) hasSwiped = false;
     if (pointerType !== 'touch' || !isPrimary || 'closing' in dialog.dataset) return;
-    start = { x: clientX, y: clientY };
+    start = isScrolling(target, timeStamp) ? undefined : { x: clientX, y: clientY };
     // From here on, as a quick flick has few moves.
     moves = [{ y: clientY, at: timeStamp }];
   });
@@ -76,10 +98,17 @@ export function closeOnSwipeDown(dialog: HTMLDialogElement, close: () => void) {
       pull(event);
     }
     const [x, y] = [event.clientX - start.x, event.clientY - start.y];
-    const down = Math.max(y, 0);
-    const scale = 1 - (1 - SMALLEST) * Math.min(down / SMALLEST_AFTER, 1);
-    dialog.style.transform = `translate(${x}px, ${down}px) scale(${scale})`;
+    dialog.style.transform = follow(x, Math.max(y, 0));
   });
+  // Else the browser takes the finger for scrolling. Safari decides at the first move, so this cannot wait
+  // until it is a swipe. Any other way, the finger is left to the browser. Not where `touch-action` does
+  // it, as the browser waits for this at each move.
+  if (dialog.querySelector('.body')) dialog.addEventListener('touchmove', (event) => {
+    const touch = event.touches[0];
+    if (!start || !touch || !event.cancelable) return;
+    const [x, y] = [touch.clientX - start.x, touch.clientY - start.y];
+    if (isPulled || y > Math.abs(x)) event.preventDefault();
+  }, { passive: false });
   dialog.addEventListener('pointerup', (event) => {
     if (!start || !event.isPrimary) return;
     if (!isPulled) return void (start = undefined);
@@ -89,7 +118,7 @@ export function closeOnSwipeDown(dialog: HTMLDialogElement, close: () => void) {
     // One that goes back up fast has changed its mind.
     if (speed < FAST_ENOUGH && (y < FAR_ENOUGH || speed < -FAST_ENOUGH)) return slideTo('none', 300, reset);
     dialog.dataset.closing = '';
-    slideTo(`translate(${x}px, ${innerHeight}px) scale(${SMALLEST})`, 250, close);
+    slideTo(follow(x, innerHeight), 250, close);
   });
   dialog.addEventListener('pointercancel', ({ isPrimary }) => {
     if (!isPrimary) return;

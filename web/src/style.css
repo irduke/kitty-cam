@@ -269,6 +269,8 @@ body:has(.sheet[open]) #cat { visibility: hidden; }
 }
 
 .sheet::backdrop { background: rgb(0 0 0 / 0.4); }
+.sheet[data-pulled] { will-change: transform; }
+.sheet[data-closing] * { pointer-events: none; } /* Else a tap would play a clip or turn a switch. */
 
 .sheet header {
   display: flex;
