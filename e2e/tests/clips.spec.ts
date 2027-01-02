@@ -215,7 +215,7 @@ test('a swipe down closes the clips, and any other leaves them', async ({ newPho
   await seesMovingPicture(page, 5000, CLIP);
   const top = async () => (await player(page).boundingBox())!.y;
 
-  for (const [way, by] of Object.entries({ 'a little down': { y: 60, rests: true }, up: { y: -200 }, sideways: { x: 150, y: 110 } })) {
+  for (const [way, by] of Object.entries({ 'barely down': { y: 12, rests: true }, 'a little down': { y: 60, rests: true }, up: { y: -200 }, sideways: { x: 150, y: 110 } })) {
     await swipes(page, by);
     await expect.poll(top, way).toBe(0);
     await expect(player(page), way).toBeVisible();
