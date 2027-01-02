@@ -851,3 +851,61 @@ async fn a_visit_still_ends_when_the_detector_has_crashed_during_it() {
     skip(11 * 60).await;
     wait_for(|| (is_ongoing() == Some(false)).then_some(())).await;
 }
+
+/// Bytes that are no JPEG file are skipped, and the pictures after them arrive.
+#[tokio::test]
+async fn bytes_between_pictures_are_skipped_without_a_new_run() {
+    let dir = TempDir::new().unwrap();
+    let runs = dir.path().join("runs");
+    // The command ends, as GStreamer does, when it cannot write its pictures.
+    let script = format!(
+        "echo run >>{runs}
+         ({a}; printf '\\\\0\\\\0' >&3; while {b}; do sleep 0.1; done; kill -KILL 0) &
+         exec {film}",
+        runs = runs.display(),
+        a = picture("a"),
+        b = picture("b"),
+        film = film(),
+    );
+    let (send, mut looks) = tokio::sync::mpsc::unbounded_channel();
+    let detector = Watcher(move |picture: &[u8]| {
+        let _ = send.send(picture[0]);
+        a_cat()
+    });
+    let _camera = joined(
+        command_camera::start(sh(&script), Stills::WhileFilming, Switch::default()),
+        detector,
+        watch::channel(vec![]).0,
+        None,
+    );
+    let mut later = 0;
+    while later < 10 {
+        let look = timeout(Duration::from_secs(8), looks.recv()).await;
+        later += u32::from(look.expect("a look in time") == Some(b'b'));
+    }
+    assert_eq!(lines(&runs), 1);
+}
+
+#[tokio::test]
+async fn pictures_that_are_no_jpeg_files_leave_the_video_alone() {
+    let dir = TempDir::new().unwrap();
+    let runs = dir.path().join("runs");
+    let script = format!(
+        "echo run >>{runs}
+         (while head -c 1000 /dev/zero >&3; do sleep 0.1; done; kill -KILL 0) &
+         exec {film}",
+        runs = runs.display(),
+        film = film(),
+    );
+    let camera = joined(
+        command_camera::start(sh(&script), Stills::WhileFilming, Switch::default()),
+        Watcher(|_: &[u8]| panic!("there are no pictures")),
+        watch::channel(vec![]).0,
+        None,
+    );
+    let mut video = camera.watch(Quality::High);
+    for _ in 0..45 {
+        next(&mut video).await;
+    }
+    assert_eq!(lines(&runs), 1);
+}

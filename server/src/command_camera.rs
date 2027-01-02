@@ -270,7 +270,7 @@ async fn pass_on(
 async fn next_still(pipe: &mut (impl AsyncRead + Unpin), jpegs: &mut Jpegs) -> Result<Bytes> {
     let mut buffer = [0; READ_SIZE];
     loop {
-        if let Some(jpeg) = jpegs.next()? {
+        if let Some(jpeg) = jpegs.next() {
             return Ok(jpeg);
         }
         match pipe.read(&mut buffer).await? {
